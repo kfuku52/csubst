@@ -773,14 +773,13 @@ def _main_analyze(g: AnalysisConfig) -> None:
 
     if (g['s']) | (g['cb']):
         start = time.time()
-        print("Generating s table", flush=True)
+        print("Aggregating substitutions by site", flush=True)
         sOS = substitution.get_s(OS_tensor, attr='S')
         sON = substitution.get_s(ON_tensor, attr='N')
-        s = table.merge_tables(sOS, sON)
         g = substitution.get_sub_sites(g, sOS, sON, state_tensor=g['state_cdn'], OS_tensor=OS_tensor, ON_tensor=ON_tensor)
         g = _prepare_epistasis_configuration(g=g, ON_tensor=ON_tensor, OS_tensor=OS_tensor)
-        del sOS, sON
         if (g['s']):
+            s = table.merge_tables(sOS, sON)
             s = _remap_site_column_to_alignment(df=s, g=g, column_name='site')
             if bool(g.get('drop_invariant_tip_sites', False)):
                 s = parser_misc.expand_site_axis_table_to_alignment(
@@ -796,8 +795,10 @@ def _main_analyze(g: AnalysisConfig) -> None:
                 report_context=g, float_format=g['float_format'],
                 chunksize=10000,
             )
-        txt = 'Memory consumption of s table: {:,.1f} Mbytes (dtype={})'
-        print(txt.format(s.values.nbytes/1024/1024, s.values.dtype), flush=True)
+            txt = 'Memory consumption of s table: {:,.1f} Mbytes (dtype={})'
+            print(txt.format(s.values.nbytes/1024/1024, s.values.dtype), flush=True)
+            del s
+        del sOS, sON
         elapsed_time = int(time.time() - start)
         print(("Elapsed time: {:,.1f} sec\n".format(elapsed_time)), flush=True)
 

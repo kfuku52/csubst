@@ -2299,6 +2299,11 @@ def main_sites(g):
             from csubst.local_sequence_search import LocalSearchCache
 
             local_searches = LocalSearchCache()
+    leaf_ids = [ete.get_prop(n, "numerical_label") for n in ete.iter_leaves(g['tree'])]
+    gap_rate_all = get_gapsite_rate(g['state_cdn'][leaf_ids, :, :])
+    # get_s returns one row per internal site in site order, including zero counts.
+    synonymous = substitution.get_s(OS_tensor, attr='S')['S_sub'].to_numpy()
+    nonsynonymous = substitution.get_s(ON_tensor, attr='N')['N_sub'].to_numpy()
     for site_job in g['site_jobs']:
         branch_ids = _normalize_branch_ids(site_job['branch_ids'])
         g['single_branch_mode'] = site_job['single_branch_mode']
@@ -2316,15 +2321,14 @@ def main_sites(g):
         if not os.path.exists(g['site_outdir']):
             os.makedirs(g['site_outdir'])
         manifest_rows = list()
-        leaf_nn = [ete.get_prop(n, "numerical_label") for n in g['tree'].traverse() if ete.is_leaf(n)]
-        num_site = ON_tensor.shape[1]
-        df = initialize_site_df(num_site)
+        df = initialize_site_df(ON_tensor.shape[1])
         df = add_cs_info(df, g['branch_ids'], sub_tensor=OS_tensor, attr='S')
         df = add_cs_info(df, g['branch_ids'], sub_tensor=ON_tensor, attr='N')
-        df.loc[:,'gap_rate_all'] = get_gapsite_rate(state_tensor=g['state_cdn'][leaf_nn,:,:])
+        sites = df['codon_site_alignment'].to_numpy(dtype=np.intp, copy=False)
+        df.loc[:,'gap_rate_all'] = gap_rate_all[sites]
         df.loc[:,'gap_rate_target'] = get_gapsite_rate(state_tensor=g['state_cdn'][g['branch_ids'],:,:])
-        df = add_site_info(df, sub_tensor=OS_tensor, attr='S')
-        df = add_site_info(df, sub_tensor=ON_tensor, attr='N')
+        df['S_sub'] = synonymous[sites]
+        df['N_sub'] = nonsynonymous[sites]
         df = add_branch_sub_prob(df, branch_ids=g['branch_ids'], sub_tensor=OS_tensor, attr='S')
         df = add_branch_sub_prob(df, branch_ids=g['branch_ids'], sub_tensor=ON_tensor, attr='N')
         df = add_set_mode_columns(df=df, g=g, ON_tensor=ON_tensor, OS_tensor=OS_tensor)
