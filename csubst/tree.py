@@ -1751,7 +1751,6 @@ def _render_tree_matplotlib_with_optional_node_types(node_type_by_id=None, tip_l
             render_kwargs['highlighted_node_ids'] = highlighted_node_ids
             render_kwargs['highlight_color'] = highlight_color
     return _render_tree_matplotlib(**render_kwargs)
-    return None
 
 
 def plot_branch_category(g, file_base, label='all'):

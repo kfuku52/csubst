@@ -32,6 +32,19 @@ including through symbolic links to the output directory. The namespace lock
 is acquired before opening or appending to the log and held through finalization,
 so a rejected concurrent search leaves the active run's log and tables intact.
 
+After a forced stop or power loss, stop other writers and copy the entire output
+directory, including its hidden history, before retrying. For a new analysis, use
+a fresh output directory. To recover the previous result, find its `complete`
+`<prefix>_search_run.json` in the output directory or in the interrupted
+rerun's history directory. The history directory is named for the **rerun**;
+the record inside describes the **previous** run. In a separate directory,
+collect every filename listed in that record's `outputs`. Prefer the copy
+beside the archived record. During an interrupted archive move, remaining tables
+may still be in the original output directory. Only use those if no later run
+has written there and you can establish they belong to the same run. Copy the
+record last after checking the full list. If the record, a table, or its origin
+is uncertain, rerun from the original inputs in a fresh directory.
+
 Output manifests are refreshed after the CLI log closes, including on ordinary
 command failures, so recorded file sizes describe the final files. A forcibly
 terminated process cannot perform this finalization.

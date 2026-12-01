@@ -7,16 +7,11 @@ from csubst import output_safety
 
 
 _FASTA_SUFFIXES = ('.fa', '.fasta', '.faa', '.fna')
-_FASTA_GZ_SUFFIXES = tuple([suffix + '.gz' for suffix in _FASTA_SUFFIXES])
 _IQTREE_INTERMEDIATE_SUFFIXES = ('.iqtree', '.log', '.rate', '.state', '.treefile')
 
 
 def _is_plain_fasta_file_name(file_name):
     return str(file_name).lower().endswith(_FASTA_SUFFIXES)
-
-
-def _is_gzipped_fasta_file_name(file_name):
-    return str(file_name).lower().endswith(_FASTA_GZ_SUFFIXES)
 
 
 def _is_iqtree_intermediate_file_name(file_name):

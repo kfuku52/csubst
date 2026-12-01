@@ -12,6 +12,7 @@ recursive-include csubst *.pyx
 recursive-include csubst/dataset *
 recursive-include csubst/substitution_matrix *.dat
 recursive-include tests *.py
+exclude tests/cython_test.py
 recursive-include tools *.py
 include reports/scientific_review_20260910/calibrate_site_selection.py
 include csubst/_vendor/pyvolve/LICENSE.txt

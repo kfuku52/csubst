@@ -233,12 +233,13 @@ def test_get_global_parameters_adjusts_default_cutoff_stat_for_output_subset():
     assert g["cutoff_stat"] == "OCNany2any,2.0|omegaCany2any,5.0"
 
 
-def test_get_global_parameters_rejects_incompatible_custom_cutoff_stat():
+@pytest.mark.parametrize("column", ["OCNany2spe", "'OCNany2spe'"])
+def test_get_global_parameters_rejects_incompatible_custom_cutoff_stat(column):
     with pytest.raises(ValueError, match='requires --output_stat to include "any2spe"'):
         param.get_global_parameters(
             _args(
                 output_stat="any2any",
-                cutoff_stat="OCNany2spe,2.0|omegaCany2any,5.0",
+                cutoff_stat=f"{column},2.0|omegaCany2any,5.0",
             )
         )
 

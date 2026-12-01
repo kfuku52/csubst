@@ -269,37 +269,6 @@ def _random_bin_assignments(num_item, num_bin, rng, n_random):
     return out
 
 
-def _hill_climb_bins(initial_bins, num_bin, objective_fn):
-    bins = np.asarray(initial_bins, dtype=np.int64).copy()
-    crit = float(objective_fn(bins))
-    counts = np.bincount(bins, minlength=num_bin).astype(np.int64, copy=False)
-    while True:
-        improved = False
-        for el in range(int(bins.shape[0])):
-            src = int(bins[el])
-            if counts[src] <= 1:
-                continue
-            for dst in range(int(num_bin)):
-                if dst == src:
-                    continue
-                bins[el] = dst
-                crit_new = float(objective_fn(bins))
-                if crit_new < (crit - _OBJ_EPS):
-                    counts[src] -= 1
-                    counts[dst] += 1
-                    crit = crit_new
-                    improved = True
-                    break
-                bins[el] = src
-            if improved:
-                break
-        if not improved:
-            break
-    return bins, crit
-
-
-
-
 def _hill_climb_bins_chisq(initial_bins, num_bin, fmat, fr, nsitev):
     bins = np.asarray(initial_bins, dtype=np.int64).copy()
     num_bin = int(num_bin)
@@ -862,19 +831,6 @@ def _estimate_empirical_transition_matrix(aa_matrix, num_state):
     valid_row = row_sum > 0
     q[valid_row, :] = pair_counts[valid_row, :] / row_sum[valid_row, np.newaxis]
     return q
-
-
-def _conductance_criterion(bin_assignment, pi, weighted_q, num_bin):
-    bin_assignment = np.asarray(bin_assignment, dtype=np.int64).reshape(-1)
-    membership = np.zeros((bin_assignment.shape[0], int(num_bin)), dtype=np.float64)
-    membership[np.arange(bin_assignment.shape[0]), bin_assignment] = 1.0
-    cap = pi @ membership
-    if np.any(cap <= 0):
-        return np.inf
-    flow = membership.T @ weighted_q @ membership
-    phi = flow / cap[:, np.newaxis]
-    np.fill_diagonal(phi, 0.0)
-    return float(phi.sum())
 
 
 def _groups_from_bin_assignment(aa_orders, bin_assignment, num_bin):

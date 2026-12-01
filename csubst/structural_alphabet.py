@@ -773,47 +773,6 @@ def _inject_alignment_gaps(reference_aligned_seq, ungapped_pred_seq, seq_id):
     return "".join(out)
 
 
-def _build_codon_to_aa_lookup(g):
-    codon_table = g.get("codon_table", None)
-    if codon_table is None:
-        raise ValueError("codon_table is required for 3Di generation.")
-    codon_to_aa = dict()
-    for aa, codon in codon_table:
-        aa = str(aa)
-        codon = str(codon).upper().replace("U", "T")
-        if aa == "*":
-            continue
-        codon_to_aa[codon] = aa
-    if len(codon_to_aa) == 0:
-        raise ValueError("No sense codons were found in codon_table.")
-    return codon_to_aa
-
-
-def _translate_codon_aligned_sequence_to_aa(seq_txt, codon_to_aa):
-    seq_txt = str(seq_txt).strip().upper().replace("U", "T")
-    if (len(seq_txt) % 3) != 0:
-        txt = "Input CDS sequence length should be a multiple of 3 (length={})."
-        raise ValueError(txt.format(len(seq_txt)))
-    aa_out = list()
-    for i in range(0, len(seq_txt), 3):
-        codon = seq_txt[i : i + 3]
-        if codon == "---":
-            aa_out.append("-")
-            continue
-        if "-" in codon:
-            aa_out.append("X")
-            continue
-        if any([base not in {"A", "C", "G", "T"} for base in codon]):
-            aa_out.append("X")
-            continue
-        aa = codon_to_aa.get(codon, None)
-        if aa is None:
-            aa_out.append("X")
-        else:
-            aa_out.append(str(aa))
-    return "".join(aa_out)
-
-
 def _write_fasta_dict(path, seq_dict):
     lines = list()
     for name, seq in seq_dict.items():
@@ -834,29 +793,7 @@ def _get_full_cds_alignment_path(g):
 
 
 def build_tip_aa_alignment_from_full_cds(g):
-    alignment_path = _get_full_cds_alignment_path(g)
-    seq_dict = sequence.read_fasta(alignment_path)
-    if len(seq_dict) == 0:
-        raise ValueError("full CDS alignment is empty.")
-    codon_to_aa = _build_codon_to_aa_lookup(g=g)
-    tip_names = [leaf.name for leaf in ete.iter_leaves(g["tree"])]
-    missing = sorted([name for name in tip_names if name not in seq_dict])
-    if len(missing) > 0:
-        txt = "Tip sequence(s) missing in full CDS alignment: {}"
-        missing_txt = ",".join(missing[:10])
-        if len(missing) > 10:
-            missing_txt += ",..."
-        raise ValueError(txt.format(missing_txt))
-    aa_by_tip = OrderedDict()
-    for name in tip_names:
-        aa_by_tip[str(name)] = _translate_codon_aligned_sequence_to_aa(
-            seq_txt=seq_dict[name],
-            codon_to_aa=codon_to_aa,
-        )
-    lengths = sorted(set([len(seq) for seq in aa_by_tip.values()]))
-    if len(lengths) != 1:
-        raise ValueError("Translated AA alignment should have equal sequence lengths.")
-    return aa_by_tip
+    return sequence.build_tip_aa_alignment_from_codon_alignment(g, _get_full_cds_alignment_path(g))
 
 
 def build_tip_3di_alignment_from_full_cds(
@@ -948,26 +885,6 @@ def _get_tip_invariant_3di_site_mask(tip_3di_by_name):
     max_values = np.where(is_nonmissing, tip_ascii, np.uint8(0)).max(axis=0)
     is_tip_invariant = (num_nonmissing >= 1) & (min_values == max_values) & (~has_invalid_nonmissing)
     return is_tip_invariant
-
-
-def _slice_tip_alignment_by_site_mask(tip_alignment, keep_mask):
-    keep_index = np.where(np.asarray(keep_mask, dtype=bool))[0]
-    out = OrderedDict()
-    for name, seq in tip_alignment.items():
-        seq = str(seq)
-        out[str(name)] = "".join([seq[int(i)] for i in keep_index.tolist()])
-    return out, keep_index
-
-
-def _expand_state_tensor_site_axis(state_tensor, keep_site_index, full_num_site):
-    keep_site_index = np.asarray(keep_site_index, dtype=np.int64).reshape(-1)
-    expanded = np.zeros(
-        shape=(state_tensor.shape[0], int(full_num_site), state_tensor.shape[2]),
-        dtype=state_tensor.dtype,
-    )
-    if keep_site_index.shape[0] > 0:
-        expanded[:, keep_site_index, :] = state_tensor
-    return expanded
 
 
 def _run_iqtree_direct_3di(g, tip_alignment_path):

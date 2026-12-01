@@ -39,14 +39,6 @@ def _parse_time_file(path):
     return real, peak
 
 
-def _to_log10_positive(series):
-    series = pd.to_numeric(series, errors="coerce")
-    mask = np.isfinite(series.values) & (series.values > 0)
-    if not mask.any():
-        return np.array([], dtype=float), mask
-    return np.log10(series.values[mask]), mask
-
-
 def _detect_omega_cols(df):
     cols = []
     for col in df.columns:

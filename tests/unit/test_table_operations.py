@@ -271,6 +271,10 @@ def test_parse_cutoff_stat_supports_regex_with_comma_quantifier():
     assert out == [(r"omegaC.{1,2}", 5.0)]
 
 
+def test_parse_cutoff_stat_treats_parenthesis_inside_character_class_as_literal():
+    assert table.parse_cutoff_stat("score[(],1|total,2") == [("score[(]", 1), ("total", 2)]
+
+
 def test_get_cutoff_stat_bool_array_supports_alternation_pipe_regex():
     cb = pd.DataFrame(
         {

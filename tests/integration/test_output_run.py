@@ -1,10 +1,40 @@
 """Search output ownership through direct and CLI-reserved entry points."""
 
 import json
+from pathlib import Path
 
 import pytest
 
 from csubst import output_run
+
+
+@pytest.mark.parametrize('failure', ['second_table', 'new_record'])
+def test_failed_rerun_setup_restores_previous_outputs(tmp_path, monkeypatch, failure):
+    g = {'outdir': str(tmp_path), 'output_prefix': 'csubst'}
+    tables = [tmp_path / 'csubst_b.tsv', tmp_path / 'csubst_cb_2.tsv']
+    with output_run.search_run(g):
+        for path in tables:
+            path.write_text(path.name)
+    record = tmp_path / 'csubst_search_run.json'
+    previous = record.read_bytes()
+    replace = output_run.os.replace
+
+    def fail_at_destination(src, dst):
+        moving_table = failure == 'second_table' and src == tables[0]
+        publishing_record = failure == 'new_record' and Path(dst) == record and Path(src).parent == tmp_path
+        if moving_table or publishing_record:
+            assert not record.exists()
+            raise OSError('simulated setup failure')
+        replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(output_run.os, 'replace', fail_at_destination)
+        with pytest.raises(OSError, match='simulated setup failure'), output_run.search_run(g):
+            pytest.fail('Setup error should precede analysis')
+    assert record.read_bytes() == previous
+    assert all(path.read_text() == path.name for path in tables)
+    with output_run.search_run(g):
+        pass
 
 
 def test_search_run_rejects_directory_alias_without_archiving_active_outputs(tmp_path):

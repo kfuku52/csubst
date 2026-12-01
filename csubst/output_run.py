@@ -76,12 +76,23 @@ def search_run(g):
         archive = history / run_id
         if previous:
             archive.mkdir(parents=True, exist_ok=False)
-            for path in previous:
-                os.replace(path, archive / path.name)
         record = {'schema_version': 1, 'run_id': run_id, 'status': 'running',
                   'archived_outputs': [str((archive / path.name).relative_to(root)) for path in previous],
                   'outputs': []}
-        resource_cache.atomic_write_json(manifest, record)
+        moved = []
+        try:
+            # Withdraw the old completion record before any table disappears.
+            for path in reversed(previous):
+                os.replace(path, archive / path.name)
+                moved.append(path)
+            resource_cache.atomic_write_json(manifest, record)
+        except BaseException:
+            # Restore the completion record last, after all its tables exist.
+            for path in reversed(moved):
+                os.replace(archive / path.name, path)
+            if previous:
+                archive.rmdir()
+            raise
         try:
             yield
         except BaseException as exc:

@@ -16,6 +16,17 @@ SciPy 1.17.1、pandas 3.0.5。import前にBLAS環境変数を1へ設定した。
 共同の排他lock内で準備・検証・計測し、warmup1組＋順序交互の測定3組。
 各呼出しは空のtransition/product cacheから始まり、モデル準備とdisk出力を含む。
 
+再現には、本体と計測スクリプトの両方を含む
+`acda90700e831400d408810d583bf74f06912dc8` を使う。この版の `csubst/`
+は基準コミットと同一。以下をリポジトリのルートから、ビルド依存を含む
+開発環境で実行する。計測 JSON は一時クローンに書かれる。
+
+```bash
+repro_dir="$(mktemp -d)"
+git clone --quiet --no-checkout . "$repro_dir"
+(cd "$repro_dir" && git checkout --quiet --detach acda90700e831400d408810d583bf74f06912dc8 && python setup.py build_ext --inplace && python reports/performance_round2_20261022/proposal07.py)
+```
+
 以下は **`_joint_infer` stageのみ**、秒、中央値（最小–最大）。
 
 | 入力 | 現行 wall | 試作 wall | 現行 CPU | 試作 CPU |

@@ -10,11 +10,10 @@ set -euo pipefail
 # and prints summary.tsv with wall time and max RSS.
 #
 # Usage:
-#   bash tools/bench_3di_modes.sh [DATA_DIR] [OUT_DIR]
+#   bash tools/bench_3di_modes.sh DATA_DIR [OUT_DIR]
 #
 # Examples:
-#   bash tools/bench_3di_modes.sh
-#   bash tools/bench_3di_modes.sh data/GH19_chitinase_tiny /tmp/csubst_bench_run1
+#   bash tools/bench_3di_modes.sh /path/to/data /tmp/csubst_bench_run1
 #
 # Environment overrides:
 #   THREADS=12
@@ -26,7 +25,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-DATA_DIR_INPUT="${1:-$REPO_ROOT/data/GH19_chitinase_tiny}"
+if [[ $# -lt 1 || $# -gt 2 || -z "${1:-}" ]]; then
+  echo "Usage: bash tools/bench_3di_modes.sh DATA_DIR [OUT_DIR]" >&2
+  echo "Example: bash tools/bench_3di_modes.sh /path/to/data /tmp/csubst_bench_run1" >&2
+  exit 2
+fi
+DATA_DIR_INPUT="$1"
 OUT_DIR="${2:-/tmp/csubst_speed_bench_$(date +%Y%m%d_%H%M%S)}"
 
 if [[ "$DATA_DIR_INPUT" = /* ]]; then
@@ -49,7 +53,16 @@ SA_BACKEND="${SA_BACKEND:-esm3di-35m}"
 MODES="${MODES:-no,direct,translate}"
 IFS=',' read -r -a MODE_LIST <<< "$MODES"
 
+inputs=(alignment.fa tree.nwk foreground.txt alignment.fa.{treefile,state,rate,iqtree,log})
+for input in "${inputs[@]}"; do
+  if [[ ! -f "$DATA_DIR/$input" ]]; then
+    echo "Missing benchmark input: $DATA_DIR/$input" >&2
+    exit 2
+  fi
+done
 mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+(cd "$DATA_DIR" && shasum -a 256 "${inputs[@]}") > "$OUT_DIR/inputs.sha256"
 
 cat > "$OUT_DIR/run_local_csubst.py" <<PY
 import sys
@@ -64,14 +77,9 @@ PY
 
 link_common_inputs() {
   local work_dir="$1"
-  ln -sf "$DATA_DIR/alignment.fa" "$work_dir/alignment.fa"
-  ln -sf "$DATA_DIR/tree.nwk" "$work_dir/tree.nwk"
-  ln -sf "$DATA_DIR/foreground.txt" "$work_dir/foreground.txt"
-  ln -sf "$DATA_DIR/alignment.fa.treefile" "$work_dir/alignment.fa.treefile"
-  ln -sf "$DATA_DIR/alignment.fa.state" "$work_dir/alignment.fa.state"
-  ln -sf "$DATA_DIR/alignment.fa.rate" "$work_dir/alignment.fa.rate"
-  ln -sf "$DATA_DIR/alignment.fa.iqtree" "$work_dir/alignment.fa.iqtree"
-  ln -sf "$DATA_DIR/alignment.fa.log" "$work_dir/alignment.fa.log"
+  for input in "${inputs[@]}"; do
+    ln -sf "$DATA_DIR/$input" "$work_dir/$input"
+  done
 }
 
 extract_time_metrics() {

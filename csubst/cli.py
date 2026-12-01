@@ -211,21 +211,16 @@ def _resolve_output_layout_from_argv(argv):
     argv = list(argv)
     while i < len(argv):
         token = str(argv[i])
-        matched = False
         for option, key in option_to_key.items():
             if token.startswith(option + '='):
                 values[key] = token.split('=', 1)[1]
-                matched = True
                 break
             if token == option:
                 if (i + 1 < len(argv)) and (not str(argv[i + 1]).startswith('-')):
                     values[key] = str(argv[i + 1])
                     i += 1
-                matched = True
                 break
         i += 1
-        if matched:
-            continue
     try:
         layout = {
             'outdir': values['outdir'],
@@ -236,10 +231,6 @@ def _resolve_output_layout_from_argv(argv):
         return layout
     except Exception:
         return runtime.ensure_output_layout({})
-
-
-def _resolve_log_file_from_argv(argv):
-    return _resolve_output_layout_from_argv(argv)['log_file']
 
 
 def _is_informational_invocation(argv):

@@ -24,6 +24,17 @@ csubst search --alignment_file alignment.fa --rooted_tree_file tree.nwk \
   --epistasis_cv_clades 5
 ```
 
+With `--epistasis_pdb`, the degree table identifies residues by
+`epistasis_contact_chain` and `epistasis_contact_residue_label`.
+The label is the author residue number including any insertion code, such as
+`-1`, `0` or `10A`. An empty label means unmapped. Contact degree and proximity
+use these labels within the selected chain. The older integer
+`epistasis_contact_residue` column remains available for positive integer sites.
+In `csubst sites` structure and variant-event TSVs the corresponding text column
+is `pdb_residue_label_<object>_<chain>`, alongside `codon_site_pdb_<object>_<chain>`.
+Read the label column as text when importing a TSV. Site rows restored after
+filtering may carry the standard missing value `NA`.
+
 The context TSV has exactly `branch_key, context_1` columns (tab-separated),
 or `branch_key, context_1, context_2` when the resolved site feature mode has
 two dimensions. `branch_key` is a JSON array of sorted descendant taxon names

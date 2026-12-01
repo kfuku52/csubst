@@ -160,15 +160,6 @@ def add_features(node, **kwargs):
     return node.add_features(**kwargs)
 
 
-def _read_fasta(path):
-    records = sequence_io.read_fasta_records(path)
-    # Keep both complete headers and identifier aliases, but never silently
-    # concatenate sequences when more than one header has the same identifier.
-    seq_dict = sequence_io.records_to_dict(records, key="id")
-    seq_dict.update(sequence_io.records_to_dict(records, key="description"))
-    return seq_dict
-
-
 def set_prop(node, key, value):
     if (_backend == "ete4") and hasattr(node, "add_props"):
         node.add_props(**{key: value})
@@ -205,7 +196,7 @@ def link_to_alignment(tree, alignment, alg_format="fasta"):
             tree.link_to_alignment(alignment=alignment, alg_format=alg_format)
             return None
         raise ValueError(f"Unsupported alignment format for ete4 compatibility: {alg_format}")
-    seq_dict = _read_fasta(alignment)
+    seq_dict = sequence_io.read_fasta_with_aliases(alignment)
     for leaf in iter_leaves(tree):
         seq = seq_dict.get(leaf.name)
         if seq is None:

@@ -157,7 +157,7 @@ def validate_cutoff_stat_compatibility(cutoff_stat, output_stats):
     stats = set(parse_output_stats(output_stats, default=DEFAULT_OUTPUT_STATS))
     known_suffixes = set(ALL_OUTPUT_STATS)
     known_prefixes = ("OCN", "cutoff_OCN", "OCS", "ECN", "ECS", "omegaC", "dNC", "dSC")
-    for token in _split_cutoff_stat_tokens(cutoff_stat):
+    for token in split_cutoff_stat_tokens(cutoff_stat):
         token = token.strip()
         if token == "":
             continue
@@ -183,15 +183,15 @@ def validate_cutoff_stat_compatibility(cutoff_stat, output_stats):
             raise ValueError(txt.format(stat_exp, ",".join(missing_suffixes)))
 
 
-def _split_cutoff_stat_tokens(cutoff_stat_str):
+def split_cutoff_stat_tokens(cutoff_stat_str):
     text = str(cutoff_stat_str)
     tokens = []
     current = []
     depth_paren = 0
-    depth_bracket = 0
+    class_start = None
     depth_brace = 0
     escaped = False
-    for ch in text:
+    for index, ch in enumerate(text):
         if escaped:
             current.append(ch)
             escaped = False
@@ -200,25 +200,27 @@ def _split_cutoff_stat_tokens(cutoff_stat_str):
             current.append(ch)
             escaped = True
             continue
-        if ch == '(':
+        if class_start is not None:
+            # A closing bracket is literal in the first position of a class.
+            if ch == ']' and index > class_start:
+                class_start = None
+        elif ch == '[':
+            class_start = index + 1 + text.startswith('^', index + 1)
+        elif ch == '(':
             depth_paren += 1
         elif ch == ')' and depth_paren > 0:
             depth_paren -= 1
-        elif ch == '[':
-            depth_bracket += 1
-        elif ch == ']' and depth_bracket > 0:
-            depth_bracket -= 1
         elif ch == '{':
             depth_brace += 1
         elif ch == '}' and depth_brace > 0:
             depth_brace -= 1
-        if (ch == '|') and (depth_paren == 0) and (depth_bracket == 0) and (depth_brace == 0):
+        if ch == '|' and depth_paren == 0 and class_start is None and depth_brace == 0:
             tokens.append(''.join(current).strip())
             current = []
             continue
         current.append(ch)
     tokens.append(''.join(current).strip())
-    return tokens
+    return [token.replace("'", "").replace('"', "").strip() for token in tokens]
 
 
 def drop_unrequested_stat_columns(df, output_stats):

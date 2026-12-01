@@ -6,6 +6,7 @@ import math
 import re
 import sys
 import time
+import warnings
 from collections import defaultdict
 
 from csubst import parallel
@@ -733,22 +734,6 @@ def _map_node_combinations_to_rows_vectorized(node_combinations, sorted_node_ids
     return mapped_rows.reshape(node_combinations.shape)
 
 
-def _map_node_combination_chunk_to_matrix_indices(node_chunk, start_col, sorted_node_ids, sorted_row_ids):
-    if node_chunk.shape[0] == 0:
-        return np.zeros(shape=(0,), dtype=np.int64), np.zeros(shape=(0,), dtype=np.int64)
-    mapped_rows = _map_node_combinations_to_rows_vectorized(
-        node_combinations=node_chunk,
-        sorted_node_ids=sorted_node_ids,
-        sorted_row_ids=sorted_row_ids,
-    )
-    arity = int(node_chunk.shape[1])
-    col_ids = np.repeat(np.arange(start_col, start_col + node_chunk.shape[0], dtype=np.int64), arity)
-    row_ids = mapped_rows.reshape(-1)
-    return row_ids, col_ids
-
-
-
-
 def _mark_dependent_row_combinations_python(row_combinations, dep_row_groups):
     row_combinations = np.asarray(row_combinations, dtype=np.int64)
     if row_combinations.shape[0] == 0:
@@ -1394,6 +1379,8 @@ def node_combination_subsamples_shotgun(g, arity, rep):
     return id_combinations
 
 def calc_substitution_patterns(cb):
+    warnings.warn("calc_substitution_patterns is deprecated and will be removed in a future breaking release.",
+                  DeprecationWarning, stacklevel=2)
     for key in ['S_sub','N_sub']:
         cols = cb.columns[cb.columns.str.startswith(key)].tolist()
         sub_patterns = cb.loc[:,cols]

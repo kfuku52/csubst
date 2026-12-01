@@ -24,16 +24,6 @@ from csubst import tree
 from csubst import tsv
 
 
-def _resolve_expectation_method(g):
-    token = g.get('expectation_method', 'codon_model')
-    normalized = str(token).strip().lower()
-    if normalized in ['codon_model', '']:
-        return 'codon_model'
-    if normalized == 'urn':
-        return 'urn'
-    raise ValueError('Unsupported expectation method: {}'.format(token))
-
-
 def _remap_site_column_to_alignment(df, g, column_name='site'):
     if column_name not in df.columns:
         return df
@@ -300,7 +290,6 @@ def cb_search(g, b, OS_tensor, ON_tensor, id_combinations, write_cb=True):
                 float_type=g['float_type'],
             )
         cb = substitution.get_substitutions_per_branch(cb, b, g)
-        #cb = combination.calc_substitution_patterns(cb)
         if pruned_branches is None:
             cb = table.get_linear_regression(cb)
         cb = output_stat.drop_unrequested_stat_columns(cb, g.get('output_stats'))
@@ -597,7 +586,10 @@ def _compute_epistasis_degree_from_structure(g, num_site):
     epistasis_user_alignment = str(g.get('epistasis_user_alignment', '')).strip()
     if epistasis_user_alignment != '':
         print('Using epistasis user alignment for structure mapping: {}'.format(epistasis_user_alignment), flush=True)
-        df = parser_pymol.add_coordinate_from_user_alignment(df=df, user_alignment=epistasis_user_alignment)
+        g_pdb['mafft_add_fasta'] = epistasis_user_alignment
+        df = parser_pymol.add_coordinate_from_user_alignment(
+            df, epistasis_user_alignment, num_alignment_sites=g.get('num_input_site', num_site),
+        )
     else:
         g_pdb['mafft_add_fasta'] = runtime.temp_path('tmp.csubst.epistasis.pdb_seq.fa')
         parser_pymol.write_mafft_alignment(g=g_pdb)
@@ -631,6 +623,7 @@ def _compute_epistasis_degree_from_structure(g, num_site):
         'codon_site_alignment',
         'epistasis_contact_chain',
         'epistasis_contact_residue',
+        'epistasis_contact_residue_label',
         'epistasis_contact_degree',
         'epistasis_contact_degree_z',
         'epistasis_contact_proximity',
@@ -677,7 +670,7 @@ def _prepare_epistasis_configuration(g, ON_tensor, OS_tensor):
     asrv.validate_epistasis_compatibility(g)
     from csubst import epistasis
     epistasis.validate_options(g)
-    if _resolve_expectation_method(g) != 'urn':
+    if parser_misc.resolve_expectation_method(g) != 'urn':
         raise ValueError('--epistasis_beta should be used with --expectation_method "urn".')
     num_site = int(ON_tensor.shape[1])
     degree_internal = _load_epistasis_degree_from_file(g=g, num_site=num_site)
@@ -707,7 +700,7 @@ def _prepare_epistasis_configuration(g, ON_tensor, OS_tensor):
 
 def main_analyze(g: AnalysisConfig) -> None:
     recoding_config.validate_nonsyn_expectation(
-        g.get('nonsyn_recode', 'no'), _resolve_expectation_method(g),
+        g.get('nonsyn_recode', 'no'), parser_misc.resolve_expectation_method(g),
         g.get('sa_asr_mode', 'direct'), g.get('sa_iqtree_model', 'GTR'),
     )
     with output_run.search_run(g):
@@ -808,7 +801,7 @@ def _main_analyze(g: AnalysisConfig) -> None:
         elapsed_time = int(time.time() - start)
         print(("Elapsed time: {:,.1f} sec\n".format(elapsed_time)), flush=True)
 
-    if _resolve_expectation_method(g) != 'codon_model':
+    if parser_misc.resolve_expectation_method(g) != 'codon_model':
         if g.get('asrv') not in asrv.EMPIRICAL_MODES:
             g['state_cdn'] = None
         g['state_pep'] = None
@@ -928,7 +921,7 @@ def _main_analyze(g: AnalysisConfig) -> None:
         )
         g['df_cb_stats_main'].columns = column_original
 
-    if _resolve_expectation_method(g) == 'urn':
+    if parser_misc.resolve_expectation_method(g) == 'urn':
         if bool(g.get('asrv_report', False)) and g.get('sub_sites') is not None:
             asrv.collect_diagnostics(g, OS_tensor, ON_tensor)
         asrv.write_provenance(g, runtime.output_path(g, 'urn_provenance.json'))

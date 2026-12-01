@@ -135,7 +135,7 @@ def _normalize_sa_state_cache_mode(value):
     raise ValueError('--sa_state_cache should be one of auto, yes, no.')
 
 
-def _resolve_expectation_method(g):
+def resolve_expectation_method(g):
     token = g.get('expectation_method', 'codon_model')
     normalized = str(token).strip().lower()
     if normalized in ['codon_model', '']:
@@ -433,7 +433,7 @@ def read_input(g, state_metadata_only=False):
             g = parser_iqtree.get_input_information(g)
     else:
         raise ValueError('Unsupported infile_type: {}'.format(g['infile_type']))
-    expectation_method = _resolve_expectation_method(g)
+    expectation_method = resolve_expectation_method(g)
     from csubst import endpoint_io
     if expectation_method != 'codon_model' and not endpoint_io.enabled(g):
         g = _initialize_and_report_nonsyn_recode(g)
@@ -902,14 +902,13 @@ def expand_site_axis_table_to_alignment(
 ):
     if site_col not in df.columns:
         return df
-    out = df.copy(deep=True)
     if group_cols is None:
         group_cols = list()
     for col in group_cols:
-        if col not in out.columns:
+        if col not in df.columns:
             raise ValueError('Group column was not found in table: {}'.format(col))
-    site_values = pd.to_numeric(out.loc[:, site_col], errors='coerce')
-    out = out.loc[site_values.notna(), :].copy()
+    site_values = pd.to_numeric(df.loc[:, site_col], errors='coerce')
+    out = df.loc[site_values.notna(), :].copy()
     out.loc[:, site_col] = site_values.loc[site_values.notna()].astype(np.int64).to_numpy(copy=False)
     key_cols = group_cols + [site_col]
     if out.duplicated(subset=key_cols).any():
@@ -934,12 +933,7 @@ def expand_site_axis_table_to_alignment(
         groups = out.loc[:, group_cols].drop_duplicates().reset_index(drop=True)
         if groups.shape[0] == 0:
             return out
-        groups = groups.copy(deep=True)
-        site_template = site_template.copy(deep=True)
-        groups.loc[:, '__tmpkey__'] = 1
-        site_template.loc[:, '__tmpkey__'] = 1
-        full = pd.merge(groups, site_template, on='__tmpkey__', how='inner')
-        full = full.drop(columns=['__tmpkey__'])
+        full = groups.merge(site_template, how='cross')
     expanded = pd.merge(full, out, on=key_cols, how='left', sort=False)
     expanded = expanded.sort_values(by=key_cols).reset_index(drop=True)
     if retention_col is not None:

@@ -76,36 +76,19 @@ def _normalize_branch_ids(branch_ids):
 
 
 def _cdn2group_state(state_cdn, group_orders, group_indices, selected_branch_ids=None, mmap_name=None):
-    num_node = state_cdn.shape[0]
-    num_cdn_site = state_cdn.shape[1]
-    num_pep_site = num_cdn_site
-    num_pep_state = len(group_orders)
-    axis = [num_node, num_pep_site, num_pep_state]
-    selected_ids = None
-    selected_state_cdn = state_cdn
-    if selected_branch_ids is None:
-        state_pep = _initialize_state_array(axis, dtype=state_cdn.dtype)
-    else:
-        state_pep = _initialize_state_array(
-            axis=axis,
-            dtype=state_cdn.dtype,
-            mmap_name=mmap_name,
-        )
-        selected_ids_all = _normalize_branch_ids(selected_branch_ids)
-        is_valid = (selected_ids_all >= 0) & (selected_ids_all < num_node)
-        selected_ids = np.array(sorted(set(selected_ids_all[is_valid].tolist())), dtype=np.int64)
-        selected_state_cdn = state_cdn[selected_ids, :, :]
     group_matrix = _get_group_sum_matrix(
         group_orders=group_orders,
         group_indices=group_indices,
         num_codon_state=state_cdn.shape[2],
         dtype=state_cdn.dtype,
     )
-    target = np.tensordot(selected_state_cdn, group_matrix, axes=([2], [0]))
-    if selected_ids is None:
-        state_pep[:, :, :] = target
-    else:
-        state_pep[selected_ids, :, :] = target
+    if selected_branch_ids is None:
+        return np.tensordot(state_cdn, group_matrix, axes=([2], [0])).astype(state_cdn.dtype, copy=False)
+    num_node, num_site, _ = state_cdn.shape
+    selected_ids = _normalize_branch_ids(selected_branch_ids)
+    selected_ids = np.unique(selected_ids[(selected_ids >= 0) & (selected_ids < num_node)])
+    state_pep = _initialize_state_array((num_node, num_site, len(group_orders)), state_cdn.dtype, mmap_name)
+    state_pep[selected_ids] = np.tensordot(state_cdn[selected_ids], group_matrix, axes=([2], [0]))
     return state_pep
 
 
@@ -360,7 +343,7 @@ def get_state_index(state, input_state, ambiguous_table, state_lookup=None):
 
 
 def read_fasta(path):
-    records = sequence_io.read_fasta_records(path)
+    records = sequence_io.iter_fasta_records(path)
     return sequence_io.records_to_dict(records, key='description')
 
 
@@ -379,12 +362,11 @@ def _build_codon_to_aa_lookup(codon_table):
     return codon_to_aa
 
 
-def translate_codon_aligned_sequence_to_aa(seq_txt, codon_table):
+def _translate_codon_alignment(seq_txt, codon_to_aa):
     seq_txt = str(seq_txt).strip().upper().replace("U", "T")
     if (len(seq_txt) % 3) != 0:
         txt = "Input CDS sequence length should be a multiple of 3 (length={})."
         raise ValueError(txt.format(len(seq_txt)))
-    codon_to_aa = _build_codon_to_aa_lookup(codon_table=codon_table)
     aa_out = list()
     for i in range(0, len(seq_txt), 3):
         codon = seq_txt[i : i + 3]
@@ -397,6 +379,10 @@ def translate_codon_aligned_sequence_to_aa(seq_txt, codon_table):
     return "".join(aa_out)
 
 
+def translate_codon_aligned_sequence_to_aa(seq_txt, codon_table):
+    return _translate_codon_alignment(seq_txt, _build_codon_to_aa_lookup(codon_table))
+
+
 def build_tip_aa_alignment_from_codon_alignment(g, alignment_path=None):
     if alignment_path is None:
         alignment_path = str(g.get("alignment_file", "")).strip()
@@ -404,7 +390,7 @@ def build_tip_aa_alignment_from_codon_alignment(g, alignment_path=None):
         alignment_path = str(alignment_path).strip()
     if alignment_path == "":
         raise ValueError("A codon alignment path is required to build the tip AA alignment.")
-    seq_dict = read_fasta(alignment_path)
+    seq_dict = sequence_io.read_fasta_with_aliases(alignment_path)
     if len(seq_dict) == 0:
         raise ValueError("Codon alignment is empty: {}".format(alignment_path))
     tip_names = [str(leaf.name) for leaf in ete.iter_leaves(g["tree"])]
@@ -412,12 +398,9 @@ def build_tip_aa_alignment_from_codon_alignment(g, alignment_path=None):
     if len(missing) > 0:
         missing_txt = ",".join(missing[:10]) + (",..." if len(missing) > 10 else "")
         raise ValueError("Tip sequence(s) missing in codon alignment: {}".format(missing_txt))
-    aa_by_tip = OrderedDict()
-    for name in tip_names:
-        aa_by_tip[name] = translate_codon_aligned_sequence_to_aa(
-            seq_txt=seq_dict[name],
-            codon_table=g.get("codon_table", None),
-        )
+    codon_to_aa = _build_codon_to_aa_lookup(g.get("codon_table"))
+    aa_by_tip = OrderedDict((name, _translate_codon_alignment(seq_dict[name], codon_to_aa))
+                            for name in tip_names)
     lengths = sorted(set(len(seq) for seq in aa_by_tip.values()))
     if len(lengths) != 1:
         raise ValueError("Translated tip AA alignment should have equal sequence lengths.")

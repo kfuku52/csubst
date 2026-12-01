@@ -4,8 +4,11 @@
 #   https://github.com/biopython/biopython/blob/master/LICENSE.rst
 
 import unittest
+import warnings
 
 def get_codon_table_obsolete(codon_file):
+    warnings.warn("get_codon_table_obsolete is deprecated and will be removed in a future breaking release.",
+                  DeprecationWarning, stacklevel=2)
     with open(codon_file) as f:
         lines = f.readlines()
     codon_table = []
@@ -426,11 +429,7 @@ def get_codon_table(ncbi_id):
     ct = selected_ct['table']
     for sc in selected_ct['stop_codons']:
         ct.update({sc:'*'})
-    codons = sorted(ct.keys())
-    amino_acids = [ct[c] for c in codons]
-    amino_acids
-    return_ct = [[a, c] for a, c in zip(amino_acids, codons)]
-    return return_ct
+    return [[ct[codon], codon] for codon in sorted(ct)]
 
 # IUPAC nucleotide ambiguity codes
 # Cornish-Bowden (1985) Nucl. Acids Res. 13: 3021-3030.

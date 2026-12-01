@@ -8,6 +8,18 @@ import pytest
 from csubst import runtime
 
 
+def test_run_tempdir_cleanup_uses_original_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", "")
+    borrowed = tmp_path / "caller"
+    borrowed.mkdir()
+    with runtime.run_tempdir_context(base_dir=tmp_path) as owned:
+        os.environ["CSUBST_RUN_TMPDIR"] = str(borrowed)
+    assert not os.path.exists(owned)
+    assert borrowed.is_dir()
+    runtime.cleanup_run_tempdir()
+    assert borrowed.is_dir()
+
+
 @pytest.mark.parametrize("alias_kind", ["directory_symlink", "file_symlink", "hardlink"])
 def test_replace_file_preserves_same_file_aliases(tmp_path, alias_kind):
     source = tmp_path / "source.txt"

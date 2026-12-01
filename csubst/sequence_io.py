@@ -99,6 +99,16 @@ def records_to_dict(records: Iterable[FastaRecord], key: str = 'description') ->
     return seq_dict
 
 
+def read_fasta_with_aliases(source: Any) -> dict[str, str]:
+    """Look up tree tips by full FASTA header or unique first token."""
+    sequences: dict[str, str] = {}
+    for record in iter_fasta_records(source):
+        if record.id in sequences:
+            raise ValueError('Duplicate FASTA header "{}" found.'.format(record.id))
+        sequences[record.id] = sequences[record.description] = record.sequence
+    return sequences
+
+
 def write_fasta_records(
     records: Iterable[FastaRecord], destination: Any, line_width: int = 60
 ) -> int:
@@ -127,5 +137,5 @@ def write_fasta_records(
 def write_fasta_dict(
     sequences: Mapping[str, str], destination: Any, line_width: int = 60
 ) -> int:
-    records = [FastaRecord(str(name), str(seq)) for name, seq in sequences.items()]
+    records = (FastaRecord(str(name), str(seq)) for name, seq in sequences.items())
     return write_fasta_records(records, destination, line_width=line_width)

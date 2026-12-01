@@ -177,13 +177,6 @@ def _normalize_branch_ids(branch_ids):
     return np.array(normalized, dtype=np.int64)
 
 
-def _count_branch_memberships(cb, bid_cols, ids):
-    if len(bid_cols) == 0:
-        return np.zeros(shape=(cb.shape[0],), dtype=np.int64)
-    bid_matrix = cb.loc[:, bid_cols].to_numpy(copy=False)
-    return _count_branch_memberships_from_bid_matrix(bid_matrix=bid_matrix, ids=ids)
-
-
 def _count_branch_memberships_from_bid_matrix(bid_matrix, ids):
     bid_matrix = np.asarray(bid_matrix, dtype=np.int64)
     if bid_matrix.ndim != 2:

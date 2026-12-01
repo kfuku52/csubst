@@ -1408,13 +1408,8 @@ def plot_tree_site(df: pd.DataFrame, g: MutableMapping[str, Any]) -> list[str]:
         mean_counts = g.get('scan_observation') == 'bridge'
         finite_heat = heat_values[np.isfinite(heat_values)]
         heat_vmax = max(1.0, float(finite_heat.max())) if mean_counts and finite_heat.size else 1.0
-        heatmap_cmap = plt.get_cmap('viridis')
-        if hasattr(heatmap_cmap, 'copy'):
-            heatmap_cmap = heatmap_cmap.copy()
-        else:
-            heatmap_cmap = matplotlib.colors.ListedColormap(heatmap_cmap(np.linspace(0, 1, 256)))
-        # Match alignment gap representation for missing/gap cells in PP heatmap.
-        heatmap_cmap.set_bad(color=(1.0, 1.0, 1.0, 1.0))
+        # Match the white background used for gaps in the alignment.
+        heatmap_cmap = plt.get_cmap('viridis').with_extremes(bad='white')
         _ = draw_lineage_site_heatmap(
             ax_heat=ax_heat,
             heat_values=heat_values,

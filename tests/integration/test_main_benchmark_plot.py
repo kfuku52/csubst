@@ -43,6 +43,16 @@ def _write_benchmark_manifest(dir_path, summary_path):
     return manifest_path
 
 
+def test_collect_copied_benchmark_prefers_local_summary(tmp_path):
+    original = _write_benchmark_summary(tmp_path / "original", [{"label": "old"}])
+    copied = _write_benchmark_summary(tmp_path / "copy", [{"label": "new"}])
+    manifest = _write_benchmark_manifest(copied.parent, copied)
+    rows = pd.read_csv(manifest, sep="\t")
+    rows["output_path"] = str(original)
+    rows.to_csv(manifest, sep="\t", index=False)
+    assert main_benchmark_plot._collect_benchmark_summary_paths(copied.parent, False) == [str(copied)]
+
+
 @pytest.mark.slow
 def test_main_benchmark_plot_collects_manifest_and_fallback_outputs(tmp_path):
     bench_a = tmp_path / "bench_a"

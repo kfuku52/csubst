@@ -13,6 +13,7 @@ from csubst import output_safety
 from csubst import parser_misc
 from csubst import runtime
 from csubst import sequence
+from csubst import structure_coordinates
 from csubst import site_output
 from csubst import substitution
 from csubst import substitution_sparse
@@ -319,9 +320,12 @@ def add_substitution_labels(df, SN, sub_type, SN_colors, ax, g):
     des_cols = anc_cols.str.replace('_anc', '')
     x_min_dist = (df_sub.loc[:,'codon_site_alignment'].max()+1) / 35
     x_offset = (df_sub.loc[:,'codon_site_alignment'].max()+1) / 300
+    labels = structure_coordinates.residue_labels(df_sub, chain_name)
     for i in df_sub.index:
         x_value = df_sub.at[i,'codon_site_alignment']
-        chain_site = df_sub.at[i,chain_col]
+        chain_site = labels.at[i]
+        if not chain_site:
+            continue
         anc_state = '/'.join(df_sub.loc[i,anc_cols].unique())
         des_state = '/'.join(df_sub.loc[i,des_cols].unique())
         sub_text = anc_state+str(chain_site)+des_state
@@ -2041,36 +2045,13 @@ def _select_vesm_plot_sites(events, max_sites):
 
 
 def _get_vesm_structure_label_by_site(df, sites):
-    pdb_cols = [str(col) for col in df.columns if str(col).startswith('codon_site_pdb_')]
-    if len(pdb_cols) == 0:
+    chain = structure_coordinates.best_chain(df)
+    if chain is None:
         return {int(site): '' for site in sites}
-    best_col = None
-    best_count = -1
-    for col in pdb_cols:
-        values = pd.to_numeric(df[col], errors='coerce').fillna(0).to_numpy(dtype=np.int64, copy=False)
-        count = int((values > 0).sum())
-        if count > best_count:
-            best_col = col
-            best_count = count
-    if best_col is None:
-        return {int(site): '' for site in sites}
-    chain_label = best_col.replace('codon_site_pdb_', '', 1)
-    row_by_site = {
-        int(value): index
-        for index,value in zip(df.index.tolist(), df['codon_site_alignment'].astype(int).tolist())
-    }
-    out = {}
-    for site in sites:
-        row_index = row_by_site.get(int(site), None)
-        if row_index is None:
-            out[int(site)] = ''
-            continue
-        residue = pd.to_numeric(pd.Series([df.at[row_index, best_col]]), errors='coerce').iloc[0]
-        if pd.isna(residue) or int(residue) <= 0:
-            out[int(site)] = 'unmapped'
-        else:
-            out[int(site)] = '{}:{}'.format(chain_label, int(residue))
-    return out
+    labels = structure_coordinates.residue_labels(df, chain)
+    by_site = dict(zip(df['codon_site_alignment'].astype(int),
+                       (f'{chain}:{label}' if label else 'unmapped' for label in labels)))
+    return {int(site): by_site.get(int(site), '') for site in sites}
 
 
 def _get_vesm_branch_color_by_id(g, branch_ids):
@@ -2388,19 +2369,20 @@ def main_sites(g):
             g = parser_biodb.pdb_sequence_search(g, local_searches=local_searches, alphafold_lookup=alphafold_lookup)
         if (g['pdb'] is not None):
             id_base = os.path.basename(g['pdb'])
-            id_base = re.sub('.pdb$', '', id_base)
-            id_base = re.sub('.cif$', '', id_base)
+            id_base = id_base.removesuffix('.pdb').removesuffix('.cif')
             g['pdb_outfile_base'] = os.path.join(g['site_outdir'], site_prefix + '.' + id_base)
             parser_pymol.initialize_pymol(pdb_id=g['pdb'], g=g)
             num_chain = parser_pymol.get_num_chain()
-            if num_chain >= g['pymol_max_num_chain']:
+            within_chain_limit = num_chain <= g['pymol_max_num_chain']
+            if not within_chain_limit:
                 print(f'Number of chains ({num_chain}) in the PDB file is larger than the maximum number of chains allowed (--pymol_max_num_chain {g["pymol_max_num_chain"]}). PyMOL session image generation is disabled.', flush=True)
-                g['pymol_img'] = False
             if g['user_alignment'] is not None:
                 g['mafft_add_fasta'] = g['user_alignment']
                 print('User protein alignment file is provided. Using it for the coordinate mapping.', flush=True)
                 print('Please make sure that the alignment site positions are consistent with the input codon alignment.', flush=True)
-                df = parser_pymol.add_coordinate_from_user_alignment(df=df, user_alignment=g['mafft_add_fasta'])
+                df = parser_pymol.add_coordinate_from_user_alignment(
+                    df, g['mafft_add_fasta'], num_alignment_sites=g['num_input_site'],
+                )
             else:
                 g['mafft_add_fasta'] = g['pdb_outfile_base']+'.fa'
                 parser_pymol.write_mafft_alignment(g=g)
@@ -2417,7 +2399,7 @@ def main_sites(g):
                 g=g,
                 branch_ids=g['branch_ids'],
             )
-            if g['pymol_img'] and should_save_pymol_views(g):
+            if g['pymol_img'] and within_chain_limit and should_save_pymol_views(g):
                 parser_pymol.save_six_views()
                 pymol_pdf_path = os.path.join(g['site_outdir'], f'{site_prefix}.{id_base}.pymol.pdf')
                 parser_pymol.save_6view_pdf(pdf_filename=pymol_pdf_path)

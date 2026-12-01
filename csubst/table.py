@@ -4,6 +4,8 @@ import pandas as pd
 import re
 import time
 
+from csubst.output_stat import split_cutoff_stat_tokens
+
 def _normalize_integer_like(values, column_name):
     arr = np.asarray(values, dtype=object).reshape(-1)
     normalized = []
@@ -185,48 +187,9 @@ def get_cutoff_stat_bool_array(cb, cutoff_stat_str, *, plan=None):
     return is_enough_stat
 
 
-def _split_cutoff_stat_tokens(cutoff_stat_str):
-    text = str(cutoff_stat_str)
-    tokens = []
-    current = []
-    depth_paren = 0
-    depth_bracket = 0
-    depth_brace = 0
-    escaped = False
-    for ch in text:
-        if escaped:
-            current.append(ch)
-            escaped = False
-            continue
-        if ch == '\\':
-            current.append(ch)
-            escaped = True
-            continue
-        if ch == '(':
-            depth_paren += 1
-        elif ch == ')' and depth_paren > 0:
-            depth_paren -= 1
-        elif ch == '[':
-            depth_bracket += 1
-        elif ch == ']' and depth_bracket > 0:
-            depth_bracket -= 1
-        elif ch == '{':
-            depth_brace += 1
-        elif ch == '}' and depth_brace > 0:
-            depth_brace -= 1
-        if (ch == '|') and (depth_paren == 0) and (depth_bracket == 0) and (depth_brace == 0):
-            tokens.append(''.join(current).strip())
-            current = []
-            continue
-        current.append(ch)
-    tokens.append(''.join(current).strip())
-    return tokens
-
-
 def parse_cutoff_stat(cutoff_stat_str):
     cutoff_stat_entries = []
-    cutoff_stat_list = [s.replace('\'', '').replace('\"', '').strip() for s in _split_cutoff_stat_tokens(cutoff_stat_str)]
-    for cutoff_stat in cutoff_stat_list:
+    for cutoff_stat in split_cutoff_stat_tokens(cutoff_stat_str):
         if cutoff_stat == '':
             continue
         cutoff_stat_list2 = cutoff_stat.rsplit(',', 1)

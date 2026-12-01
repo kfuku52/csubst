@@ -8,13 +8,13 @@ import copy
 import os
 import re
 import subprocess
-import time
 
 from csubst import sequence
 from csubst import output_safety
 from csubst import sequence_io
 from csubst import resource_cache
 from csubst import runtime
+from csubst import structure_coordinates
 from csubst import structure_resources
 from csubst import utility
 from csubst import ete
@@ -113,22 +113,6 @@ def _cmd_color_organic():
 
 def _has_organic_ligand():
     return (_cmd_count_atoms('organic') > 0)
-
-
-def _extract_positive_site_array(series):
-    values = pd.to_numeric(series, errors='coerce').to_numpy(dtype=np.float64, copy=True)
-    valid_mask = np.isfinite(values)
-    if valid_mask.any():
-        valid_mask &= np.isclose(values, np.rint(values))
-    site_values = np.zeros(values.shape[0], dtype=np.int64)
-    if valid_mask.any():
-        rounded = np.rint(values[valid_mask]).astype(np.int64, copy=False)
-        positive_mask = rounded > 0
-        valid_positions = np.flatnonzero(valid_mask)
-        invalid_positions = valid_positions[~positive_mask]
-        valid_mask[invalid_positions] = False
-        site_values[valid_positions[positive_mask]] = rounded[positive_mask]
-    return site_values, valid_mask
 
 
 def initialize_pymol(pdb_id, g=None):
@@ -231,24 +215,15 @@ def write_mafft_alignment(g):
             stderr_text = 'unknown error'
         txt = 'MAFFT failed with exit code {}: {}'
         raise RuntimeError(txt.format(out_mafft.returncode, stderr_text))
-    with open(g['mafft_add_fasta'], 'w') as f:
-        f.write(out_mafft.stdout.decode('utf8'))
-    if os.path.getsize(g['mafft_add_fasta'])==0:
+    if not out_mafft.stdout:
         txt = 'File size of {} is 0. A wrong ID might be specified in --pdb.'
         raise ValueError(txt.format(g['mafft_add_fasta']))
-    print('')
-    map_generated = False
-    for i in range(10):
-        if os.path.exists(mafft_map_file):
-            print('MAFFT alignment file was generated: {}'.format(g['mafft_add_fasta']), flush=True)
-            map_generated = True
-            break
-        else:
-            print('MAFFT alignment file not detected. Waiting {:} sec'.format(i+1), flush=True)
-            time.sleep(1)
-    if not map_generated:
-        txt = 'MAFFT map output file was not generated: {}'
-        raise RuntimeError(txt.format(mafft_map_file))
+    if not os.path.isfile(mafft_map_file):
+        raise RuntimeError('MAFFT map output file was not generated: {}'.format(mafft_map_file))
+    output_safety.validate_destination(g['mafft_add_fasta'])
+    with open(g['mafft_add_fasta'], 'w') as f:
+        f.write(out_mafft.stdout.decode('utf8'))
+    print('MAFFT alignment file was generated: {}'.format(g['mafft_add_fasta']), flush=True)
     print(
         "Since CSUBST does not automatically exclude poorly aligned regions, "
         "please carefully check the MAFFT alignment file before interpreting substitution events.",
@@ -274,82 +249,38 @@ def write_mafft_alignment(g):
     print('', flush=True)
 
 def get_residue_numberings():
-    out = dict()
-    object_names = pymol.cmd.get_names()
-    object_names = [ on for on in object_names if not on.endswith('_pol_conts') ]
-    print('Detected protein structure objects: {}'.format(', '.join(object_names)))
-    for object_name in object_names:
-        for ch in pymol.cmd.get_chains(object_name):
-            pymol.stored.residues = []
-            txt_selection = '{} and chain {} and name ca'.format(object_name, ch)
-            pymol.cmd.iterate(selection=txt_selection, expression='stored.residues.append(resi)')
-            residue_numbers = [ int(x) for x in pymol.stored.residues if not bool(re.search('[a-zA-Z]', x)) ]
-            residue_numbers = sorted(list(set(residue_numbers))) # Drop occasionally observed duplications
-            residue_iloc = np.arange(len(residue_numbers)) + 1
-            col1 = 'codon_site_'+object_name+'_'+ch
-            col2 = 'codon_site_pdb_'+object_name+'_'+ch
-            dict_tmp = {col1:residue_iloc, col2:residue_numbers}
-            df_tmp = pd.DataFrame(dict_tmp)
-            out[object_name+'_'+ch] = df_tmp
+    # Use the same guide atoms and ordering as get_fastastr(polymer.protein).
+    residues = {}
+    pymol.cmd.iterate(
+        'polymer.protein & guide & alt +A',
+        'residues.setdefault((model, chain), []).append(resi)',
+        space={'residues': residues},
+    )
+    out = {}
+    for (object_name, chain), labels in residues.items():
+        if object_name.endswith('_pol_conts'):
+            continue
+        key = object_name + '_' + chain
+        # The integer output uses 0 for unmapped residues. An insertion-coded
+        # residue still occupies a sequence position before the next number.
+        out[key] = pd.DataFrame({
+            'pdb_residue_label_' + key: labels,
+            'codon_site_' + key: np.arange(1, len(labels) + 1),
+            'codon_site_pdb_' + key: [int(x) if re.fullmatch(r'[+-]?[0-9]+', x) else 0 for x in labels],
+        })
     return out
 
 def add_pdb_residue_numbering(df):
-    residue_numberings = get_residue_numberings()
-    object_names = [on for on in pymol.cmd.get_names() if not on.endswith('_pol_conts')]
-    for object_name in object_names:
-        for ch in pymol.cmd.get_chains(object_name):
-            key = object_name+'_'+ch
-            if key not in residue_numberings:
-                continue
-            if residue_numberings[key].shape[0]==0:
-                continue
-            if 'codon_site_'+key in df.columns:
-                df = pd.merge(df, residue_numberings[key], on='codon_site_'+key, how='left')
-                df['codon_site_pdb_'+key] = df['codon_site_pdb_'+key].fillna(0).astype(int)
+    for key, numbering in get_residue_numberings().items():
+        site_col = 'codon_site_' + key
+        if site_col in df and not numbering.empty:
+            df = df.merge(numbering, on=site_col, how='left')
+            df['codon_site_pdb_' + key] = df['codon_site_pdb_' + key].fillna(0).astype(int)
+            df['pdb_residue_label_' + key] = df['pdb_residue_label_' + key].fillna('')
     print('The column "codon_site_**ID**" indicates the positions of codons/amino acids in the sequence "**ID**" in the input alignment. 0 = missing site.')
     print('The column "codon_site_pdb_**ID**" indicates the positions of codons/amino acids in the sequence "**ID**" in the PDB file. 0 = missing site.')
+    print('pdb_residue_label_**ID** preserves the PDB author number and insertion code. An empty field indicates an unmapped site.')
     return df
-
-
-def _select_best_pdb_chain_column(df):
-    pdb_cols = [col for col in df.columns.tolist() if str(col).startswith('codon_site_pdb_')]
-    if len(pdb_cols) == 0:
-        return None
-    best_col = None
-    best_score = None
-    for col in sorted(pdb_cols):
-        values = pd.to_numeric(df.loc[:, col], errors='coerce').fillna(0).to_numpy(dtype=np.int64, copy=False)
-        is_mapped = values > 0
-        mapped_count = int(is_mapped.sum())
-        unique_count = int(np.unique(values[is_mapped]).shape[0]) if mapped_count > 0 else 0
-        score = (mapped_count, unique_count, col)
-        if (best_score is None) or (score > best_score):
-            best_col = col
-            best_score = score
-    return best_col
-
-
-def _parse_pdb_residue_number(value):
-    if pd.isna(value):
-        return None
-    if isinstance(value, (bool, np.bool_)):
-        return None
-    if isinstance(value, (int, np.integer)):
-        residue = int(value)
-    elif isinstance(value, (float, np.floating)):
-        if (not np.isfinite(value)) or (not float(value).is_integer()):
-            return None
-        residue = int(value)
-    else:
-        txt = str(value).strip()
-        if txt == '':
-            return None
-        if not bool(re.fullmatch(r'[+-]?[0-9]+(?:\.0+)?', txt)):
-            return None
-        residue = int(float(txt))
-    if residue <= 0:
-        return None
-    return residue
 
 
 def _get_chain_ca_coordinates():
@@ -358,13 +289,10 @@ def _get_chain_ca_coordinates():
     for object_name in object_names:
         for ch in pymol.cmd.get_chains(object_name):
             key = object_name + '_' + ch
-            model = pymol.cmd.get_model('{} and chain {} and name ca'.format(object_name, ch))
+            model = pymol.cmd.get_model('{} and chain {} and polymer.protein and name CA and alt +A'.format(object_name, ch or '""'))
             residue_coord = dict()
             for atom in model.atom:
-                residue = _parse_pdb_residue_number(atom.resi)
-                if residue is None:
-                    continue
-                residue_coord[int(residue)] = np.array(atom.coord, dtype=np.float64)
+                residue_coord.setdefault(atom.resi, np.asarray(atom.coord, dtype=np.float64))
             out[key] = residue_coord
     return out
 
@@ -374,21 +302,19 @@ def add_contact_degree_from_structure(df, distance_cutoff=8.0, chain_col=None):
     if distance_cutoff <= 0:
         raise ValueError('distance_cutoff should be > 0.')
     out = df.copy(deep=True)
-    if chain_col is None:
-        chain_col = _select_best_pdb_chain_column(df=out)
-    if chain_col is None:
+    chain_name = structure_coordinates.best_chain(out) if chain_col is None else chain_col.removeprefix('codon_site_pdb_')
+    if chain_name is None:
         out.loc[:, 'epistasis_contact_chain'] = ''
         out.loc[:, 'epistasis_contact_residue'] = 0
+        out.loc[:, 'epistasis_contact_residue_label'] = ''
         out.loc[:, 'epistasis_contact_degree'] = np.nan
         out.loc[:, 'epistasis_contact_degree_z'] = 0.0
         out.loc[:, 'epistasis_contact_proximity'] = np.nan
         out.loc[:, 'epistasis_contact_proximity_z'] = 0.0
         return out
-    chain_name = str(chain_col).replace('codon_site_pdb_', '', 1)
-    residue_values = pd.to_numeric(out.loc[:, chain_col], errors='coerce').fillna(0).astype(np.int64).to_numpy(copy=False)
-    coord_by_chain = _get_chain_ca_coordinates()
-    chain_coord = coord_by_chain.get(chain_name, dict())
-    mapped_residues = sorted(list(set([int(v) for v in residue_values.tolist() if (int(v) > 0) and (int(v) in chain_coord)])))
+    labels = structure_coordinates.residue_labels(out, chain_name)
+    chain_coord = _get_chain_ca_coordinates().get(chain_name, {})
+    mapped_residues = sorted(set(labels) & chain_coord.keys())
     residue_degree = dict()
     residue_proximity = dict()
     if len(mapped_residues) > 0:
@@ -401,21 +327,14 @@ def add_contact_degree_from_structure(df, distance_cutoff=8.0, chain_col=None):
         proximity_weight = np.clip((distance_cutoff - dist) / distance_cutoff, a_min=0.0, a_max=None)
         np.fill_diagonal(proximity_weight, 0.0)
         proximity = proximity_weight.sum(axis=1, dtype=np.float64)
-        residue_degree = {int(resi): int(deg) for resi, deg in zip(mapped_residues, degree.tolist())}
-        residue_proximity = {int(resi): float(prox) for resi, prox in zip(mapped_residues, proximity.tolist())}
-    degree_values = np.full(shape=(out.shape[0],), fill_value=np.nan, dtype=np.float64)
-    proximity_values = np.full(shape=(out.shape[0],), fill_value=np.nan, dtype=np.float64)
-    selected_residue = np.zeros(shape=(out.shape[0],), dtype=np.int64)
-    for i, residue in enumerate(residue_values.tolist()):
-        if residue <= 0:
-            continue
-        selected_residue[i] = int(residue)
-        if int(residue) in residue_degree:
-            degree_values[i] = float(residue_degree[int(residue)])
-        if int(residue) in residue_proximity:
-            proximity_values[i] = float(residue_proximity[int(residue)])
+        residue_degree = dict(zip(mapped_residues, degree))
+        residue_proximity = dict(zip(mapped_residues, proximity))
+    degree_values = labels.map(residue_degree).to_numpy(dtype=np.float64)
+    proximity_values = labels.map(residue_proximity).to_numpy(dtype=np.float64)
     out.loc[:, 'epistasis_contact_chain'] = chain_name
-    out.loc[:, 'epistasis_contact_residue'] = selected_residue
+    legacy = pd.to_numeric(out['codon_site_pdb_' + chain_name], errors='coerce').fillna(0).astype(np.int64)
+    out.loc[:, 'epistasis_contact_residue'] = legacy.clip(lower=0)
+    out.loc[:, 'epistasis_contact_residue_label'] = labels
     out.loc[:, 'epistasis_contact_degree'] = degree_values
     out.loc[:, 'epistasis_contact_proximity'] = proximity_values
     degree_z_values = np.zeros(shape=(out.shape[0],), dtype=np.float64)
@@ -504,50 +423,41 @@ def add_coordinate_from_mafft_map(df, mafft_map_file='tmp.csubst.pdb_seq.fa.map'
             df.loc[df[codon_col] == 0, aa_col] = ''
     return df
 
-def add_coordinate_from_user_alignment(df, user_alignment):
+def add_coordinate_from_user_alignment(df, user_alignment, *, num_alignment_sites=None):
     print('Loading amino acid coordinates from: {}'.format(user_alignment), flush=True)
     pdb_fasta = pymol.cmd.get_fastastr(selection='polymer.protein', state=-1, quiet=1)
-    tmp_pdb_fasta = runtime.temp_path('tmp.csubst.pdb_seq.fa')
-    with open(tmp_pdb_fasta, 'w') as f:
-        f.write(pdb_fasta)
-    pdb_seqs = sequence_io.read_fasta_records(tmp_pdb_fasta)
-    user_seqs = sequence_io.read_fasta_records(user_alignment)
-    num_matched_sequences = 0
-    for user_seq in user_seqs:
-        for pdb_seq in pdb_seqs:
-            if user_seq.name!=pdb_seq.name:
-                continue
-            num_matched_sequences += 1
-            user_seq_str = user_seq.sequence.upper()
-            pdb_seq_str = pdb_seq.sequence.upper()
-            user_seq_counter = 0
-            pdb_seq_counter = 0
-            row_labels = df.index.to_list()
-            txt = 'The alignment length should match between --alignment_file ({} sites) and --user_alignment ({} sites)'
-            if len(user_seq_str) != len(row_labels):
-                raise ValueError(txt.format(len(row_labels), len(user_seq_str)))
-            df['aa_' + user_seq.name] = ''
-            df['codon_site_' + user_seq.name] = 0
-            while user_seq_counter <= (len(row_labels) - 1):
-                if user_seq_str[user_seq_counter]=='-':
-                    user_seq_counter += 1
-                    continue
-                if pdb_seq_counter >= len(pdb_seq_str):
-                    txt = 'Unable to map --user_alignment residue at position {} for sequence "{}" to the PDB sequence "{}".'
-                    raise ValueError(txt.format(user_seq_counter + 1, user_seq.name, pdb_seq.name))
-                if user_seq_str[user_seq_counter]==pdb_seq_str[pdb_seq_counter]:
-                    row_label = row_labels[user_seq_counter]
-                    df.at[row_label, 'aa_' + user_seq.name] = user_seq_str[user_seq_counter]
-                    df.at[row_label, 'codon_site_' + user_seq.name] = pdb_seq_counter + 1
-                    user_seq_counter += 1
-                    pdb_seq_counter += 1
-                else:
-                    pdb_seq_counter += 1
-    if num_matched_sequences == 0:
-        pdb_names = sorted([seq.name for seq in pdb_seqs])
-        user_names = sorted([seq.name for seq in user_seqs])
+    pdb_seqs = sequence_io.records_to_dict(sequence_io.iter_fasta_records(StringIO(pdb_fasta)), key='id')
+    user_seqs = sequence_io.records_to_dict(sequence_io.iter_fasta_records(user_alignment), key='id')
+    matched = [name for name in user_seqs if name in pdb_seqs]
+    if not matched:
         txt = 'No sequence name overlap was found between PDB-derived sequences ({}) and --user_alignment sequences ({}).'
-        raise ValueError(txt.format(','.join(pdb_names), ','.join(user_names)))
+        raise ValueError(txt.format(','.join(sorted(pdb_seqs)), ','.join(sorted(user_seqs))))
+
+    if num_alignment_sites is None:
+        num_alignment_sites = len(df)
+    sites = (df['codon_site_alignment'].to_numpy(dtype=np.int64) - 1
+             if 'codon_site_alignment' in df else np.arange(len(df)))
+    if np.any((sites < 0) | (sites >= num_alignment_sites)):
+        raise ValueError('Site table coordinates fall outside the input alignment.')
+    for name in matched:
+        aligned = user_seqs[name].upper()
+        if len(aligned) != num_alignment_sites:
+            txt = 'The alignment length should match between --alignment_file ({} sites) and --user_alignment ({} sites)'
+            raise ValueError(txt.format(num_alignment_sites, len(aligned)))
+        pdb_sequence = pdb_seqs[name].upper()
+        coordinates = np.zeros(num_alignment_sites, dtype=np.int64)
+        offset = 0
+        for site, residue in enumerate(aligned):
+            if residue == '-':
+                continue
+            pos = pdb_sequence.find(residue, offset)
+            if pos == -1:
+                txt = 'Unable to map --user_alignment residue at position {} for sequence "{}" to the PDB sequence "{}".'
+                raise ValueError(txt.format(site + 1, name, name))
+            offset = pos + 1
+            coordinates[site] = offset
+        df['aa_' + name] = [aligned[i] if coordinates[i] else '' for i in sites]
+        df['codon_site_' + name] = coordinates[sites]
     return df
 
 def calc_aa_identity(g):
@@ -639,28 +549,19 @@ def set_color_gray(object_names, residue_numberings, gray_value):
             key = object_name+'_'+ch
             if key not in residue_numberings:
                 continue
-            codon_site_pdb = residue_numberings[key].loc[:,'codon_site_pdb_'+key]
-            is_nonzero = (codon_site_pdb!=0)
-            if not is_nonzero.any():
-                continue
-            residue_start = codon_site_pdb.loc[is_nonzero].min()
-            residue_end = codon_site_pdb.loc[is_nonzero].max()
-            if pd.isna(residue_start) or pd.isna(residue_end):
-                continue
-            _cmd_color(
-                'gray{}'.format(gray_value),
-                '{} and chain {} and resi {:}-{:}'.format(object_name, ch, int(residue_start), int(residue_end)),
-            )
+            labels = structure_coordinates.residue_labels(residue_numberings[key], key)
+            mapped = labels[labels != '']
+            if not mapped.empty:
+                _cmd_color('gray{}'.format(gray_value), structure_coordinates.pymol_residue_selection(object_name, ch, mapped))
+
 
 
 def _paint_sites_with_hex(object_name, chain_id, sites, hex_value, label):
     if len(sites)==0:
         print('Skipping site painting. No amino acid substitutions: {}'.format(label), flush=True)
         return None
-    sites = sorted(list(set([int(site) for site in sites])))
     print('Amino acid sites with {} will be painted with {}.'.format(label, hex_value), flush=True)
-    txt_resi = '+'.join([str(site) for site in sites])
-    _cmd_color(hex_value, '{} and chain {} and resi {}'.format(object_name, chain_id, txt_resi))
+    _cmd_color(hex_value, structure_coordinates.pymol_residue_selection(object_name, chain_id, sites))
     return None
 
 
@@ -685,7 +586,7 @@ def _paint_intensity_sites(object_name, chain_id, site_values, label):
     for site,value in site_values.items():
         frac = min(max(float(value)/max_value, 0.0), 1.0)
         bin_index = int(round(frac * (num_bin-1)))
-        bins[bin_index].append(int(site))
+        bins[bin_index].append(site)
     txt = '{}: max summed substitution probability = {:.4f}'
     print(txt.format(label, max_value), flush=True)
     for bin_index,sites in bins.items():
@@ -777,29 +678,6 @@ def _normalize_branch_ids(branch_ids):
     return normalized
 
 
-def _parse_positive_site(value):
-    if pd.isna(value):
-        return None
-    if isinstance(value, (bool, np.bool_)):
-        return None
-    if isinstance(value, (int, np.integer)):
-        site = int(value)
-    elif isinstance(value, (float, np.floating)):
-        if (not np.isfinite(value)) or (not float(value).is_integer()):
-            return None
-        site = int(value)
-    else:
-        value_txt = str(value).strip()
-        if value_txt == '':
-            return None
-        if not bool(re.fullmatch(r'[+-]?[0-9]+(?:\.0+)?', value_txt)):
-            return None
-        site = int(value_txt.split('.', 1)[0])
-    if site <= 0:
-        return None
-    return site
-
-
 def _parse_bool_like(value):
     if isinstance(value, (bool, np.bool_)):
         return bool(value)
@@ -856,7 +734,8 @@ def set_vesm_colors(df, g, object_names):
             codon_site_col = 'codon_site_pdb_{}_{}'.format(object_name, chain_id)
             if codon_site_col not in df.columns:
                 continue
-            site_values,valid_site = _extract_positive_site_array(df[codon_site_col])
+            site_values = structure_coordinates.residue_labels(df, object_name + '_' + chain_id).to_numpy()
+            valid_site = site_values != ''
             bins = {index: [] for index in range(num_bin)}
             for row_index in np.flatnonzero(valid_site).tolist():
                 score = float(scores_all[row_index])
@@ -865,7 +744,7 @@ def set_vesm_colors(df, g, object_names):
                 fraction = (score + color_limit) / (2.0 * color_limit)
                 fraction = min(max(fraction, 0.0), 1.0)
                 bin_index = int(round(fraction * (num_bin - 1)))
-                bins[bin_index].append(int(site_values[row_index]))
+                bins[bin_index].append(site_values[row_index])
             for bin_index,sites in bins.items():
                 if len(sites) == 0:
                     continue
@@ -879,10 +758,7 @@ def set_vesm_colors(df, g, object_names):
                     hex_value=hex_value,
                     label='VESM LLR bin {}/{}'.format(bin_index + 1, num_bin),
                 )
-                txt_resi = '+'.join(str(site) for site in sorted(set(sites)))
-                selection_parts.append(
-                    '({} and chain {} and resi {})'.format(object_name, chain_id, txt_resi)
-                )
+                selection_parts.append('(' + structure_coordinates.pymol_residue_selection(object_name, chain_id, sites) + ')')
     if len(selection_parts) > 0:
         _cmd_select('vesm_scored', ' or '.join(selection_parts))
     print(
@@ -933,15 +809,16 @@ def set_substitution_colors(df, g, object_names, N_sub_cols):
             codon_site_col = 'codon_site_pdb_'+object_name+'_'+ch
             if codon_site_col not in df.columns:
                 continue
-            site_values, valid_site_mask = _extract_positive_site_array(df.loc[:, codon_site_col])
+            labels = structure_coordinates.residue_labels(df, object_name + '_' + ch)
+            site_values = labels.to_numpy()
+            valid_site_mask = site_values != ''
             if mode=='set':
                 if 'N_set_expr' not in df.columns:
                     print('Skipping site painting. N_set_expr column was not found for --mode set.', flush=True)
                     continue
                 selected_sites = []
-                for i in df.index:
-                    codon_site = _parse_positive_site(df.at[i, codon_site_col])
-                    if codon_site is None:
+                for i, codon_site in labels.items():
+                    if not codon_site:
                         continue
                     if _parse_bool_like(df.at[i, 'N_set_expr']):
                         selected_sites.append(codon_site)
@@ -958,7 +835,7 @@ def set_substitution_colors(df, g, object_names, N_sub_cols):
                 site_values = dict()
                 qualifying_mask = valid_site_mask & (total_prob_values >= float(g.get('min_single_prob', 0.8)))
                 for codon_site, total_sub in zip(mapped_sites[qualifying_mask], total_prob_values[qualifying_mask]):
-                    site_values[int(codon_site)] = max(site_values.get(int(codon_site), 0.0), float(total_sub))
+                    site_values[codon_site] = max(site_values.get(codon_site, 0.0), float(total_sub))
                 _paint_intensity_sites(
                     object_name=object_name,
                     chain_id=ch,
@@ -980,9 +857,8 @@ def set_substitution_colors(df, g, object_names, N_sub_cols):
                 branch_hex = _get_lineage_hex_by_branch(lineage_branch_ids, g=g)
                 site_by_branch = {bid: [] for bid in lineage_branch_ids}
                 lineage_min_prob = float(g.get('min_single_prob', 0.8))
-                for i in df.index:
-                    codon_site = _parse_positive_site(df.at[i, codon_site_col])
-                    if codon_site is None:
+                for i, codon_site in labels.items():
+                    if not codon_site:
                         continue
                     vals = df.loc[i, lineage_cols].to_numpy(dtype=float)
                     if vals.shape[0]==0:
@@ -1051,10 +927,11 @@ def set_substitution_colors(df, g, object_names, N_sub_cols):
                     label=key,
                 )
                 if key in ['OCNany2spe','OCNany2dif'] and len(color_sites[key])>0:
-                    txt_resi = '+'.join([str(site) for site in sorted(list(set(color_sites[key])))])
-                    _cmd_set('transparency', 0.3, '{} and chain {} and resi {}'.format(object_name, ch, txt_resi))
+                    selection = structure_coordinates.pymol_residue_selection(object_name, ch, color_sites[key])
+                    _cmd_set('transparency', 0.3, selection)
 
 def write_pymol_session(df, g):
+    output_safety.validate_destination(g['session_file_path'])
     df = df.reset_index(drop=True)
     _cmd_set('seq_view', 1)
     _cmd_set('surface_quality', int(g.get('pymol_surface_quality', -1)))

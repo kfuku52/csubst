@@ -12,6 +12,7 @@ from csubst import output_safety
 
 _RUN_TMPDIR_ENV = "CSUBST_RUN_TMPDIR"
 _RUN_TMPDIR_PREFIX = ".csubst_tmp_"
+_owned_tempdirs: set[tuple[int, str]] = set()
 _DEFAULT_OUTPUT_DIR = "."
 _DEFAULT_OUTPUT_PREFIX = "csubst"
 _DEFAULT_IQTREE_OUTDIR = "csubst_iqtree"
@@ -301,6 +302,7 @@ def get_run_tempdir(create=False, base_dir=None):
     if base_dir is not None:
         os.makedirs(base_dir, exist_ok=True)
     path = tempfile.mkdtemp(prefix=_RUN_TMPDIR_PREFIX, dir=base_dir)
+    _owned_tempdirs.add((os.getpid(), path))
     os.environ[_RUN_TMPDIR_ENV] = path
     return path
 
@@ -317,11 +319,17 @@ def temp_path(path):
     return os.path.join(run_tmpdir, os.path.basename(path_txt))
 
 
-def cleanup_run_tempdir():
-    path = get_run_tempdir(create=False)
-    if path is not None:
+def _cleanup_owned_tempdir(path):
+    key = (os.getpid(), path)
+    if key in _owned_tempdirs:
+        _owned_tempdirs.remove(key)
         shutil.rmtree(path, ignore_errors=True)
-    os.environ.pop(_RUN_TMPDIR_ENV, None)
+    if get_run_tempdir() == path:
+        os.environ.pop(_RUN_TMPDIR_ENV, None)
+
+
+def cleanup_run_tempdir():
+    _cleanup_owned_tempdir(get_run_tempdir())
 
 
 def cleanup_legacy_temp_artifacts(base_dir=None, prefix="tmp.csubst."):
@@ -336,15 +344,15 @@ def cleanup_legacy_temp_artifacts(base_dir=None, prefix="tmp.csubst."):
 
 @contextmanager
 def run_tempdir_context(base_dir=None):
-    created = False
-    if get_run_tempdir(create=False) is None:
-        get_run_tempdir(create=True, base_dir=base_dir)
-        created = True
+    existing = get_run_tempdir()
+    if existing is not None:
+        yield existing
+        return
+    path = get_run_tempdir(create=True, base_dir=base_dir)
     try:
-        yield get_run_tempdir(create=False)
+        yield path
     finally:
-        if created:
-            cleanup_run_tempdir()
+        _cleanup_owned_tempdir(path)
 
 
 def replace_file_cross_device(source, destination):

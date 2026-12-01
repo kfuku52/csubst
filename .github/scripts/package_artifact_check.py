@@ -69,6 +69,7 @@ required_typed_package_files = [
 ]
 
 with tarfile.open(sdist_path, "r:gz") as archive:
+    _forbid_suffixes(archive.getnames(), ["/tests/cython_test.py"], sdist_path)
     _require_suffixes(
         archive.getnames(),
         required_sources + required_notices + required_test_support + required_typed_package_files,
@@ -77,6 +78,9 @@ with tarfile.open(sdist_path, "r:gz") as archive:
 
 with zipfile.ZipFile(wheel_path) as archive:
     names = archive.namelist()
+    unexpected_modules = [name for name in names if name.endswith(".py") and not name.startswith("csubst/")]
+    if unexpected_modules:
+        raise RuntimeError("Python modules outside the csubst package: {}".format(unexpected_modules))
     _require_suffixes(
         names,
         [

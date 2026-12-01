@@ -134,7 +134,7 @@ def test_build_3di_state_from_state_pep_includes_root_when_selected():
 def test_build_tip_aa_and_3di_alignment_from_full_cds(tmp_path):
     tr = tree.add_numerical_node_labels(ete.PhyloNode("(A:1,B:1)R;", format=1))
     aln_path = tmp_path / "full_cds.fa"
-    aln_path.write_text(">A\nAAA---AAG\n>B\nGCT---NNN\n", encoding="utf-8")
+    aln_path.write_text(">A first tip\nAAA---AAG\n>B second tip\nGCT---NNN\n", encoding="utf-8")
     g = {
         "tree": tr,
         "full_cds_alignment_file": str(aln_path),

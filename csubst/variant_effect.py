@@ -384,7 +384,7 @@ def add_structure_coordinates_to_events(events, site_df):
     coordinate_cols = [
         col
         for col in site_df.columns
-        if str(col).startswith("codon_site_") and col != "codon_site_alignment"
+        if str(col).startswith(("codon_site_", "pdb_residue_label_")) and col != "codon_site_alignment"
     ]
     coordinate_table = site_df.loc[:, ["codon_site_alignment"] + coordinate_cols].copy()
     coordinate_table = coordinate_table.drop_duplicates(subset=["codon_site_alignment"], keep="first")

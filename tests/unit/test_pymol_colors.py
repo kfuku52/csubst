@@ -90,7 +90,8 @@ def test_set_substitution_colors_total_mode_keeps_mapped_site_array(monkeypatch)
     )
     df = pd.DataFrame(
         {
-            "codon_site_pdb_obj_A": [5, 8],
+            "codon_site_pdb_obj_A": [0, 8],
+            "pdb_residue_label_obj_A": ["5A", "8"],
             "N_sub_1": [0.5, 0.1],
             "N_sub_2": [0.4, 0.1],
         }
@@ -103,7 +104,7 @@ def test_set_substitution_colors_total_mode_keeps_mapped_site_array(monkeypatch)
         object_names=["obj"],
         N_sub_cols=n_sub_cols,
     )
-    assert any("resi 5" in command for command in commands)
+    assert any("resi 5A" in command for command in commands)
     assert not any("resi 8" in command for command in commands)
 
 

@@ -195,11 +195,14 @@ def test_add_structure_coordinates_to_events_keeps_long_event_rows():
     site_df = pd.DataFrame(
         {
             "codon_site_alignment": [1, 2],
-            "codon_site_pdb_obj_A": [42, 43],
+            "codon_site_pdb_obj_A": [0, 43],
+            "pdb_residue_label_obj_A": ["42A", "43"],
         }
     )
     out = variant_effect.add_structure_coordinates_to_events(events=events, site_df=site_df)
-    assert out["codon_site_pdb_obj_A"].tolist() == [42, 42]
+    assert out["codon_site_pdb_obj_A"].tolist() == [0, 0]
+    assert out["pdb_residue_label_obj_A"].tolist() == ["42A", "42A"]
+    assert main_sites._get_vesm_structure_label_by_site(site_df, [1]) == {1: "obj_A:42A"}
     assert "_context_sequence" not in out.columns
 
 

@@ -72,7 +72,7 @@ zip-safe = false
 version = { attr = "csubst.__version__" }
 
 [tool.setuptools.packages.find]
-include = ["csubst*"]
+include = ["csubst", "csubst.*"]
 
 [tool.setuptools.package-data]
 "*" = ["substitution_matrix/*.dat", "dataset/*"]

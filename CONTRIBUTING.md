@@ -72,3 +72,14 @@ output manifests before copying file names into the guides. A basic check uses
 `csubst dataset --name PGK` in an empty directory, followed by `csubst sites`
 with alignment `alignment.fa.gz`, tree `tree.nwk`, and branch IDs `23,51`.
 Its default manifest is `csubst_sites/csubst.branch_id23,51/csubst.outputs.tsv`.
+
+## Compatibility notes
+
+`csubst.genetic_code.get_codon_table_obsolete` and
+`csubst.combination.calc_substitution_patterns` are deprecated and scheduled
+for removal in a future breaking release. Both still accept their existing
+arguments. Use `get_codon_table(ncbi_id)` for built-in NCBI codon tables.
+
+For historical results that use the retired R plotting examples, see the
+[script](https://github.com/kfuku52/csubst/blob/8f03546822cfe090a30061d3e0217fe52c36775b/csubst/csubst_visualization.r)
+and [notebook](https://github.com/kfuku52/csubst/blob/8f03546822cfe090a30061d3e0217fe52c36775b/csubst/csubst_visualization.ipynb).

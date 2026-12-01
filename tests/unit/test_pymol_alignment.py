@@ -167,6 +167,32 @@ def test_add_coordinate_from_user_alignment_handles_non_default_dataframe_index(
     assert out.loc[[10, 11, 12, 13], "aa_x_A"].tolist() == ["A", "A", "A", "A"]
 
 
+def test_epistasis_user_alignment_maps_filtered_sites_and_selects_chain(tmp_path, monkeypatch):
+    from csubst import main_analyze, param
+    from factories import make_args
+
+    parser = _import_parser_pymol_with_fake_pymol(monkeypatch, ">x_A\nMEKA\n>x_B\nLLLA\n")
+    alignment = tmp_path / "user.fa"
+    alignment.write_text(">query\nME-A\n>x_A\nME-A\n>x_B\nLL-A\n")
+    g = param.get_global_parameters(make_args(
+        epistasis_pdb="x.pdb", epistasis_user_alignment=str(alignment), epistasis_site_metric="degree",
+        outdir=str(tmp_path),
+    ))
+    g.update(num_input_site=4, site_index_alignment=np.array([1, 2, 3]), sub_branches=[0])
+    monkeypatch.setattr(parser, "initialize_pymol", lambda **kwargs: None)
+    monkeypatch.setattr(parser, "add_pdb_residue_numbering",
+                        lambda df: df.assign(codon_site_pdb_x_A=df.codon_site_x_A))
+
+    def contact_degree(df, distance_cutoff, chain_col):
+        assert chain_col == "codon_site_pdb_x_A"
+        assert df["aa_x_A"].tolist() == ["E", "", "A"]
+        return df.assign(epistasis_contact_degree_z=df[chain_col])
+
+    monkeypatch.setattr(parser, "add_contact_degree_from_structure", contact_degree)
+    result = main_analyze._compute_epistasis_degree_from_structure(g, num_site=3)
+    np.testing.assert_array_equal(result, [2, 0, 4])
+
+
 def test_mask_subunit_handles_nan_identity_means_without_crashing(tmp_path, monkeypatch):
     parser_pymol = _import_parser_pymol_with_fake_pymol(
         monkeypatch=monkeypatch,
@@ -263,7 +289,6 @@ def test_write_mafft_alignment_rejects_empty_output(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(parser_pymol.sequence, "write_alignment", lambda outfile, mode, g, leaf_only: None)
     monkeypatch.setattr(parser_pymol.subprocess, "run", lambda *args, **kwargs: _Proc())
-    monkeypatch.setattr(parser_pymol.time, "sleep", lambda *_args, **_kwargs: None)
     with pytest.raises(ValueError, match="File size of .* is 0"):
         parser_pymol.write_mafft_alignment(g)
 
@@ -316,7 +341,6 @@ def test_write_mafft_alignment_raises_when_mapout_file_is_missing(tmp_path, monk
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(parser_pymol.sequence, "write_alignment", lambda outfile, mode, g, leaf_only: None)
     monkeypatch.setattr(parser_pymol.subprocess, "run", lambda *args, **kwargs: _Proc())
-    monkeypatch.setattr(parser_pymol.time, "sleep", lambda *_args, **_kwargs: None)
     with pytest.raises(RuntimeError, match="map output file was not generated"):
         parser_pymol.write_mafft_alignment(g)
 
@@ -378,6 +402,26 @@ def test_mask_subunit_skips_identity_scan_for_single_protein_chain(monkeypatch):
     assert out is None
 
 
+def test_insertion_code_preserves_following_residue_position(monkeypatch):
+    parser = _import_parser_pymol_with_fake_pymol(monkeypatch, ">x_A\nAAA\n", chains=["A"], names=["x"])
+
+    def iterate(selection, expression, space):
+        space["residues"][("x", "A")] = ["-1", "0", "10", "10A", "11"]
+
+    monkeypatch.setattr(parser.pymol.cmd, "iterate", iterate, raising=False)
+    frame = pd.DataFrame({"codon_site_x_A": [1, 2, 3, 4, 5, 0]})
+    mapped = parser.add_pdb_residue_numbering(frame)
+    assert mapped["codon_site_pdb_x_A"].tolist() == [-1, 0, 10, 0, 11, 0]
+    assert mapped["pdb_residue_label_x_A"].tolist() == ["-1", "0", "10", "10A", "11", ""]
+    from types import SimpleNamespace
+    atoms = [SimpleNamespace(resi=res, coord=[x, 0, 0]) for x, res in
+             [(0, "-1"), (1, "0"), (20, "10"), (2, "10A"), (21, "11")]]
+    monkeypatch.setattr(parser.pymol.cmd, "get_model", lambda sel: SimpleNamespace(atom=atoms), raising=False)
+    degree = parser.add_contact_degree_from_structure(mapped, distance_cutoff=1.5)
+    assert degree["epistasis_contact_residue_label"].tolist() == mapped["pdb_residue_label_x_A"].tolist()
+    np.testing.assert_allclose(degree["epistasis_contact_degree"], [1, 2, 1, 1, 1, np.nan])
+
+
 def test_add_pdb_residue_numbering_skips_pol_conts_objects(monkeypatch):
     parser_pymol = _import_parser_pymol_with_fake_pymol(
         monkeypatch=monkeypatch,
@@ -393,6 +437,7 @@ def test_add_pdb_residue_numbering_skips_pol_conts_objects(monkeypatch):
                 {
                     "codon_site_obj_A": [1],
                     "codon_site_pdb_obj_A": [10],
+                    "pdb_residue_label_obj_A": ["10"],
                 }
             )
         },

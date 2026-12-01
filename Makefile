@@ -32,7 +32,7 @@ typecheck:
 
 package:
 	$(PYTHON) -m build
-	$(PYTHON) -m twine check dist/*
+	$(PYTHON) -m twine check dist/csubst-*.tar.gz dist/csubst-*.whl
 
 clean:
 	$(PYTHON) -c 'from pathlib import Path; import shutil; [shutil.rmtree(path) for path in (Path("build"), Path("dist")) if path.exists()]'

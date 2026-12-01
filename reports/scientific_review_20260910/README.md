@@ -3,6 +3,18 @@
 2026-09-10。対象コミット: `dd37bee67b39199a1920600cf00c0ecb8566f477`。
 `analyze` は現行 `search` の別名。開始時の作業ツリーは clean。
 
+修正前の結果を再現するには、リポジトリのルートから下記を実行する。
+本体は監査対象の版、スクリプトは初めて収録された版を使用する。
+開発環境の Python と依存パッケージが必要。
+
+```bash
+repro_dir="$(mktemp -d)"
+git archive dd37bee67b39199a1920600cf00c0ecb8566f477 csubst | tar -xf - -C "$repro_dir"
+mkdir -p "$repro_dir/reports/scientific_review_20260910"
+git show feab6e46afbb96af7e4224c779b3104944b7bf9a:reports/scientific_review_20260910/reproduce.py > "$repro_dir/reports/scientific_review_20260910/reproduce.py"
+python "$repro_dir/reports/scientific_review_20260910/reproduce.py"
+```
+
 更新：ID 1 は、direct・一定速度 GTR の 3Di N 期待値と codon S 期待値を分離する修正を実施した。
 未対応モデルと translate の model-based 期待値は計算前に拒否する。
 [対応内容](RESOLUTION_3DI.md)。追加監査で根の節対応・ゼロ枝長・3Di サイトマスクも修正済み。

@@ -80,87 +80,46 @@ def _as_bool(value):
     return bool(value)
 
 
-def _iter_candidate_paths(root_dir, file_name, recursive):
-    root_dir_abs = os.path.abspath(root_dir)
-    if recursive:
-        for dirpath, _, filenames in os.walk(root_dir_abs):
-            if file_name in filenames:
-                yield os.path.join(dirpath, file_name)
+def _manifest_summary_paths(manifest_path):
+    try:
+        manifest = pd.read_csv(manifest_path, sep="\t", keep_default_na=False)
+    except Exception as exc:
+        print("Skipping unreadable manifest {}: {}".format(manifest_path, exc), flush=True)
         return
-    candidate = os.path.join(root_dir_abs, file_name)
-    if os.path.exists(candidate):
-        yield candidate
-
-
-def _resolve_manifest_output_path(manifest_path, row):
-    manifest_dir = os.path.dirname(os.path.abspath(manifest_path))
-    output_path = str(row.get("output_path", "")).strip()
-    if (output_path != "") and os.path.exists(output_path):
-        return os.path.abspath(output_path)
-    output_file = str(row.get("output_file", "")).strip()
-    if output_file == "":
-        return ""
-    if os.path.isabs(output_file):
-        candidate = output_file
-    else:
-        candidate = os.path.join(manifest_dir, output_file)
-    if os.path.exists(candidate):
-        return os.path.abspath(candidate)
-    if output_path != "":
-        return os.path.abspath(output_path)
-    return os.path.abspath(candidate)
-
-
-def _collect_manifest_summary_paths(root_dir, recursive):
-    summary_paths = list()
-    for manifest_path in _iter_candidate_paths(root_dir, "csubst_outputs.tsv", recursive=recursive):
-        try:
-            manifest_df = pd.read_csv(manifest_path, sep="\t")
-        except Exception as exc:
-            print("Skipping unreadable manifest {}: {}".format(manifest_path, exc), flush=True)
-            continue
-        if "output_kind" not in manifest_df.columns:
-            continue
-        matched = manifest_df.loc[manifest_df["output_kind"] == "benchmark_summary_tsv", :]
-        for _, row in matched.iterrows():
-            summary_path = _resolve_manifest_output_path(manifest_path=manifest_path, row=row)
-            if summary_path != "":
-                summary_paths.append(summary_path)
-    return summary_paths
-
-
-def _collect_fallback_summary_paths(root_dir, recursive):
-    root_dir_abs = os.path.abspath(root_dir)
-    summary_paths = list()
-    if recursive:
-        for dirpath, _, filenames in os.walk(root_dir_abs):
-            for file_name in filenames:
-                if not str(file_name).endswith("_benchmark_summary.tsv"):
-                    continue
-                summary_paths.append(os.path.join(dirpath, file_name))
-    else:
-        for file_name in os.listdir(root_dir_abs):
-            if str(file_name).endswith("_benchmark_summary.tsv"):
-                summary_paths.append(os.path.join(root_dir_abs, file_name))
-    return summary_paths
+    if "output_kind" not in manifest:
+        return
+    for _, row in manifest.loc[manifest["output_kind"] == "benchmark_summary_tsv"].iterrows():
+        output_file = str(row.get("output_file", "")).strip()
+        if output_file:
+            local_path = os.path.join(os.path.dirname(manifest_path), output_file)
+            if os.path.isfile(local_path):
+                yield local_path
+                continue
+        output_path = str(row.get("output_path", "")).strip()
+        if output_path or output_file:
+            yield output_path or local_path
 
 
 def _collect_benchmark_summary_paths(root_dir, recursive):
-    summary_paths = list()
-    summary_paths.extend(_collect_manifest_summary_paths(root_dir=root_dir, recursive=recursive))
-    summary_paths.extend(_collect_fallback_summary_paths(root_dir=root_dir, recursive=recursive))
-    dedup = list()
-    seen = set()
-    for path in summary_paths:
-        path_abs = os.path.abspath(path)
-        if path_abs in seen:
-            continue
-        if not os.path.exists(path_abs):
-            print("Skipping missing benchmark summary: {}".format(path_abs), flush=True)
-            continue
-        seen.add(path_abs)
-        dedup.append(path_abs)
-    return dedup
+    manifest_paths = []
+    summaries = []
+    for directory, _, filenames in os.walk(os.path.abspath(root_dir)):
+        for name in filenames:
+            path = os.path.join(directory, name)
+            if name.endswith("_benchmark_summary.tsv"):
+                summaries.append(path)
+            elif name.endswith("_outputs.tsv"):
+                manifest_paths.extend(_manifest_summary_paths(path))
+        if not recursive:
+            break
+    paths = dict.fromkeys(os.path.abspath(p) for p in manifest_paths + summaries)
+    found = []
+    for path in paths:
+        if os.path.isfile(path):
+            found.append(path)
+        else:
+            print("Skipping missing benchmark summary: {}".format(path), flush=True)
+    return found
 
 
 def _read_benchmark_runs(summary_path):
