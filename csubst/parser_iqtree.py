@@ -15,6 +15,7 @@ from itertools import zip_longest
 import numpy as np
 import pandas as pd
 
+from csubst import codon_observations
 from csubst import genetic_code
 from csubst import output_safety
 from csubst import resource_cache
@@ -83,19 +84,15 @@ def _fill_leaf_state_matrix_codon(seq, state_matrix, g, codon_lookup, codon_stat
             codon_lookup,
         )
         unresolved_sites = np.where(unresolved_mask != 0)[0]
-    for s in unresolved_sites:
-        codon = seq[(s * 3):((s + 1) * 3)]
-        codon_index = sequence.get_state_index(
+    def state_indices(codon):
+        return sequence.get_state_index(
             codon,
             g['codon_orders'],
             genetic_code.ambiguous_table,
             state_lookup=codon_state_lookup,
         )
-        if len(codon_index) == 0:
-            continue
-        weight = 1 / len(codon_index)
-        for ci in codon_index:
-            state_matrix[s, ci] = weight
+
+    codon_observations.fill_unresolved(seq, state_matrix, unresolved_sites, state_indices)
 
 
 def _is_version_at_least(version_text, minimum_text):

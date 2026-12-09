@@ -79,11 +79,13 @@ def _make_state_tensor_g(tmp_path, alignment_text):
 def test_fill_leaf_state_matrix_codon_handles_ambiguous_fallback():
     g = {"codon_orders": np.array(["AAA", "AAC", "AAG"], dtype=object)}
     lookup = parser_iqtree._build_unambiguous_codon_lookup(g["codon_orders"])
-    state_matrix = np.zeros((3, 3), dtype=np.float64)
-    parser_iqtree._fill_leaf_state_matrix_codon(seq="AAAAARAAG", state_matrix=state_matrix, g=g, codon_lookup=lookup)
-    np.testing.assert_allclose(state_matrix[0, :], [1.0, 0.0, 0.0], atol=1e-12)
-    np.testing.assert_allclose(state_matrix[1, :], [0.5, 0.0, 0.5], atol=1e-12)
-    np.testing.assert_allclose(state_matrix[2, :], [0.0, 0.0, 1.0], atol=1e-12)
+    state_matrix = np.zeros((7, 3), dtype=np.float64)
+    parser_iqtree._fill_leaf_state_matrix_codon(
+        seq="AAAAARAAG---AARNNNGAA", state_matrix=state_matrix, g=g, codon_lookup=lookup,
+    )
+    np.testing.assert_array_equal(state_matrix, [
+        [1, 0, 0], [0.5, 0, 0.5], [0, 0, 1], [0, 0, 0], [0.5, 0, 0.5], [0, 0, 0], [0, 0, 0],
+    ])
 
 
 def test_fill_leaf_state_matrix_codon_cython_matches_python_fallback(monkeypatch):
