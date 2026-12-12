@@ -142,3 +142,11 @@ def test_fixed_site_weights_keep_foreground_only_loading(asrv):
     out = parser_misc.resolve_state_loading(g)
     assert out['is_state_selective_loading']
     assert ids['B'] not in out['state_loaded_branch_ids']
+
+
+def test_annotate_tree_reports_conflicting_topology_with_identical_taxa(tmp_path):
+    path = tmp_path / 'different.treefile'
+    path.write_text('((A:1,C:1):1,(B:1,D:1):1);\n')
+    g = dict(iqtree_treefile=str(path), rooted_tree=ete.PhyloNode('((A:1,B:1):1,(C:1,D:1):1);', format=1))
+    with pytest.raises(ValueError, match='unrooted topologies'):
+        parser_misc.annotate_tree(g)

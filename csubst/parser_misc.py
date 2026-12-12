@@ -1448,12 +1448,15 @@ def annotate_tree(g, ignore_tree_inconsistency=False):
     if is_consistent_tree:
         g['tree'] = tree.transfer_root(tree_to=g['node_label_tree'], tree_from=g['rooted_tree'], verbose=False)
     else:
-        sys.stderr.write('Input tree and iqtree\'s treefile did not have identical leaves.\n')
+        same_taxa = set(ete.get_leaf_names(g['node_label_tree'])) == set(ete.get_leaf_names(g['rooted_tree']))
+        mismatch = 'unrooted topologies' if same_taxa else 'leaves'
+        message = "Input tree and iqtree's treefile did not have identical {}.".format(mismatch)
+        sys.stderr.write(message + '\n')
         if ignore_tree_inconsistency:
             sys.stderr.write('--rooted_tree will be used.\n')
             g['tree'] = g['rooted_tree']
         else:
-            raise ValueError('Input tree and iqtree\'s treefile did not have identical leaves.')
+            raise ValueError(message)
     g['tree'] = tree.add_numerical_node_labels(g['tree'])
     total_root_tree_len = sum([(n.dist or 0.0) for n in g['rooted_tree'].traverse()])
     total_iqtree_len = sum([(n.dist or 0.0) for n in g['node_label_tree'].traverse()])

@@ -505,3 +505,42 @@ def test_parent_distances_are_symmetric_and_use_maximum_for_triples(repeats):
     np.testing.assert_array_equal(result.dist_parent_bl, result.dist_bl)
     np.testing.assert_allclose(result.dist_bl_legacy, [1.1, 1.3] * repeats)
     assert tree.parent_distance(tr['A'], tr['B']) == 0.
+
+
+@pytest.mark.parametrize('newick', [
+    '((A:1,B:1):1,(C:1,(D:1,E:1):1):1);',
+    '(A:1,B:1,(C:1,(E:1,D:1):1):1);',
+    '(D:1,((C:1,(B:1,A:1):1):1,E:1):1);',
+    '((A:1,C:1):1,(B:1,(D:1,E:1):1):1);',
+    '(A:1,B:1,C:1,(D:1,E:1):1);',
+    '((A:1):1,B:1,(C:1,(D:1,E:1):1):1);',
+])
+def test_unrooted_comparison_preserves_split_signature(newick):
+    first = ete.PhyloNode('((A:1,B:1):1,(C:1,(D:1,E:1):1):1);', format=1)
+    second = ete.PhyloNode(newick, format=1)
+    expected = tree.get_tree_topology_signature(first) == tree.get_tree_topology_signature(second)
+    assert tree.is_consistent_tree(first, second) == expected
+    assert tree.is_consistent_tree(second, first) == expected
+
+
+def test_transfer_refuses_different_taxa_before_partial_rename():
+    target = ete.PhyloNode('((A:1,B:1)Old:1,C:1);', format=1)
+    source = ete.PhyloNode('((A:1,B:1)New:1,D:1);', format=1)
+    with pytest.raises(AssertionError, match='leaf names'):
+        tree.transfer_internal_node_names(target, source)
+    assert any(node.name == 'Old' for node in target.traverse())
+
+
+@pytest.mark.parametrize('arity', [2, 4])
+def test_batch_distance_matches_ordered_ete_paths_including_ancestors(arity):
+    tr = tree.add_numerical_node_labels(ete.PhyloNode(
+        '(((A:0.00000001,B:0.00000002)X:1000000000,C:0.4)Y:1,(D:0,E:0.3)Z:0.1)R;', format=1))
+    by_id = {ete.get_prop(n, 'numerical_label'): n for n in tr.traverse() if not ete.is_root(n)}
+    ids = np.random.default_rng(5).choice(list(by_id), (625, arity))
+    reference = tree.calc_node_dist_chunk(ids, 0, by_id, np.float64)
+    frame = pd.DataFrame(ids, columns=[f'branch_id_{i+1}' for i in range(arity)])
+    result = tree.get_node_distance(tr, frame, 1, np.float64)
+    np.testing.assert_array_equal(result.dist_node_num, reference[:, 1])
+    np.testing.assert_array_equal(result.dist_bl_legacy, reference[:, 2])
+    np.testing.assert_array_equal(result.dist_bl, reference[:, 3])
+    np.testing.assert_array_equal(result.dist_parent_bl, result.dist_bl)

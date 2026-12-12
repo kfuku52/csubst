@@ -1123,7 +1123,6 @@ def _load_internal_state_rows_one_pass(
     target_node_names = set(target_node_names or [])
     required_node_names = set(required_node_names or [])
     expected_num_site = int(expected_num_site)
-    expected_site_set = set(range(1, expected_num_site + 1))
     num_state = len(state_columns)
     sites_by_node = OrderedDict()
     loaded_names = set()
@@ -1137,14 +1136,16 @@ def _load_internal_state_rows_one_pass(
                     expected_num_site
                 )
             )
-        node_sites = sites_by_node.setdefault(node_name, set())
-        if site_label in node_sites:
+        node_sites = sites_by_node.get(node_name)
+        if node_sites is None:
+            node_sites = sites_by_node[node_name] = bytearray(expected_num_site)
+        if node_sites[site_label - 1]:
             raise ValueError(
                 'Duplicate Node/Site row(s) were found in .state file: {}:{}'.format(
                     node_name, site_label
                 )
             )
-        node_sites.add(site_label)
+        node_sites[site_label - 1] = 1
         if isinstance(values, Exception):
             raise values
         if values.shape[0] != num_state:
@@ -1170,11 +1171,8 @@ def _load_internal_state_rows_one_pass(
         state_tensor[int(internal_id_by_name[node_name]), site_label - 1, :] = values
         loaded_names.add(node_name)
 
-    invalid_nodes = [
-        (node_name, len(node_sites))
-        for node_name, node_sites in sites_by_node.items()
-        if len(node_sites) != expected_num_site
-    ]
+    # The range and uniqueness checks above make full coverage sufficient.
+    invalid_nodes = [(name, seen.count(1)) for name, seen in sites_by_node.items() if 0 in seen]
     if invalid_nodes:
         invalid_txt = ', '.join(
             ['{}:{}'.format(node_name, count) for node_name, count in invalid_nodes[:10]]
@@ -1184,19 +1182,6 @@ def _load_internal_state_rows_one_pass(
         txt = 'Unexpected number of unique Site rows in .state file. '
         txt += 'Expected {} sites per node; observed {}'
         raise ValueError(txt.format(expected_num_site, invalid_txt))
-    mismatched_nodes = [
-        node_name for node_name, node_sites in sites_by_node.items()
-        if node_sites != expected_site_set
-    ]
-    if mismatched_nodes:
-        mismatch_txt = ', '.join(mismatched_nodes[:10])
-        if len(mismatched_nodes) > 10:
-            mismatch_txt += ',...'
-        raise ValueError(
-            'Inconsistent Site label sets were found among nodes in .state file: {}'.format(
-                mismatch_txt
-            )
-        )
     missing_nodes = sorted(required_node_names.difference(sites_by_node))
     if missing_nodes:
         missing_txt = ', '.join(missing_nodes[:10])
@@ -1328,7 +1313,7 @@ def get_state_tensor(g, selected_branch_ids=None):
             if seq == '':
                 msg = 'Leaf sequence not found for node "{}". Check tree/alignment labels.'
                 raise AssertionError(msg.format(node.name))
-            state_matrix = np.zeros([g['num_input_site'], g['num_input_state']], dtype=g['float_type'])
+            state_matrix = state_tensor[nl]
             if g['input_data_type']=='cdn':
                 if (len(seq) % 3) != 0:
                     raise AssertionError('Sequence length is not multiple of 3. Node name = ' + node.name)
@@ -1344,7 +1329,6 @@ def get_state_tensor(g, selected_branch_ids=None):
                     codon_lookup=codon_lookup,
                     codon_state_lookup=codon_state_lookup,
                 )
-            state_tensor[nl,:,:] = state_matrix
         else: # Internal nodes
             if tip_only:
                 continue
@@ -1355,7 +1339,9 @@ def get_state_tensor(g, selected_branch_ids=None):
                 and (node.name not in loaded_internal_names)
             ):
                 raise ValueError('Internal node was missing from .state file: {}'.format(node.name))
-    state_tensor = np.nan_to_num(state_tensor, copy=False)
+    # Imported rows are validated as finite or cleared for unknown states.
+    # Tips write only probabilities into zero-initialized storage. A further
+    # nan_to_num pass would build multiple full-size boolean tensors.
     if tip_only:
         pass  # Internal missingness is inferred from the tip likelihoods by EndpointModel.
     elif selected_set is None:

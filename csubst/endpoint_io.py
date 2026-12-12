@@ -121,10 +121,10 @@ class _Spool:
         if not site.size:
             return
         indices = (event * num_site + start + site).astype(self.index_dtype)
-        payload = values[event, site].astype(self.dtype)
-        indices.tofile(self.indices)
-        payload.tofile(self.values)
-        self.fragments.append((int(row), self.offset, site.size))
+        payload = values[event, site].astype(self.dtype, copy=False)
+        if self.indices.write(indices) != indices.nbytes or self.values.write(payload) != payload.nbytes:
+            raise OSError('Incomplete endpoint fragment write.')
+        self.fragments.append((int(row), site.size))
         self.offset += site.size
         self.counts[row] += site.size
 
@@ -133,12 +133,15 @@ class _Spool:
         index: np.ndarray = np.empty(self.offset, dtype=self.index_dtype)
         data = np.empty(self.offset, dtype=self.dtype)
         cursor = indptr[:-1].copy()
-        for row, offset, count in self.fragments:
+        # Fragments arrive in file order even when their target rows are
+        # interleaved. Read directly into the final CSR buffers.
+        self.indices.seek(0)
+        self.values.seek(0)
+        for row, count in self.fragments:
             sl = slice(cursor[row], cursor[row] + count)
-            self.indices.seek(offset * self.index_dtype.itemsize)
-            self.values.seek(offset * self.dtype.itemsize)
-            index[sl] = np.fromfile(self.indices, dtype=self.index_dtype, count=count)
-            data[sl] = np.fromfile(self.values, dtype=self.dtype, count=count)
+            if (self.indices.readinto(index[sl]) != count * self.index_dtype.itemsize or
+                    self.values.readinto(data[sl]) != count * self.dtype.itemsize):
+                raise OSError('Truncated endpoint fragment for branch {}.'.format(row))
             cursor[row] += count
         result = sparse.csr_matrix((data, index, indptr), shape=(self.rows, self.columns), copy=False)
         result.sort_indices()
@@ -758,7 +761,8 @@ def observed_pair_counts(g, pairs):
 def invalidate(g):
     for key in ('_endpoint_tensors', '_endpoint_reducers', '_endpoint_manifest', '_endpoint_input_fingerprint', 'EN_reducer', 'ES_reducer'):
         g.pop(key, None)
-    for key in ('_asrv_rate_categories', '_asrv_rate_posterior'):
+    for key in ('_asrv_rate_categories', '_asrv_rate_posterior', '_empirical_urn_fit',
+                '_empirical_urn_uniform_weight', '_empirical_urn_folds'):
         g.pop(key, None)
 
 

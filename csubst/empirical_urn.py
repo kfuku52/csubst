@@ -47,13 +47,9 @@ def _regional_n_counts(g, counts):
     return groups
 
 
-def _row_probabilities(mass, uniform):
-    total = mass.sum(axis=1, keepdims=True)
-    return np.divide(mass, total, out=uniform.copy(), where=total > 0.)
-
-
 def fit_site_rates(counts, eligible):
     """Choose a mixture with the uniform profile by leave-one-branch-out scoring."""
+    eligible = np.asarray(eligible, dtype=bool)
     site_counts = counts.sum(axis=0)
     support = eligible.sum(axis=0)
     per_site = np.divide(site_counts, support, out=np.zeros_like(site_counts), where=support > 0)
@@ -61,15 +57,25 @@ def fit_site_rates(counts, eligible):
         return np.ones(counts.shape[1]), 1.
     # Correct for missing branch-sites in both the training profile and the
     # validation scores. With complete data all denominators are constant.
-    other_support = support - eligible
-    other_mass = np.maximum(site_counts - counts, 0.)
-    reference = np.divide(other_mass, other_support, out=np.zeros_like(counts), where=other_support > 0)
-    reference *= eligible
-    uniform = eligible / eligible.sum(axis=1, keepdims=True)
-    reference = _row_probabilities(reference, uniform)
-    used = counts > 0.
+    # At an eligible cell the held-out branch always contributes exactly
+    # one unit of support. Store the denominator once per site.
+    reference = site_counts - counts
+    np.maximum(reference, 0., out=reference)
+    reference[~eligible] = 0.
+    reference[:, support <= 1] = 0.
+    reference /= np.maximum(support - 1, 1)
+    total = reference.sum(axis=1, keepdims=True)
+    lengths = eligible.sum(axis=1, keepdims=True)
+    uniform = 1. / np.maximum(lengths, 1)
+    np.divide(reference, total, where=total > 0, out=reference)
+    used = (counts > 0.) & eligible
     validation_counts = counts[used]
-    baseline, empirical = uniform[used], reference[used]
+    baseline = np.broadcast_to(uniform, counts.shape)[used]
+    empirical = reference[used]
+    if (total == 0).any():
+        empty = np.broadcast_to(total == 0, counts.shape)[used]
+        empirical[empty] = baseline[empty]
+    del reference, used
 
     def loss(weight):
         p = (1. - weight) * empirical + weight * baseline
@@ -160,6 +166,7 @@ class _BranchData:
     groups: list
     eligible: np.ndarray
     aa_parent: np.ndarray
+    aa_rows: np.ndarray
     effort: np.ndarray
     ns_counts: np.ndarray
     route_totals: np.ndarray
@@ -187,7 +194,13 @@ def _branch_data(g, nonsyn, syn):
     aa_membership = np.zeros((state.shape[2], len(groups)))
     for i, group in enumerate(groups):
         aa_membership[group, i] = 1.
-    return _BranchData(parents, in_scope, groups, eligible, (state @ aa_membership)[parents], effort,
+    # Siblings share a parental distribution. Project each internal node
+    # once, without gathering a second copy of the complete codon tensor.
+    unique, aa_rows = np.unique(parents, return_inverse=True)
+    aa_parent = np.empty((len(unique), state.shape[1], len(groups)))
+    for row, parent in enumerate(unique):
+        np.matmul(state[parent], aa_membership, out=aa_parent[row])
+    return _BranchData(parents, in_scope, groups, eligible, aa_parent, aa_rows, effort,
                        ns_counts, route_totals, syn_totals,
                        _regional_n_counts(g, n_sites) if g.get('urn_n_regions') else None)
 
@@ -203,11 +216,26 @@ class _Rates:
     s_draw_totals: np.ndarray | None = None
 
 
+def _parent_exposure(data, train, n_rate, eligible):
+    # Retain the site reduction within each branch and reduce across all
+    # branches only once. Bound the advanced-indexing copy to about 16 MiB.
+    rows = data.aa_rows[train]
+    step = max(1, (16 * 1024**2) // max(1, data.aa_parent[0].nbytes))
+    if len(rows) <= step:
+        return np.einsum('b,bs,bsa->a', data.effort[train], n_rate * eligible,
+                         data.aa_parent[rows], optimize=True)
+    exposure = np.empty((len(train), data.aa_parent.shape[2]))
+    for start in range(0, len(rows), step):
+        sl = slice(start, start + step)
+        np.einsum('bsa,bs->ba', data.aa_parent[rows[sl]], n_rate * eligible[sl], out=exposure[sl])
+    return data.effort[train] @ exposure
+
+
 def _fit(data, train):
     mass = data.ns_counts[train]
     eligible = data.eligible[train]
     n_rate, uniform = fit_site_rates(mass, eligible)
-    exposure = np.einsum('b,bs,bsa->a', data.effort[train], n_rate * eligible, data.aa_parent[train], optimize=True)
+    exposure = _parent_exposure(data, train, n_rate, eligible)
     count = data.route_totals[train].sum(axis=0)
     routes = _route_rates(count, exposure)
     # Keep the S estimator used in the ECN study, including its fixed prior.
@@ -267,7 +295,7 @@ def _score(g, combos, select, data, rates, stats, out):
         n_weights = np.empty((len(ids), site_rate.size, rates.routes.shape[1]),
                              dtype=np.result_type(data.aa_parent, rates.routes, site_rate))
         for row, branch in enumerate(ids):
-            np.matmul(data.aa_parent[branch, sites], rates.routes, out=n_weights[row])
+            np.matmul(data.aa_parent[data.aa_rows[branch], sites], rates.routes, out=n_weights[row])
             n_weights[row] *= (site_rate * data.eligible[branch, sites])[:, None]
         if g.get('asrv') == 'empirical_all':
             observed = data.route_totals[ids].sum(axis=(1, 2)) if masses is None else masses[ids]

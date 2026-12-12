@@ -752,3 +752,45 @@ def test_native_3di_scan_uses_structural_lengths_and_independent_synonymous_mode
             p = expm(original['3di_q'] * original['3di_branch_lengths'][row.branch_id])
             assert value == pytest.approx(updated['state_nsy'][row.parent_id, 0, 0] * p[0, 1])
     assert next(node.dist for node in original['tree'].traverse() if node.name == 'A') == 1
+
+
+@pytest.mark.parametrize('payload', ['indices', 'values'])
+def test_spool_rejects_short_read_instead_of_broadcasting_first_value(payload):
+    with ExitStack() as stack:
+        builder = endpoint_io._Spool(stack, 1, 2, np.float64)
+        builder.append(0, np.array([[.25], [.75]]), 0, 2)
+        getattr(builder, payload).truncate(4 if payload == 'indices' else 8)
+        with pytest.raises(OSError, match='Truncated endpoint fragment'):
+            builder.finish()
+
+
+def test_invalidation_drops_urn_fit_for_previous_endpoint_inputs():
+    g = dict(_empirical_urn_fit=object(), _empirical_urn_uniform_weight=.3, _empirical_urn_folds=[1])
+    endpoint_io.invalidate(g)
+    assert not g
+
+
+@pytest.mark.parametrize('size', [0, 3, 17])
+def test_eligibility_for_filtered_missing_and_repeated_combinations(size):
+    from types import SimpleNamespace
+    import pandas as pd
+    from csubst import event_reporting
+    mask = np.random.default_rng(94).random((4, size)) > .25
+    mask.flags.writeable = False
+    context = dict(_endpoint_tensors={'N': SimpleNamespace(eligible=mask)},
+                   site_index_alignment=np.arange(size) * 2)
+    frame = pd.DataFrame({'branch_id_1': [1, 0, 2, 1, np.nan, 2],
+                          'branch_id_2': [0, 1, 2, 0, 1, 3],
+                          'OCNany2spe': np.zeros(6), 'N_sub_1': np.zeros(6)})
+    expected = np.array([mask[[1, 0]].all(axis=0), mask[[0, 1]].all(axis=0),
+                         mask[2], mask[[1, 0]].all(axis=0), np.zeros(size, bool),
+                         mask[[2, 3]].all(axis=0)])
+    result = event_reporting.annotate(frame, context)
+    np.testing.assert_array_equal(result.N_eligible_count, expected.sum(axis=1))
+    np.testing.assert_array_equal(result.OCNany2spe.isna(), ~expected.any(axis=1))
+    frame['codon_site_alignment'] = [1, 2, 3, 5, 1, np.nan]
+    result = event_reporting.annotate(frame, context)
+    observed = [expected[0, 0], 0, expected[2, 1], expected[3, 2], 0, 0] if size else [0] * 6
+    np.testing.assert_array_equal(result.N_eligible_count, observed)
+    assert np.isnan(result.N_sub_1.iloc[4])
+    assert frame.OCNany2spe.notna().all()

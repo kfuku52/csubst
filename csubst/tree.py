@@ -123,28 +123,59 @@ def _format_branch_id_label(branch_id):
 
 def add_numerical_node_labels(tree):
     all_leaf_names = sorted(ete.get_leaf_names(tree))
-    leaf_numerical_labels = dict()
-    for i, leaf_name in enumerate(all_leaf_names):
-        # Use Python integers to avoid precision loss for >=64 leaves.
-        leaf_numerical_labels[leaf_name] = 1 << i
-
+    ranks = {name: i for i, name in enumerate(all_leaf_names)}
     nodes = list(tree.traverse())
-    signature_by_node = {}
-    for node in tree.traverse('postorder'):
+    keys = {}
+    unique = len(ranks) == len(all_leaf_names)
+    for node in reversed(nodes):
         children = ete.get_children(node)
-        signature_by_node[node] = (
-            sum(signature_by_node[child] for child in children)
-            if children else leaf_numerical_labels[node.name]
-        )
-    clade_signatures = [signature_by_node[node] for node in nodes]
-
-    # Rank node signatures with pure-Python sorting so large integer signatures
-    # remain exact and deterministic across environments.
-    sorted_node_indices = sorted(range(len(nodes)), key=lambda idx: clade_signatures[idx])
-    rank_by_node_index = {node_index: rank for rank, node_index in enumerate(sorted_node_indices)}
-    for node_index, node in enumerate(nodes):
-        ete.set_prop(node, "numerical_label", rank_by_node_index[node_index])
+        if not unique:
+            # Repeated names can carry into a higher bit in the historical sum.
+            keys[node] = sum(keys[c] for c in children) if children else 1 << ranks[node.name]
+        elif not children:
+            keys[node] = (ranks[node.name], 1)
+        else:
+            # Clades with the same highest bit share a leaf and must nest.
+            # Their sizes order them exactly as the full integer bit masks did.
+            keys[node] = (max(keys[c][0] for c in children), sum(keys[c][1] for c in children))
+    for rank, node in enumerate(sorted(nodes, key=keys.__getitem__)):
+        ete.set_prop(node, "numerical_label", rank)
     return tree
+
+
+def _unrooted_id(tree, anchor, intern):
+    """Compare splits by orienting both trees towards the same named tip."""
+    def combine(parts):
+        if len(parts) == 1:
+            return parts[0]  # Suppress unary nodes and the inserted binary root.
+        key = tuple(sorted(parts))
+        return intern.setdefault(key, len(intern))
+
+    # None marks the path to the anchor. Its sibling subtrees must be
+    # combined in reverse order, without modifying either input tree.
+    ids = {}
+    path = []
+    for node in tree.traverse('postorder'):
+        if ete.is_leaf(node):
+            name = str(node.name)
+            ids[node] = None if name == anchor else intern.setdefault(name, len(intern))
+            continue
+        parts = [ids.pop(child) for child in ete.get_children(node)]
+        if None in parts:
+            parts.remove(None)
+            path.append(parts)
+            ids[node] = None
+        else:
+            ids[node] = combine(parts)
+    outside = None
+    for parts in reversed(path):
+        if outside is not None:
+            parts.append(outside)
+        if parts:
+            outside = combine(parts)
+    # A unary root contributes the otherwise absent empty split.
+    return outside, len(ete.get_children(tree)) == 1
+
 
 def is_consistent_tree(tree1, tree2):
     leaf_name_list1 = [str(name) for name in ete.get_leaf_names(tree1)]
@@ -157,9 +188,9 @@ def is_consistent_tree(tree1, tree2):
     leaf_names2 = set(leaf_name_list2)
     if leaf_names1 != leaf_names2:
         return False
-    return get_tree_topology_signature(tree1, rooted=False) == get_tree_topology_signature(
-        tree2, rooted=False
-    )
+    intern = {}
+    anchor = leaf_name_list1[0]
+    return _unrooted_id(tree1, anchor, intern) == _unrooted_id(tree2, anchor, intern)
 
 
 def get_tree_topology_signature(tree_obj, rooted=False):
@@ -292,15 +323,20 @@ def _clear_duplicate_internal_node_names(tree):
     return tree
 
 def transfer_internal_node_names(tree_to, tree_from):
+    # Robinson-Foulds compares only shared taxa. Do not partially relabel
+    # unrelated trees when their induced trees happen to agree.
+    if sorted(ete.get_leaf_names(tree_to)) != sorted(ete.get_leaf_names(tree_from)):
+        raise AssertionError('Tree leaf names are different.')
     rf_dist = tree_to.robinson_foulds(tree_from, expand_polytomies=True)[0]
     if rf_dist != 0:
         raise AssertionError('tree topologies are different. RF distance = {}'.format(rf_dist))
+    names = {frozenset(ete.get_leaf_names(node)): node.name
+             for node in tree_from.traverse() if not ete.is_leaf(node)}
     for to in tree_to.traverse():
         if not ete.is_leaf(to):
-            for fr in tree_from.traverse():
-                if not ete.is_leaf(fr):
-                    if set(ete.get_leaf_names(to))==set(ete.get_leaf_names(fr)):
-                        to.name = fr.name
+            clade = frozenset(ete.get_leaf_names(to))
+            if clade in names:
+                to.name = names[clade]
     return tree_to
 
 def parent_distance(left, right):
@@ -413,6 +449,72 @@ def _max_pairwise_node_distances(id_combinations, node_num, branch_length, float
     )
 
 
+def _shared_path_distances(tree_dict, labels, combinations, float_type):
+    """Batch ETE4 distances by the shared prefix of root-to-node paths."""
+    # Limit the path tables to 32 MiB, including both length conventions.
+    # ETE3 has a different topological distance convention.
+    if ete.backend_name() != 'ete4' or not len(labels):
+        return None
+    limit = min(128, (32 * 1024**2) // (24 * len(labels)) - 1)
+    depths = np.empty(len(labels), dtype=np.int64)
+    for i, label in enumerate(labels):
+        node = tree_dict[label]
+        if node.up is None:
+            return None
+        depth = 0
+        for _ in ete.iter_ancestors(node):
+            depth += 1
+            if depth > limit:
+                return None
+        depths[i] = depth
+
+    width = int(depths.max()) + 1
+    ancestors = np.empty((len(labels), width), dtype=np.int64)
+    lengths = np.empty_like(ancestors, dtype=float)
+    parent_lengths = np.empty_like(lengths)
+    edges = np.empty(len(labels))
+    for i, label in enumerate(labels):
+        node = tree_dict[label]
+        path = [node, *ete.iter_ancestors(node)]
+        distances = [n.dist for n in path[:-1]]
+        if None in distances:
+            return None
+        edges[i] = distances[0]
+        # Sum from each endpoint towards the common ancestor, like ETE4.
+        # Subtracting root distances can lose short edges on long stems.
+        for depth, ancestor in enumerate(reversed(path)):
+            ancestors[i, depth] = id(ancestor)
+            steps = len(distances) - depth
+            lengths[i, depth] = sum(distances[:steps])
+            parent_lengths[i, depth] = sum(distances[1:steps])
+
+    n = len(combinations)
+    maximum = np.zeros(n, dtype=np.int64)
+    legacy = np.full(n, -np.inf)
+    parents = np.full(n, -np.inf)
+    for start in range(0, n, 32768):
+        sl = slice(start, start + 32768)
+        ids = np.searchsorted(labels, combinations[sl])
+        for a, b in itertools.combinations(range(ids.shape[1]), 2):
+            left, right = ids[:, a], ids[:, b]
+            # Binary search the last level shared by the two paths.
+            high = np.minimum(depths[left], depths[right])
+            low = np.zeros_like(high)
+            for _ in range((width - 1).bit_length()):
+                mid = (low + high + 1) // 2
+                same = ancestors[left, mid] == ancestors[right, mid]
+                high = np.where(same, high, mid - 1)
+                low = np.where(same, mid, low)
+            hops = depths[left] + depths[right] - 2 * low
+            np.maximum(maximum[sl], hops, out=maximum[sl])
+            distance = lengths[left, low] + lengths[right, low] - edges[right]
+            np.maximum(legacy[sl], distance, out=legacy[sl])
+            common = np.minimum(low, np.minimum(depths[left], depths[right]) - 1)
+            distance = parent_lengths[left, common] + parent_lengths[right, common]
+            np.maximum(parents[sl], distance, out=parents[sl])
+    return maximum, legacy.astype(float_type, copy=False), parents.astype(float_type, copy=False)
+
+
 def get_node_distance(
     tree,
     cb,
@@ -434,7 +536,14 @@ def get_node_distance(
     direct_work = int(id_combinations.shape[0]) * num_pair_per_combination
     used_labels = np.unique(id_combinations) if id_combinations.size else np.array([], dtype=np.int64)
     matrix_work = int(used_labels.shape[0]) * max(0, int(used_labels.shape[0]) - 1)
-    if direct_work <= matrix_work:
+    path_result = None
+    if direct_work >= max(512, 4 * len(used_labels)):
+        path_result = _shared_path_distances(tree_dict, used_labels, id_combinations, float_type)
+    if path_result is not None:
+        print('Branch-distance scheduler: combinations={}, workers=1 (threads={}, shared paths)'.format(
+            len(id_combinations), ncpu), flush=True)
+        max_node_num, max_branch_length, parent_lengths = path_result
+    elif direct_work <= matrix_work or len(used_labels) ** 2 * 24 > 64 * 1024**2:
         txt = 'Branch-distance scheduler: combinations={}, workers=1 (threads={}, direct)'
         print(txt.format(id_combinations.shape[0], ncpu), flush=True)
         legacy = calc_node_dist_chunk(

@@ -211,3 +211,29 @@ def test_regions_require_the_joint_empirical_all_urn():
             asrv.validate_options(dict(base, **options))
     with pytest.raises(ValueError, match='Wallenius'):
         asrv.effective_mode(dict(base, urn_model='fisher'))
+
+
+def test_leave_one_out_all_missing_branch_contributes_no_score():
+    counts = np.array([[0., 1., 1.], [1., 1., 0.], [0., 0., 0.]])
+    eligible = np.array([[0, 1, 1], [1, 1, 0], [0, 0, 0]], dtype=bool)
+    with np.errstate(invalid='raise', divide='raise'):
+        rate, weight = empirical_urn.fit_site_rates(counts, eligible)
+    expected, expected_weight = empirical_urn.fit_site_rates(counts[:2], eligible[:2])
+    np.testing.assert_array_equal(rate, expected)
+    assert weight == expected_weight
+
+
+def test_shared_parent_rows_and_blocked_exposure_match_full_gather():
+    g, ids, n, s = _example()
+    data = empirical_urn._branch_data(g, _tensor(n), _tensor(s))
+    assert data.aa_rows[ids['A']] == data.aa_rows[ids['B']]
+    assert len(data.aa_parent) < len(data.parents)
+    rng = np.random.default_rng(89)
+    data.aa_parent = rng.random((len(data.aa_parent), 1024, 20))
+    train = np.tile(np.flatnonzero(data.in_scope), 12)
+    eligible = rng.random((len(train), 1024)) > .2
+    rate = rng.random(1024)
+    expected = np.einsum('b,bs,bsa->a', data.effort[train], rate * eligible,
+                         data.aa_parent[data.aa_rows[train]], optimize=True)
+    actual = empirical_urn._parent_exposure(data, train, rate, eligible)
+    np.testing.assert_allclose(actual, expected, atol=0, rtol=1e-13)

@@ -382,3 +382,17 @@ def test_scan_imports_ancestral_states_when_pre_inference_consumers_need_them(tm
     actual = parser_iqtree.get_state_tensor(g)
     np.testing.assert_array_equal(actual, expected)
     assert not g['_endpoint_tip_only_input']
+
+
+def test_unsorted_interleaved_state_rows_and_incomplete_last_node(tmp_path):
+    state = tmp_path / "interleaved.state"
+    header = "Node\tSite\tState\tp_AAA\tp_AAC\n"
+    rows = "X\t2\tAAC\t0\t1\nY\t1\tAAA\t1\t0\nX\t1\t???\tnan\tnan\n"
+    tensor = np.zeros((2, 2, 2))
+    args = (tensor, state, ['AAA', 'AAC'], 2, {'X': 0, 'Y': 1}, {'X', 'Y'}, {'X', 'Y'}, np.float64)
+    state.write_text(header + rows)
+    with pytest.raises(ValueError, match='Y:1'):
+        parser_iqtree._load_internal_state_rows_one_pass(*args)
+    state.write_text(header + rows + "Y\t2\tAAC\t0\t1\n")
+    assert parser_iqtree._load_internal_state_rows_one_pass(*args) == {'X', 'Y'}
+    np.testing.assert_array_equal(tensor, [[[0, 0], [0, 1]], [[1, 0], [0, 1]]])
