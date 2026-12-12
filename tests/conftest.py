@@ -78,6 +78,9 @@ def pytest_sessionfinish(session, exitstatus):
 
 def pytest_collection_modifyitems(items):
     """Apply suite markers from the directory-based test taxonomy."""
+    # pytest can retain a symlink prefix (e.g. /tmp on macOS), while ROOT
+    # is resolved. Resolve once per directory rather than once per test.
+    process_dirs = {}
     for item in items:
         path_parts = item.path.parts
         if "cli" in path_parts:
@@ -86,7 +89,10 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.integration)
         if "parity" in path_parts:
             item.add_marker(pytest.mark.parity)
-        if item.path.is_relative_to(ROOT / 'tests' / 'process'):
+        directory = item.path.parent
+        if directory not in process_dirs:
+            process_dirs[directory] = directory.resolve().is_relative_to(ROOT / 'tests' / 'process')
+        if process_dirs[directory]:
             item.add_marker(pytest.mark.integration)
             item.add_marker(pytest.mark.process)
         elif item.get_closest_marker('process') is not None:
