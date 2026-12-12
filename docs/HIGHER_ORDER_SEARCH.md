@@ -82,6 +82,24 @@ posteriors. Their statistical values and eligible root-adjacent branches can
 differ. See the [PEPC regression verification](../reports/search_candidate_fix_20260910/README.md)
 and the [joint estimator guide](ENDPOINT_POSTERIORS.md).
 
+## Screening a required OCS minimum in Python
+
+For repeated searches that already require a positive raw `OCSany2spe`
+minimum, create one `csubst.synonymous_bound.FoldedOCS` per immutable float64
+CSR matrix of synonymous branch probabilities. With separate branch
+posteriors (`--pair_posterior separate`), `could_pass(ids, minimum)` returns
+a Boolean mask in input order. Compute the exact counts for retained rows.
+Score unconditional site reports separately, including when OCS is zero.
+Ordinary `search` continues to report the full counts.
+
+The screen groups columns into 4,096 bins and caches their sums on first
+use of each branch. Within each bin the product of branch sums includes
+all products for matching columns plus nonnegative cross terms. Summing
+over bins gives an upper bound. The screen keeps a margin for floating
+point error. The table reserves 32 KiB per branch at the default size.
+Building it can outweigh the savings for small batches or when most rows
+qualify. A cutoff on ωC alone does not imply this OCS minimum.
+
 ## Measuring distance between branches
 
 `search --branch_dist yes` reports `dist_bl`, the patristic distance
