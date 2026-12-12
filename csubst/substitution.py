@@ -1584,7 +1584,30 @@ def _calc_dense_arity3_projection_products(projection, ids):
     return out
 
 
-def _calc_sparse_projection_products(projection, id_combinations, num_site=None):
+def _native_projection_products(projection, ids, num_site, threads):
+    """Share one read-only projection between independent native reductions."""
+    args = (projection.indptr, projection.indices, projection.data)
+    if num_site is None:
+        kernel = substitution_sparse_cy.calc_sparse_projection_product_double
+    else:
+        kernel = substitution_sparse_cy.calc_sparse_projection_product_by_site_double
+        args += (int(num_site),)
+    # A small batch can still cover millions of columns in a long alignment.
+    # Use the average row length without walking a memory-mapped CSR index.
+    if threads > 1 and len(ids) > 1:
+        work = ids.size * int(projection.nnz) // projection.shape[0]
+        workers = min(threads, len(ids), work // 500_000)
+        if workers > 1:
+            # Extra chunks balance combinations of sparse tips and dense ancestors.
+            chunks = np.array_split(ids, min(len(ids), workers * 4))
+            parts = parallel.run_starmap(
+                kernel, ((part, *args) for part in chunks), n_jobs=workers, backend='threading',
+            )
+            return np.concatenate(parts, axis=0)
+    return kernel(ids, *args)
+
+
+def _calc_sparse_projection_products(projection, id_combinations, num_site=None, threads=1):
     ids = np.ascontiguousarray(id_combinations, dtype=np.int64)
     if ids.ndim != 2 or ids.shape[1] < 1:
         raise ValueError('id_combinations should be a two-dimensional array with at least one branch column.')
@@ -1600,20 +1623,7 @@ def _calc_sparse_projection_products(projection, id_combinations, num_site=None)
     by_site = num_site is not None
     if _can_use_cython_sparse_projection_product(projection=projection, ids=ids, by_site=by_site):
         try:
-            if by_site:
-                return substitution_sparse_cy.calc_sparse_projection_product_by_site_double(
-                    ids,
-                    projection.indptr,
-                    projection.indices,
-                    projection.data,
-                    int(num_site),
-                )
-            return substitution_sparse_cy.calc_sparse_projection_product_double(
-                ids,
-                projection.indptr,
-                projection.indices,
-                projection.data,
-            )
+            return _native_projection_products(projection, ids, num_site, threads)
         except Exception as exc:
             _warn_cython_fallback('sparse_projection_product', exc)
     return _calc_sparse_projection_products_python(
@@ -1845,6 +1855,7 @@ def get_cb_from_sparse_projections(
             values = _calc_sparse_projection_products(
                 projection=projection,
                 id_combinations=ids,
+                threads=g.get('threads', 1),
             )
             density = _get_sparse_matrix_density(projection)
             resolved = 'projection_product'
@@ -2217,7 +2228,7 @@ def get_cb(id_combinations, sub_tensor, g, attr, selected_base_stats=None):
     chunk = max(1, (8 * 1024**2) // max(1, 8 * sites * (len(base) + len(stats))))
     for start in range(0, len(ids), chunk):
         part = ids[start:start + chunk]
-        values = {stat: _calc_sparse_projection_products(projection, part, num_site=sites)
+        values = {stat: _calc_sparse_projection_products(projection, part, num_site=sites, threads=g.get('threads', 1))
                   for stat, projection in projections.items()}
         if any(stat not in base for stat in stats):
             frame = pd.DataFrame({'OCN' + stat: array.ravel() for stat, array in values.items()})
