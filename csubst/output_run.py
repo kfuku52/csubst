@@ -50,7 +50,7 @@ def _claim_search_lock(lock):
 def _search_tables(g):
     root = Path(g['outdir'])
     prefix = re.escape(g['output_prefix'])
-    pattern = re.compile(prefix + r'_(?:cb_[0-9]+|cb_stats|b|bs|s|cs|cbs)\.tsv$')
+    pattern = re.compile(prefix + r'_(?:cb_[0-9]+|cb_stats|cb_max_k|b|bs|s|cs|cbs)\.tsv$')
     return sorted(path for path in root.iterdir() if pattern.fullmatch(path.name))
 
 

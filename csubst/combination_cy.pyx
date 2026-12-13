@@ -44,112 +44,37 @@ cpdef mark_dependent_combinations_bitset_int64(
 @cython.nonecheck(False)
 @cython.boundscheck(False)
 @cython.wraparound(False)
-cdef bint _independent_candidate_is_compatible(
-    numpy.int64_t row_id,
-    numpy.int64_t[:] prefix,
-    Py_ssize_t depth,
-    const numpy.uint8_t[:, :] dependency_bitset,
-):
-    cdef Py_ssize_t prefix_index
-    cdef numpy.int64_t other
-    cdef unsigned char mask
-    for prefix_index in range(depth):
-        other = prefix[prefix_index]
-        mask = <unsigned char>(1 << (other & 7))
-        if dependency_bitset[row_id, other >> 3] & mask:
-            return False
-    return True
-
-
-@cython.nonecheck(False)
-@cython.boundscheck(False)
-@cython.wraparound(False)
-cdef unsigned long long _count_independent_combinations(
-    const numpy.int64_t[:] candidate_rows,
-    Py_ssize_t start,
-    Py_ssize_t depth,
-    Py_ssize_t arity,
-    numpy.int64_t[:] prefix,
-    const numpy.uint8_t[:, :] dependency_bitset,
-):
-    cdef Py_ssize_t remaining = arity - depth
-    cdef Py_ssize_t max_index = candidate_rows.shape[0] - remaining
-    cdef Py_ssize_t candidate_index
-    cdef numpy.int64_t row_id
-    cdef unsigned long long total = 0
-    cdef unsigned long long subtotal
-    cdef unsigned long long next_total
-    for candidate_index in range(start, max_index + 1):
-        row_id = candidate_rows[candidate_index]
-        if not _independent_candidate_is_compatible(
-            row_id,
-            prefix,
-            depth,
-            dependency_bitset,
-        ):
-            continue
-        if remaining == 1:
-            subtotal = 1
-        else:
-            prefix[depth] = row_id
-            subtotal = _count_independent_combinations(
-                candidate_rows,
-                candidate_index + 1,
-                depth + 1,
-                arity,
-                prefix,
-                dependency_bitset,
-            )
-        next_total = total + subtotal
-        if next_total < total:
+cdef unsigned long long _independent_suffixes(
+    numpy.int64_t[:, ::1] rows, Py_ssize_t length, Py_ssize_t depth,
+    numpy.int64_t[:] prefix, const numpy.uint8_t[:, :] blocked,
+    numpy.int64_t[:, :] out, unsigned long long pos,
+) except? -1:
+    """Count, then emit, in the original lexicographic order."""
+    cdef Py_ssize_t need = prefix.shape[0] - depth
+    cdef Py_ssize_t i, j, kept
+    cdef numpy.int64_t branch, other
+    if need == 1:
+        if pos + <unsigned long long>length < pos:
             raise OverflowError('Independent combination count exceeds uint64 capacity.')
-        total = next_total
-    return total
-
-
-@cython.nonecheck(False)
-@cython.boundscheck(False)
-@cython.wraparound(False)
-cdef Py_ssize_t _fill_independent_combinations(
-    const numpy.int64_t[:] candidate_rows,
-    Py_ssize_t start,
-    Py_ssize_t depth,
-    Py_ssize_t arity,
-    numpy.int64_t[:] prefix,
-    const numpy.uint8_t[:, :] dependency_bitset,
-    numpy.int64_t[:, :] out,
-    Py_ssize_t write_pos,
-):
-    cdef Py_ssize_t remaining = arity - depth
-    cdef Py_ssize_t max_index = candidate_rows.shape[0] - remaining
-    cdef Py_ssize_t candidate_index, column
-    cdef numpy.int64_t row_id
-    for candidate_index in range(start, max_index + 1):
-        row_id = candidate_rows[candidate_index]
-        if not _independent_candidate_is_compatible(
-            row_id,
-            prefix,
-            depth,
-            dependency_bitset,
-        ):
-            continue
-        prefix[depth] = row_id
-        if remaining == 1:
-            for column in range(arity):
-                out[write_pos, column] = prefix[column]
-            write_pos += 1
-        else:
-            write_pos = _fill_independent_combinations(
-                candidate_rows,
-                candidate_index + 1,
-                depth + 1,
-                arity,
-                prefix,
-                dependency_bitset,
-                out,
-                write_pos,
-            )
-    return write_pos
+        if out is not None:
+            for i in range(length):
+                for j in range(depth):
+                    out[<Py_ssize_t>pos + i, j] = prefix[j]
+                out[<Py_ssize_t>pos + i, depth] = rows[depth, i]
+        return pos + length
+    for i in range(length - need + 1):
+        branch = rows[depth, i]
+        prefix[depth] = branch
+        kept = 0
+        # Every remaining row already passes all earlier prefix tests.
+        for j in range(i + 1, length):
+            other = rows[depth, j]
+            if not (blocked[other, branch >> 3] & (1 << (branch & 7))):
+                rows[depth + 1, kept] = other
+                kept += 1
+        if kept >= need - 1:
+            pos = _independent_suffixes(rows, kept, depth + 1, prefix, blocked, out, pos)
+    return pos
 
 
 @cython.nonecheck(False)
@@ -165,7 +90,7 @@ cpdef generate_independent_combinations_int64(
     cdef Py_ssize_t expected_bytes_per_row = (num_row + 7) // 8
     cdef Py_ssize_t kk = <Py_ssize_t> arity
     cdef Py_ssize_t candidate_index
-    cdef numpy.int64_t[:] candidate_view = candidate_rows
+    cdef const numpy.int64_t[:] candidate_view = candidate_rows
     cdef const numpy.uint8_t[:, :] bitset_view = dependency_bitset
     cdef numpy.ndarray[numpy.int64_t, ndim=1] prefix
     cdef numpy.int64_t[:] prefix_view
@@ -187,14 +112,9 @@ cpdef generate_independent_combinations_int64(
 
     prefix = numpy.empty(shape=(kk,), dtype=numpy.int64)
     prefix_view = prefix
-    total_ull = _count_independent_combinations(
-        candidate_view,
-        0,
-        0,
-        kk,
-        prefix_view,
-        bitset_view,
-    )
+    cdef numpy.int64_t[:, ::1] rows = numpy.empty((kk, num_candidate), dtype=numpy.int64)
+    rows[0, :] = candidate_view
+    total_ull = _independent_suffixes(rows, num_candidate, 0, prefix_view, bitset_view, None, 0)
     if total_ull == 0:
         return numpy.zeros(shape=(0, kk), dtype=numpy.int64)
     if total_ull > <unsigned long long> 9223372036854775807:
@@ -202,16 +122,7 @@ cpdef generate_independent_combinations_int64(
     total = <Py_ssize_t> total_ull
     out = numpy.empty(shape=(total, kk), dtype=numpy.int64)
     out_view = out
-    written = _fill_independent_combinations(
-        candidate_view,
-        0,
-        0,
-        kk,
-        prefix_view,
-        bitset_view,
-        out_view,
-        0,
-    )
+    written = _independent_suffixes(rows, num_candidate, 0, prefix_view, bitset_view, out_view, 0)
     if written != total:
         raise RuntimeError('Independent combination generation count mismatch.')
     return out
@@ -755,3 +666,88 @@ cpdef generate_union_candidates_shared_subset_int64(
                     write_pos += 1
         start = end
     return out[:write_pos, :]
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+cdef Py_ssize_t _site_visit(
+    const numpy.int64_t[:] ids, const double[:, :] values,
+    const numpy.uint64_t[:] edges, const numpy.int64_t[:] after,
+    double minimum, numpy.int64_t[:, :] choices, numpy.uint64_t[:, :] bits,
+    numpy.int64_t[:] path, double[:, :] products,
+    numpy.int64_t[:, :] out, numpy.uint64_t[:] hits,
+    Py_ssize_t depth, Py_ssize_t length, bint tied, Py_ssize_t pos,
+) except -1:
+    cdef Py_ssize_t need = path.shape[0] - depth
+    cdef Py_ssize_t i, j, a, left, right, kept, offset
+    cdef numpy.uint64_t mask, shared
+    cdef double value, total
+    cdef bint equal
+    for i in range(length - need + 1):
+        left = choices[depth, i]
+        if tied and ids[left] < after[depth]:
+            continue
+        equal = tied and ids[left] == after[depth]
+        if need == 1 and equal:
+            continue
+        mask = bits[depth, i]
+        total = 0.
+        for a in range(values.shape[1]):
+            value = values[left, a]
+            if depth:
+                value *= products[depth - 1, a]
+            products[depth, a] = value
+            total += value
+        if total < minimum:
+            continue
+        path[depth] = ids[left]
+        if need == 1:
+            for a in range(path.shape[0]):
+                out[pos, a] = path[a]
+            hits[pos] = mask
+            pos += 1
+        else:
+            kept = 0
+            offset = ((left * (2 * ids.shape[0] - left - 1)) >> 1) - left - 1
+            for j in range(i + 1, length):
+                right = choices[depth, j]
+                shared = mask & bits[depth, j] & edges[offset + right]
+                if shared:
+                    choices[depth + 1, kept] = right
+                    bits[depth + 1, kept] = shared
+                    kept += 1
+            if kept >= need - 1:
+                pos = _site_visit(ids, values, edges, after, minimum, choices, bits,
+                                  path, products, out, hits, depth + 1, kept, equal, pos)
+        if pos == out.shape[0]:
+            break
+    return pos
+
+
+cpdef site_candidate_page(
+    const numpy.int64_t[:] ids, const double[:, :] values,
+    const numpy.uint64_t[:] edges, const numpy.uint64_t[:] masks,
+    const numpy.int64_t[:] after, numpy.uint64_t pending,
+    double minimum, int arity, int capacity,
+):
+    """Enumerate one bounded page in branch-ID order, excluding the cursor."""
+    cdef Py_ssize_t n = ids.shape[0]
+    cdef Py_ssize_t length = 0, i, count
+    if (arity < 2 or arity > 64 or capacity < 1 or capacity > 65536
+            or values.shape[0] != n or masks.shape[0] != n or values.shape[1] == 0
+            or edges.shape[0] != (n * (n - 1)) // 2 or after.shape[0] not in (0, arity)):
+        raise ValueError('Invalid site candidate dimensions.')
+    cdef numpy.int64_t[:, :] choices = numpy.empty((arity, n), dtype=numpy.int64)
+    cdef numpy.uint64_t[:, :] bits = numpy.empty((arity, n), dtype=numpy.uint64)
+    for i in range(n):
+        if masks[i] & pending:
+            choices[0, length] = i
+            bits[0, length] = masks[i] & pending
+            length += 1
+    out = numpy.empty((capacity, arity), dtype=numpy.int64)
+    hits = numpy.empty(capacity, dtype=numpy.uint64)
+    count = _site_visit(ids, values, edges, after, minimum, choices, bits,
+                        numpy.empty(arity, dtype=numpy.int64),
+                        numpy.empty((arity, values.shape[1]), dtype=numpy.float64),
+                        out, hits, 0, length, after.shape[0] != 0, 0)
+    return out[:count], hits[:count]

@@ -147,6 +147,9 @@ For 3Di recoding, `--sa_backend` selects ESM3Di-35M (default), ProstT5-CNN,
 or the original ProstT5 generator. See [3Di predictors and CPU inference](docs/STRUCTURAL_ALPHABET.md)
 for the optional `csubst[3di]` dependencies and model-specific limitations.
 
+For high-order hits and the experimental maximum-K clade test, see
+[site-indexed search](docs/HIGHER_ORDER_SEARCH.md#site-indexed-search).
+
 For experimental urn expectations, see [ASRV training, precision and calibration](docs/URN_CALIBRATION.md).
 
 For simulation truth comparisons, see [Q-based branch-pair expectations](docs/SIMULATE_EXPECTED_OMEGA.md).

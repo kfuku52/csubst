@@ -39,9 +39,13 @@ counts/p-values, and FDR. Its typed array inputs/outputs do not depend on the
 pipeline context, I/O, or accelerator dispatch. `omega` retains null-model and
 expected-count orchestration and re-exports the existing helper names.
 
-`scan_permutation` owns scan's uniform, non-overlapping clade assignment space
-and sampler. It is separate from the foreground permutation machinery used by
-the omega search. `substitution_scan` supplies fixed eligibility/bin/group
+`site_index` streams high-PP candidate tuples for batches of foregrounds.
+`indexed_search` applies the ordinary count and ωC scorers and owns the
+[maximum-K test and checkpoints](HIGHER_ORDER_SEARCH.md#site-indexed-search).
+It shares the uniform non-overlapping clade sampler in `scan_permutation`
+with scan. Expansion keeps its own foreground permutation algorithm.
+
+`substitution_scan` supplies fixed eligibility/bin/group
 constraints, reruns candidate discovery, and computes conditional tails;
 `main_scan` writes the independent calibration JSON, including empty results.
 See [SCAN_CALIBRATION.md](SCAN_CALIBRATION.md) for the null and failure contract.

@@ -120,7 +120,7 @@ def validate_output_destinations(layout, args, protected):
         if getattr(args, 'foreground', None) or getattr(args, 'simulate_scenario', '').startswith('epistasis_'):
             suffixes.append('foreground_branch.txt')
     elif command in ('search', 'analyze'):
-        suffixes.extend(['search_run.json', 'cb_stats.tsv', 'b.tsv', 'bs.tsv',
+        suffixes.extend(['search_run.json', 'cb_stats.tsv', 'cb_max_k.tsv', 'site_index.json', 'b.tsv', 'bs.tsv',
                          's.tsv', 'cs.tsv', 'cbs.tsv'])
         pattern = re.compile(re.escape(layout['output_prefix']) + r'_cb_[0-9]+\.tsv$')
         candidates = [path for _, path in protected]

@@ -902,9 +902,14 @@ def _main_analyze(g: AnalysisConfig) -> None:
             from csubst import empirical_urn
             g['_empirical_urn_fit'] = empirical_urn.fit_all_branches(g, ON_tensor, OS_tensor)
         try:
-            g,cb = cb_search(g, b, OS_tensor, ON_tensor, id_combinations, write_cb=True)
+            if g.get('search_strategy') == 'site_index':
+                from csubst import indexed_search
+                g['df_cb_stats_main'] = indexed_search.run(g, OS_tensor, ON_tensor)
+            else:
+                g,cb = cb_search(g, b, OS_tensor, ON_tensor, id_combinations, write_cb=True)
         finally:
             g.pop('_empirical_urn_fit', None)
+            g.pop('_site_index_bound', None)
         #if (g['fg_clade_permutation']>0):
         #    g = foreground.clade_permutation(cb, g)
         #del cb

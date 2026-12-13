@@ -2335,7 +2335,9 @@ def get_E(cb, g, ON_tensor, OS_tensor):
             for stat in base_stats:
                 site_filter.collect_projection(filter_report, g['EN_reducer']['projections'][stat], 'ECN' + stat)
         del cbEN
-        is_final_arity = int(g.get('current_arity', 0)) >= int(g.get('max_arity', 1))
+        # Indexed searches can revisit the highest order in later batches and draws.
+        is_final_arity = (g.get('search_strategy') != 'site_index' and
+                          int(g.get('current_arity', 0)) >= int(g.get('max_arity', 1)))
         if is_final_arity:
             released_nbytes = int(g['EN_reducer']['storage'])
             del g['EN_reducer']

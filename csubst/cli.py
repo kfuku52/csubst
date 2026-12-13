@@ -1406,6 +1406,14 @@ def _register_search_parser(psr_as, psr_co, psr_fg, psr_iq, psr_out_analyze, psr
     _add_foreground_trait_options(analyze, search=True)
     analyze.set_defaults(handler=command_search)
     _add_search_subcommand_args(analyze, show_advanced=show_advanced)
+    analyze.add_argument('--search_strategy', choices=['expansion', 'site_index'], default='expansion',
+                         help='Default expansion extends K-1 subsets. Experimental site_index enumerates '
+                              'site-supported any2spe hits without a subset cap. Requires --min_ocn_site_pp > 0.')
+    analyze.add_argument('--site_index_mode', choices=['hits', 'max_k'],
+                         help='Write all qualifying rows (hits), or the highest K and then highest finite '
+                              'omegaC per draw (max_k). Site index defaults to hits, or max_k with permutations.')
+    analyze.add_argument('--site_index_resume', type=strtobool, default=False, metavar='yes|no',
+                         help='Enable atomic checkpoints and resume matching site_index max_k runs.')
     analyze.add_argument('--pair_posterior', choices=['separate', 'joint'], default='separate',
                          help='default=%(default)s: Compute observed any2spe counts using separate branch '
                               'probabilities or their joint posterior. Joint requires --output_stat any2spe '

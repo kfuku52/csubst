@@ -1070,7 +1070,42 @@ def _normalize_recoding_parameters(g: dict[str, Any]) -> dict[str, Any]:
     return g
 
 
+def _validate_site_index(g: dict[str, Any]) -> None:
+    if g.get('search_strategy', 'expansion') != 'site_index':
+        if g.get('site_index_mode') or g.get('site_index_resume'):
+            raise ValueError('--site_index_mode and --site_index_resume require --search_strategy site_index.')
+        return
+    permutations = g.get('fg_clade_permutation', 0)
+    mode = g.get('site_index_mode') or ('max_k' if permutations else 'hits')
+    g['site_index_mode'] = mode
+    if not g.get('cb') or g.get('max_arity', 0) < 2:
+        raise ValueError('site_index requires --cb yes and --max_arity >= 2.')
+    if permutations < 0 or (permutations and g.get('min_clade_bin_count', 10) < 1):
+        raise ValueError('site_index requires nonnegative permutations and positive clade bin size.')
+    if (permutations or g.get('site_index_resume')) and mode != 'max_k':
+        raise ValueError('Site-index permutations and resume require --site_index_mode max_k.')
+    if g.get('site_index_resume') and g['random_seed'] < 0:
+        raise ValueError('--site_index_resume requires a fixed --random_seed.')
+    if g.get('output_stat') != 'any2spe' or g.get('pair_posterior') != 'separate':
+        raise ValueError('site_index requires --output_stat any2spe and --pair_posterior separate.')
+    if g['min_ocn_site_pp'] <= 0:
+        raise ValueError('site_index requires --min_ocn_site_pp > 0.')
+    criteria = table.parse_cutoff_stat(g['cutoff_stat'])
+    bound = table.expansion_ocn_bound(criteria, 'auto')
+    if bound is None or bound <= 0:
+        raise ValueError('site_index needs a positive literal OCNany2spe cutoff and optionally omegaCany2spe.')
+    for key in ('fg_trait_tree', 'mg_sister', 'mg_parent', 'cs', 'cbs', 'calc_omega_pvalue',
+                'epistasis_requested', 'calibrate_longtail', 'site_filter_report', 'asrv_posterior_draws'):
+        if g.get(key):
+            raise ValueError('site_index is incompatible with --' + key + '.')
+    if g.get('pseudocount_enabled') or g.get('pseudocount_report'):
+        raise ValueError('site_index requires unsmoothed omegaC without a pseudocount report.')
+
+
 def _normalize_output_parameters(g: dict[str, Any]) -> dict[str, Any]:
+    if g.get('search_strategy') == 'site_index' and g.get('output_stat') == 'any2any,any2dif,any2spe':
+        g['output_stat'] = 'any2spe'
+        print('Using --output_stat any2spe for site_index.', flush=True)
     if 'output_stat' in g.keys():
         g['output_stats'] = output_stat.parse_output_stats(g['output_stat'])
     else:
@@ -1158,6 +1193,7 @@ def get_global_parameters(args: Any) -> runtime.RunContext:
     omega_calibration.validate_config(g)
     from csubst import omega_null
     omega_null.validate_config(g)
+    _validate_site_index(g)
     return runtime.ensure_run_context(g)
 
 def initialize_df_cb_stats(g):

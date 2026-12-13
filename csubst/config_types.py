@@ -56,6 +56,9 @@ class NumericConfig(TypedDict, total=False):
     random_seed: int
     current_arity: int
     high_order_pruning: str
+    search_strategy: str
+    site_index_mode: str | None
+    site_index_resume: bool
     max_arity: int
     min_arity: int
     min_sub_pp: float
@@ -117,6 +120,7 @@ class AnalysisState(TypedDict, total=False):
     _asrv_rate_posterior: np.ndarray
     _asrv_posterior_seed: int
     _empirical_urn_fit: tuple[Any, Any]
+    _site_index_bound: Any
     _empirical_urn_uniform_weight: float | None
     _empirical_urn_folds: list[dict[str, Any]]
     EN_reducer: dict[str, Any]

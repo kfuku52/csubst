@@ -1,6 +1,11 @@
 # Higher-order branch search
 
 `csubst search --max_arity K` examines independent branch combinations up to K.
+The default strategy is `--search_strategy expansion`. For a positive site PP
+threshold, [site-indexed search](#site-indexed-search) offers a separate
+hit table or a maximum-K test.
+
+## Expansion
 `--exhaustive_until` defaults to 2: pairs are enumerated exhaustively and larger
 combinations are generated from unions of two retained K-1 combinations whose
 union contains exactly K distinct branches. This heuristic is not an exhaustive
@@ -82,6 +87,92 @@ posteriors. Their statistical values and eligible root-adjacent branches can
 differ. See the [PEPC regression verification](../reports/search_candidate_fix_20260910/README.md)
 and the [joint estimator guide](ENDPOINT_POSTERIORS.md).
 
+## Site-indexed search
+
+`--search_strategy site_index` is experimental. Use it to find all
+`any2spe` hits supported by one or more high-probability sites, or to
+compare the highest qualifying arity across clade assignments. It accepts
+both the codon-model and urn expectations. The branch substitution posterior
+can be joint or marginal. Combining multiple branches requires
+`--pair_posterior separate`.
+
+Set `--min_ocn_site_pp` above zero and specify a positive literal
+`OCNany2spe` cutoff, optionally paired with an `omegaCany2spe` cutoff.
+For example, at site PP 0.5 the expression
+`OCNany2spe,0.5|omegaCany2spe,3` requires at least one site with PP ≥ 0.5
+and ωC ≥ 3. The default cutoff still requires a filtered OCN sum ≥ 2
+and ωC ≥ 5. The default set of output statistics narrows to `any2spe`.
+Candidates are found directly at each site, so the expansion options
+`--high_order_pruning`, `--max_combination` and the exhaustive arity range
+do not determine which subsets can qualify.
+
+The index retains branches that could reach the PP threshold and computes
+an upper bound on K at each site by allowing each destination its best
+possible branches. A prefix can be dropped when its probability is too low
+or too few mutually eligible branches remain. Conservative numerical margins
+retain borderline candidates. Sorted site streams are merged, and the
+ordinary full-alignment scorer reapplies the exact cutoff and computes
+raw counts and ωC. A single site supported by many branches can still
+generate a combinatorial number of rows. Raising the minimum PP or
+restricting the foreground can reduce this cost.
+
+- **Hits** is the default without permutations. The search goes from K=2
+  upwards and writes `cb_K.tsv` only for orders with hits. A row records its
+  trait, branches, counts and rates. With no foreground, every independent
+  branch is eligible. With a foreground, each trait is searched separately,
+  and the requested stem and within-lineage rules apply from K=2.
+  `cb_stats.tsv` counts proposed and qualified combinations per trait and K.
+  These tables omit background rows and enrichment statistics.
+- **Maximum K** (`--site_index_mode max_k`) searches downwards from the
+  specified cap. Within the highest qualifying K it selects the largest
+  finite ωC, breaking ties by the smallest ordered tuple of branch IDs.
+  `cb_max_k.tsv` contains one winner per trait and draw, with observation
+  zero, and K=0 for no hit. `cb_stats.tsv` summarizes the observations.
+  At a positive ωC minimum, an unsmoothed finite hit must have OCS at
+  least the numerical tolerance. Large higher-order batches can therefore
+  use the [OCS bound](#screening-a-required-ocs-minimum-in-python).
+  Candidates passing the screen still receive exact counts.
+
+In site-indexed search, `--fg_clade_permutation N` selects maximum K.
+Each draw uses one assignment across all K. The null samples uniformly
+from non-overlapping clade assignments matched by size bin and number
+of components per lineage, including the observation in the assignment
+space. Sampling uses the [scan assignment sampler](SCAN_CALIBRATION.md)
+and a random stream derived from the seed, trait and draw.
+A failed assignment stops the test. Zero hits count as a valid result.
+A null draw is at least as extreme if its K is larger, or its K ties
+and its ωC is at least as large. Two misses tie.
+`p_max_k = (1 + null_as_extreme) / (N + 1)`. This tests the entire search
+up to the requested K for one trait and cutoff configuration. It does
+not correct for choosing among traits or thresholds.
+
+For a reproducible software example, run the following in a fresh directory.
+The first 12 PEPC tips are arbitrary separate lineages for this example.
+
+```bash
+csubst dataset --name PEPC
+gzip -dc alignment.fa.gz | awk '/^>/ && i<12 {i++; print i"\t"substr($1,2)}' > lineages.tsv
+csubst search --alignment_file alignment.fa.gz --rooted_tree_file tree.nwk \
+  --iqtree_model ECMK07+F+R4 --foreground lineages.tsv --search_strategy site_index \
+  --min_ocn_site_pp 0.5 --cutoff_stat 'OCNany2spe,0.5|omegaCany2spe,3' \
+  --max_arity 6 --expectation_method urn --asrv empirical_all --b no \
+  --site_index_mode max_k --fg_clade_permutation 1000 --random_seed 8 \
+  --site_index_resume yes
+```
+
+With `--site_index_resume yes`, rerun the same command with the same
+fixed seed and output prefix. The search atomically saves the draw block,
+order, last branch tuple and winners in `<prefix>_site_index.json` at block
+boundaries, after populated orders and every 65,536 candidates. Input
+preparation and the index are rebuilt. The checkpoint includes input and
+option digests and is retained on completion. Use a fresh output directory
+for changed inputs. Resume applies only to maximum K.
+
+This strategy requires `--cb yes`. It does not support marginal controls,
+a trait CTMC, pseudocounts, long-tail calibration, branch-combination P
+values, posterior rate draws, epistasis corrections, site-filter reports
+or the cs and cbs tables. For full-population summaries use expansion.
+
 ## Screening a required OCS minimum in Python
 
 For repeated searches that already require a positive raw `OCSany2spe`
@@ -131,7 +222,7 @@ and 1.3 in the two orders.
 
 ### Foreground clade permutations
 
-At each arity reached by the observed search, `--fg_clade_permutation N`
+With the default expansion strategy, at each arity reached by the observed search, `--fg_clade_permutation N`
 draws clade sets for each trait, preserving the number of stems in each
 clade-size bin. It enumerates independent K-branch combinations within
 each draw. With `--fg_stem_only no`, the draw also includes descendants

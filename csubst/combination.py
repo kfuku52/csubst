@@ -816,53 +816,28 @@ def _generate_independent_row_combinations_python(candidate_rows, arity, depende
     if (candidate_rows[0] < 0) or (candidate_rows[-1] >= dependency_bitset.shape[0]):
         raise IndexError('Candidate row ID is out of range for dependency bitset.')
 
-    prefix = np.empty(shape=(arity,), dtype=np.int64)
-    num_candidate = int(candidate_rows.shape[0])
+    prefix = np.empty(arity, dtype=np.int64)
 
-    def is_compatible(row_id, depth):
-        for prefix_index in range(depth):
-            other = int(prefix[prefix_index])
-            if dependency_bitset[row_id, other >> 3] & np.uint8(1 << (other & 7)):
-                return False
-        return True
+    def walk(rows, depth, out, pos):
+        need = arity - depth
+        if need == 1:
+            if out is not None:
+                out[pos:pos + len(rows), :depth] = prefix[:depth]
+                out[pos:pos + len(rows), depth] = rows
+            return pos + len(rows)
+        for i in range(len(rows) - need + 1):
+            row = int(rows[i])
+            prefix[depth] = row
+            tail = rows[i + 1:]
+            valid = tail[(dependency_bitset[tail, row >> 3] & (1 << (row & 7))) == 0]
+            if len(valid) >= need - 1:
+                pos = walk(valid, depth + 1, out, pos)
+        return pos
 
-    def count_from(start, depth):
-        remaining = arity - depth
-        max_index = num_candidate - remaining
-        total = 0
-        for candidate_index in range(start, max_index + 1):
-            row_id = int(candidate_rows[candidate_index])
-            if not is_compatible(row_id, depth):
-                continue
-            if remaining == 1:
-                total += 1
-                continue
-            prefix[depth] = row_id
-            total += count_from(candidate_index + 1, depth + 1)
-        return total
-
-    total = count_from(0, 0)
-    if total == 0:
-        return np.zeros(shape=(0, arity), dtype=np.int64)
-    out = np.empty(shape=(total, arity), dtype=np.int64)
-    write_pos = 0
-
-    def fill_from(start, depth):
-        nonlocal write_pos
-        remaining = arity - depth
-        max_index = num_candidate - remaining
-        for candidate_index in range(start, max_index + 1):
-            row_id = int(candidate_rows[candidate_index])
-            if not is_compatible(row_id, depth):
-                continue
-            prefix[depth] = row_id
-            if remaining == 1:
-                out[write_pos, :] = prefix
-                write_pos += 1
-                continue
-            fill_from(candidate_index + 1, depth + 1)
-
-    fill_from(0, 0)
+    total = walk(candidate_rows, 0, None, 0)
+    out = np.empty((total, arity), dtype=np.int64)
+    if total:
+        walk(candidate_rows, 0, out, 0)
     return out
 
 
@@ -1008,7 +983,7 @@ def _merge_trait_candidates(candidates, fg_dep_indices, restrict_foreground, ver
     # Otherwise an unrelated trait with no dependencies can rescue invalid rows.
     rows = []
     for trait, values in candidates.items():
-        if restrict_foreground:
+        if restrict_foreground and fg_dep_indices[trait]:
             dependent = _mark_dependent_row_combinations(values, fg_dep_indices[trait])
             if verbose and dependent.any():
                 print('Removing {:,} (out of {:,}) non-independent foreground branch combinations for {}.'.format(
@@ -1018,6 +993,21 @@ def _merge_trait_candidates(candidates, fg_dep_indices, restrict_foreground, ver
     if len(rows) == 1:
         return rows[0]
     return _unique_rows_int64(np.concatenate(rows, axis=0))
+
+
+def _restricted_pool_combinations(pool, arity, dependency_bitset, groups):
+    """Apply within-lineage exclusions before materializing this trait's rows."""
+    local_groups = [np.searchsorted(pool, np.intersect1d(pool, group)) for group in groups]
+    local = _build_dependency_bitset(local_groups, len(pool))
+    if local is None:
+        return None
+    if dependency_bitset is not None:
+        # Gather only the pool, bounding the temporarily unpacked matrix.
+        for start in range(0, len(pool), 128):
+            rows = pool[start:start + 128, None]
+            bits = dependency_bitset[rows, pool >> 3] >> (pool & 7).astype(np.uint8)
+            local[start:start + len(rows)] |= np.packbits(bits & 1, axis=1, bitorder='little')
+    return pool[_generate_independent_row_combinations(np.arange(len(pool)), arity, local)]
 
 
 def get_node_combinations(g, target_id_dict=None, cb_passed=None, exhaustive=False, cb_all=False, arity=2,
@@ -1075,6 +1065,7 @@ def get_node_combinations(g, target_id_dict=None, cb_passed=None, exhaustive=Fal
             )
     if target_id_dict is not None:
         target_trait_names = list(target_id_dict.keys())
+        remaining_groups = fg_dep_indices.copy()
         node_combination_dict = dict()
         trait_union_items = list()
         is_all_trait_no_branch_combination = True
@@ -1104,10 +1095,18 @@ def get_node_combinations(g, target_id_dict=None, cb_passed=None, exhaustive=Fal
                 pool = np.unique(trait_target_rows[:, 0])
                 if pool.size >= arity:
                     is_all_trait_no_branch_combination = False
-                    if dependency_bitset is None:
-                        rows = _generate_all_k_combinations_from_sorted_nodes(pool, arity)
-                    else:
-                        rows = _generate_independent_row_combinations(pool, arity, dependency_bitset)
+                    rows = None
+                    if g['exhaustive_until'] < arity and fg_dep_indices[trait_name]:
+                        rows = _restricted_pool_combinations(
+                            pool, arity, dependency_bitset, fg_dep_indices[trait_name],
+                        )
+                        if rows is not None:
+                            remaining_groups[trait_name] = []
+                    if rows is None:
+                        if dependency_bitset is None:
+                            rows = _generate_all_k_combinations_from_sorted_nodes(pool, arity)
+                        else:
+                            rows = _generate_independent_row_combinations(pool, arity, dependency_bitset)
                     if verbose:
                         print('Number of branch combinations before independency check for {}: {:,}'.format(
                             trait_name, rows.shape[0]), flush=True)
@@ -1140,7 +1139,7 @@ def get_node_combinations(g, target_id_dict=None, cb_passed=None, exhaustive=Fal
             id_combinations = np.zeros(shape=[0, arity], dtype=np.int64)
             return g, id_combinations
         row_combinations = _merge_trait_candidates(
-            node_combination_dict, fg_dep_indices, g['exhaustive_until'] < arity, verbose,
+            node_combination_dict, remaining_groups, g['exhaustive_until'] < arity, verbose,
         )
     if cb_passed is not None:
         node_combinations_dict = dict()

@@ -439,3 +439,76 @@ def test_search_rerun_archives_old_high_arity_and_reports_failure(tmp_path, tiny
     assert record['status'] == 'failed'
     assert not (out / 'csubst_cb_2.tsv').exists()
     assert unrelated.read_text() == 'keep this file'
+
+
+def test_site_index_maximum_and_replay(tiny_fit, tmp_path):
+    import pandas as pd
+
+    inputs, _ = tiny_fit
+    (tmp_path / 'fg.tsv').write_text('1\tA\n2\tC\n3\tE\n')
+    args = ['search', *inputs, '--outdir', 'indexed', '--search_strategy', 'site_index',
+            '--min_ocn_site_pp', '0.5', '--cutoff_stat', 'OCNany2spe,0.5|omegaCany2spe,0',
+            '--foreground', 'fg.tsv', '--max_arity', '3', '--fg_clade_permutation', '34',
+            '--substitution_posterior', 'marginal', '--site_index_resume', 'yes', '--random_seed', '63', '--b', 'no']
+    out = tmp_path / 'indexed'
+    result = run_csubst(args, tmp_path)
+    assert result.returncode == 0, result.stderr + result.stdout
+    path = out / 'csubst_cb_max_k.tsv'
+    winners = pd.read_csv(path, sep='\t')
+    assert winners.draw.tolist() == list(range(35))
+    assert winners.arity.iloc[0] == 3
+    assert 0 in winners.arity.values
+    stats = pd.read_csv(out / 'csubst_cb_stats.tsv', sep='\t').iloc[0]
+    assert stats.p_max_k == pytest.approx((1 + stats.null_as_extreme) / 35, abs=.00005)
+    assert path.name in json.loads((out / 'csubst_search_run.json').read_text())['outputs']
+    before = path.read_bytes()
+    replay = run_csubst(args, tmp_path)
+    assert replay.returncode == 0, replay.stderr + replay.stdout
+    assert 'Resuming site index after 35 configurations' in replay.stdout
+    assert path.read_bytes() == before
+    assert len(list((out / '.csubst_search_history').glob('*/csubst_cb_max_k.tsv'))) == 1
+    checkpoint = out / 'csubst_site_index.json'
+    original = checkpoint.read_bytes()
+    failed = run_csubst([*args, '--min_ocn_site_pp', '.1'], tmp_path)
+    assert failed.returncode != 0 and 'checkpoint' in failed.stderr
+    assert checkpoint.read_bytes() == original
+
+
+def test_site_index_all_branches_ignores_expansion_cap(tiny_fit, tmp_path):
+    import pandas as pd
+
+    inputs, pair = tiny_fit
+    args = ['search', *inputs, '--substitution_posterior', 'marginal', '--outdir', 'indexed',
+            '--search_strategy', 'site_index', '--min_ocn_site_pp', '0.5',
+            '--cutoff_stat', 'OCNany2spe,0.5|omegaCany2spe,0',
+            '--max_arity', '3', '--max_combination', '1', '--b', 'no']
+    result = run_csubst(args, tmp_path)
+    assert result.returncode == 0, result.stderr + result.stdout
+    out = tmp_path / 'indexed'
+    stats = pd.read_table(out / 'csubst_cb_stats.tsv')
+    assert stats.num_qualified.tolist() == [3, 1]
+    cb = pd.read_table(out / 'csubst_cb_3.tsv')
+    assert cb.trait.tolist() == ['all']
+    assert cb.loc[0, ['branch_id_1', 'branch_id_2']].tolist() == list(map(int, pair.split(',')))
+    assert cb.loc[0, 'cutoff_OCNany2spe'] == 1.
+
+
+def test_site_index_include_descendants_and_exclude_same_lineage(tiny_fit, tmp_path):
+    import pandas as pd
+
+    inputs, pair = tiny_fit
+    # A is below the AB stem. A and E belong to the same named lineage.
+    (tmp_path / 'fg.tsv').write_text('1\tA\n1\tB\n1\tE\n2\tC\n')
+    args = ['search', *inputs, '--substitution_posterior', 'marginal', '--outdir', 'indexed',
+            '--search_strategy', 'site_index', '--min_ocn_site_pp', '0.5',
+            '--cutoff_stat', 'OCNany2spe,0.5|omegaCany2spe,0', '--max_arity', '3', '--b', 'no',
+            '--foreground', 'fg.tsv', '--fg_stem_only', 'no', '--fg_exclude_wg', 'yes',
+            '--fg_clade_permutation', '5', '--random_seed', '63']
+    result = run_csubst(args, tmp_path)
+    assert result.returncode == 0, result.stderr + result.stdout
+    winners = pd.read_table(tmp_path / 'indexed/csubst_cb_max_k.tsv')
+    assert len(winners) == 6
+    assert winners.arity.iloc[0] == 2
+    assert max(winners.arity) <= 2
+    assert len(winners.stems.iloc[0].split(',')) == 3
+    assert winners.branches.iloc[0] == pair
