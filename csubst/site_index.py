@@ -5,8 +5,6 @@ site threshold and sums over the complete alignment before any hit is kept.
 """
 from functools import lru_cache
 from heapq import merge
-from itertools import groupby
-from operator import itemgetter
 
 import numpy as np
 
@@ -47,6 +45,23 @@ def build_index(projection, num_site, branches, minimum, max_arity):
         if len(ids) >= 2:
             result.append((np.asarray(ids, dtype=np.int64), np.asarray(vectors, dtype=np.float64)))
     return result, lower
+
+
+def _memberships(dependencies, groups, masks):
+    """Pack tree and draw-specific exclusions once for all candidate sites."""
+    offsets = np.zeros(len(dependencies) + 1, dtype=np.int64)
+    labels, exclusions = [], []
+    for bid, global_groups in enumerate(dependencies):
+        if bid in masks:
+            # Even labels apply to the tree. Odd labels apply only to the
+            # intersection of the two membership masks in that group.
+            entries = [(2 * int(label), masks[bid]) for label in global_groups]
+            entries.extend((2 * label + 1, bits) for label, bits in groups.get(bid, {}).items())
+            for label, bits in sorted(entries):
+                labels.append(label)
+                exclusions.append(bits)
+        offsets[bid + 1] = len(labels)
+    return offsets, np.asarray(labels, dtype=np.int64), np.asarray(exclusions, dtype=np.uint64)
 
 
 class DrawBlock:
@@ -90,22 +105,18 @@ class DrawBlock:
             possible = np.flatnonzero(np.cumprod(best, axis=0).sum(axis=1) >= self.lower)
             if len(possible) and possible[-1] >= 1:
                 self.plans.append((ids[selected], v, int(possible[-1]) + 1))
+        self.memberships = None
+        if self.plans and getattr(combination.combination_cy, 'merge_site_pages', None) is not None:
+            self.memberships = _memberships(dependencies, groups, masks)
 
     def _graph(self, site, ids):
         if site in self.graphs:
             return self.graphs[site]
-        ids = ids.tolist()
-        masks = np.array([self.masks[i] for i in ids], dtype=np.uint64)
+        branches = ids.tolist()
+        masks = np.array([self.masks[i] for i in branches], dtype=np.uint64)
         # Lexicographic walks only visit i < j. Each row starts at column
         # i + 1, so the upper triangle needs no diagonal or row pointers.
-        n = len(ids)
-        edges = np.zeros(n * (n - 1) // 2, dtype=np.uint64)
-        ii, jj = np.nonzero(np.triu((masks[:, None] & masks) != 0, 1))
-        offsets = ii * (2 * n - ii - 1) // 2 + jj - ii - 1
-        edges[offsets] = np.fromiter(
-            (self.compatible(ids[i], ids[j]) for i, j in zip(ii.tolist(), jj.tolist())),
-            dtype=np.uint64, count=len(ii),
-        )
+        edges = combination.combination_cy.site_edges(ids, masks, *self.memberships)
         cost = edges.nbytes + masks.nbytes
         if cost <= self.available:
             self.graphs[site] = edges, masks
@@ -140,37 +151,55 @@ class DrawBlock:
         allowed = [(i, self.masks[bid] & pending) for i, bid in enumerate(ids) if self.masks[bid] & pending]
         yield from visit((), allowed, None)
 
-    def _site(self, site, ids, values, arity, pending, after):
-        native = getattr(combination.combination_cy, 'site_candidate_page', None)
-        if native is None or len(ids) > _MAX_GRAPH_ROWS or arity > 64:
-            yield from self._python(ids, values, arity, pending, after)
-            return
-        # A heap merge suspends one iterator per site. Grow the page only
-        # when a site actually has multiple pages.
+    def _pages(self, site, ids, values, arity, pending, after):
+        # The merge holds one page per site. Grow only multi-page streams.
         size = 16
         while True:
             graph = self._graph(site, ids)
-            try:
-                keys, hits = native(ids, values, *graph,
-                                    np.asarray(after, dtype=np.int64), pending, self.lower, arity, size)
-            except Exception as exc:
-                combination._warn_cython_fallback('site_candidate_page', exc)
-                yield from self._python(ids, values, arity, pending, after)
-                return
+            keys, hits = combination.combination_cy.site_candidate_page(
+                ids, values, *graph, np.asarray(after, dtype=np.int64), pending, self.lower, arity, size)
             del graph
-            for key, mask in zip(keys, hits):
-                yield tuple(key.tolist()), int(mask)
+            if len(keys):
+                yield keys, hits
             if len(keys) < size:
                 return
             after = tuple(keys[-1].tolist())
             size = 512
 
+    def _native(self, plans, arity, pending, after):
+        pages = (self._pages(i, ids, v, arity, pending, after) for i, ids, v in plans)
+        cursor = after
+        try:
+            for cursor, bits in combination.combination_cy.merge_site_pages(pages, arity):
+                yield cursor, bits
+        except Exception as exc:
+            combination._warn_cython_fallback('merge_site_pages', exc)
+            yield from self._merged_python(plans, arity, pending, cursor)
+
+    def _merged_python(self, plans, arity, pending, after):
+        streams = (self._python(ids, v, arity, pending, after) for _, ids, v in plans)
+        return _unique(merge(*streams))
+
     def candidates(self, arity, pending, after=()):
-        streams = (self._site(i, ids, values, arity, pending, after)
-                   for i, (ids, values, cap) in enumerate(self.plans) if cap >= arity)
-        ordered = merge(*streams, key=itemgetter(0))
-        for branches, events in groupby(ordered, key=itemgetter(0)):
-            mask = 0
-            for _, here in events:
-                mask |= here
-            yield branches, mask
+        small, large = [], []
+        for i, (ids, values, cap) in enumerate(self.plans):
+            if cap >= arity:
+                target = small if (self.memberships is not None and arity <= 64
+                                   and len(ids) <= _MAX_GRAPH_ROWS) else large
+                target.append((i, ids, values))
+        if not small:
+            return self._merged_python(large, arity, pending, after)
+        native = self._native(small, arity, pending, after)
+        if not large:
+            return native
+        return _unique(merge(native, self._merged_python(large, arity, pending, after)))
+
+
+def _unique(ordered):
+    # Eligibility depends only on the branch tuple and draw, so multiple
+    # supporting sites always produce the same mask.
+    previous = None
+    for key, bits in ordered:
+        if key != previous:
+            yield key, bits
+            previous = key

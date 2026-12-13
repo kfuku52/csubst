@@ -1,5 +1,6 @@
 """Destination profiles for all-branch and cross-fitted codon urns."""
 
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import re
@@ -143,14 +144,65 @@ def _overlaps(combos, inclusions):
     return omega._calc_cb_site_overlap(combos, inclusions, np.float64)
 
 
-def _add_group_overlaps(result, combos, profile, totals, g):
+class _InclusionCache:
+    """Cache single-branch Wallenius profiles for one fixed empirical_all fit."""
+
+    def __init__(self, site_count, destinations, budget=64 << 20):
+        self.rows = OrderedDict()
+        # All cached rows span the same sites. Allow for the key, array
+        # header and LRU entry in addition to the float64 profile.
+        self.capacity = budget // (site_count * 8 + 512)
+        # The lexicographic walk changes its suffix most often. For long
+        # sequences reserve space for the first branches across destinations
+        # instead of cycling the whole cache once per batch.
+        self.limit = self.capacity // destinations
+
+    def profiles(self, weights, draws, g, ids, group, dest):
+        # Keep the vectorized single-draw calculation intact. Removing even
+        # one of its rows could switch the batch to scalar normalization.
+        small = draws <= 1.
+        bulk = np.count_nonzero(small) >= omega.WALLENIUS_SINGLE_DRAW_BATCH_MIN
+        if bulk and small[:self.limit].all():
+            return omega.wallenius_inclusion_profiles(weights, draws, g)
+        keys = [(group, dest, int(bid)) if not bulk or not single else None
+                for bid, single in zip(ids[:self.limit], small)]
+        hits = []
+        for i, key in enumerate(keys):
+            if key in self.rows:
+                hits.append(i)
+                self.rows.move_to_end(key)
+        if not hits:
+            result = omega.wallenius_inclusion_profiles(weights, draws, g)
+        else:
+            result = np.empty(weights.shape, dtype=np.float64)
+            for i in hits:
+                result[i] = self.rows[keys[i]]
+            if len(hits) == len(ids):
+                return result
+            missing = np.ones(len(ids), dtype=bool)
+            missing[hits] = False
+            result[missing] = omega.wallenius_inclusion_profiles(weights[missing], draws[missing], g)
+        # Own each row, so an evicted array cannot retain a full batch.
+        for i, key in enumerate(keys):
+            if key is None or key in self.rows:
+                continue
+            if len(self.rows) == self.capacity:
+                self.rows.popitem(last=False)
+            self.rows[key] = result[i].copy()
+        return result
+
+
+def _add_group_overlaps(result, combos, profile, totals, g, cache=None, ids=None, group=None):
     use_any = 'any2any' in result
     use_spe = 'any2spe' in result
     all_dest = np.zeros(profile.shape[:2]) if use_any else None
-    for weights, draws in zip(np.moveaxis(profile, -1, 0), totals.T):
+    for dest, (weights, draws) in enumerate(zip(np.moveaxis(profile, -1, 0), totals.T)):
         if not draws.any():
             continue
-        included = omega.wallenius_inclusion_profiles(weights, draws, g)
+        if cache is None:
+            included = omega.wallenius_inclusion_profiles(weights, draws, g)
+        else:
+            included = cache.profiles(weights, draws, g, ids, group, dest)
         if use_any:
             all_dest += included
         if use_spe:
@@ -214,6 +266,7 @@ class _Rates:
     exposure: np.ndarray
     uniform: float
     s_draw_totals: np.ndarray | None = None
+    cache: _InclusionCache | None = None
 
 
 def _parent_exposure(data, train, n_rate, eligible):
@@ -278,6 +331,11 @@ def fit_all_branches(g, nonsyn, syn):
     rates = _fit(data, train) if train.size else None
     if rates is not None:
         rates.s_draw_totals = _pool_s_destinations(g['state_cdn'], data, train, rates.s_rate)
+        if g.get('search_strategy') == 'site_index' and data.regions is None:
+            destinations = rates.routes.shape[1] + sum(len(group) for group in data.groups if len(group) > 1)
+            cache = _InclusionCache(len(rates.s_rate), destinations)
+            if cache.limit:
+                rates.cache = cache
     g['_empirical_urn_uniform_weight'] = rates.uniform if rates is not None else None
     return data, rates
 
@@ -302,17 +360,21 @@ def _score(g, combos, select, data, rates, stats, out):
             n_total = _allocate_branch_totals(n_weights.sum(axis=1), observed, 'N')
         else:
             n_total = _pool_n_totals(rates.count, rates.exposure, rates.routes, n_weights, data.effort[ids])
-        _add_group_overlaps(n_counts, local, n_weights, n_total, g)
+        _add_group_overlaps(n_counts, local, n_weights, n_total, g, rates.cache, ids, 'N')
         del n_weights
     state = g['state_cdn']
     s_rate = rates.s_rate * data.eligible[ids]
     s_draws = data.syn_totals if rates.s_draw_totals is None else rates.s_draw_totals
+    parent_ids = data.parents[ids, None]
+    by_codon = state.transpose(0, 2, 1)
     for i, group in enumerate(data.groups):
         if len(group) < 2:
             continue
-        parent = state[data.parents[ids, None, None], np.arange(state.shape[1])[None, :, None], group]
+        # Gather whole site vectors rather than indexing each scalar separately.
+        parent = by_codon[parent_ids, group].transpose(0, 2, 1)
         s_weights = (parent @ (1. - np.eye(len(group)))) * s_rate[:, :, None]
-        _add_group_overlaps(s_counts, local, s_weights, s_draws[ids, i, :len(group)], g)
+        _add_group_overlaps(s_counts, local, s_weights, s_draws[ids, i, :len(group)], g,
+                            rates.cache, ids, i)
     for kind, values in (('N', n_counts), ('S', s_counts)):
         for stat, expected in values.items():
             out['EC' + kind + stat][select] = expected

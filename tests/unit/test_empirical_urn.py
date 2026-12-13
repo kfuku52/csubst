@@ -237,3 +237,44 @@ def test_shared_parent_rows_and_blocked_exposure_match_full_gather():
                          data.aa_parent[data.aa_rows[train]], optimize=True)
     actual = empirical_urn._parent_exposure(data, train, rate, eligible)
     np.testing.assert_allclose(actual, expected, atol=0, rtol=1e-13)
+
+
+def test_pooled_profile_cache_preserves_scalar_and_bulk_rows_on_eviction():
+    rng = np.random.default_rng(891)
+    weights = rng.random((24, 73))
+    weights[weights < .25] = 0.
+    totals = np.array([.3] * 8 + [1.7, 2., 3.3, 4.1] * 4)
+    cache = empirical_urn._InclusionCache(73, 1, budget=12 * (73 * 8 + 512))
+    g = {}
+    # Cross the eight-small-row boundary in both directions, revisit a
+    # different ordering, change destination, then force eviction.
+    for dest, ids in [(0, np.arange(11)), (0, np.arange(1, 12)), (0, np.arange(12)[::-1]),
+                      (1, np.arange(11, 23)), (0, np.arange(12))]:
+        w = weights[ids] + dest
+        expected = empirical_urn.omega.wallenius_inclusion_profiles(w, totals[ids], {})
+        actual = cache.profiles(w, totals[ids], g, ids, 'N', dest)
+        np.testing.assert_array_equal(actual, expected)
+        assert len(cache.rows) <= 12
+        assert all(row.base is None for row in cache.rows.values())
+
+
+def test_indexed_empirical_profiles_reused_only_within_one_pooled_fit(monkeypatch):
+    g, ids, n, s = _example()
+    g.update(asrv='empirical_all', search_strategy='site_index')
+    n, s = _tensor(n), _tensor(s)
+    pair = np.array([[ids['A'], ids['E']]])
+    trio = np.array([[ids['A'], ids['E'], ids['F']]])
+    stats = ['any2spe']
+    expected = empirical_urn.expected_counts(dict(g, search_strategy='expansion'), pair, n, s, stats)
+    g['_empirical_urn_fit'] = empirical_urn.fit_all_branches(g, n, s)
+    empirical_urn.expected_counts(g, trio, n, s, stats)
+    assert g['_empirical_urn_fit'][1].cache.rows
+    assert not empirical_urn.fit_all_branches(g, n, s)[1].cache.rows
+
+    def unexpected(*args):
+        raise AssertionError('The pair already has both branch profiles.')
+
+    monkeypatch.setattr(empirical_urn.omega, 'wallenius_inclusion_profiles', unexpected)
+    actual = empirical_urn.expected_counts(g, pair, n, s, stats)
+    for key in expected:
+        np.testing.assert_array_equal(actual[key], expected[key])

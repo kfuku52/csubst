@@ -56,6 +56,7 @@ _UINT8_POPCOUNT = np.unpackbits(
 _DEFAULT_E_STAT_MIN_ITEMS_FOR_PARALLEL = 1000000000
 _DEFAULT_E_STAT_MIN_CATEGORIES_PER_JOB = 64
 _URN_OVERLAP_WORK_BYTES = 32 * 1024**2
+WALLENIUS_SINGLE_DRAW_BATCH_MIN = 8
 _PACKED_COUNT_WORK_BYTES = 32 * 1024**2
 _CYTHON_FALLBACK_WARNED = set()
 
@@ -1045,7 +1046,8 @@ def wallenius_inclusion_profiles(sub_sites, draw_totals, g):
 
     draw_totals = np.asarray(draw_totals, dtype=np.float64).reshape(-1)
     small = draw_totals <= 1.
-    if np.count_nonzero(small) < 8 or _resolve_omega_pvalue_rounding_mode(g) != 'stochastic':
+    if (np.count_nonzero(small) < WALLENIUS_SINGLE_DRAW_BATCH_MIN
+            or _resolve_omega_pvalue_rounding_mode(g) != 'stochastic'):
         return _weighted_urn_inclusion_profiles(sub_sites, draw_totals, g, inclusion, wallenius_zero=True)
     if not np.isfinite(draw_totals).all():
         raise ValueError('sub_branches should be finite.')

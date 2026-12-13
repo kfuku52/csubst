@@ -156,6 +156,24 @@ def test_invalid_checkpoint_is_preserved(data, tmp_path):
     assert path.read_text() == data
 
 
+def test_checkpoint_restores_urn_methods_and_accepts_old_records(tmp_path):
+    from csubst.indexed_search import _Checkpoint
+    options = dict(site_index_resume=True, expectation_method='urn', outdir=str(tmp_path),
+                   output_prefix='test', random_seed=8)
+    g = runtime.RunContext(options.copy())
+    checkpoint = _Checkpoint(g)
+    g['_urn_expectation_methods']['exact_boundary'] = True
+    checkpoint.save()
+    restart = runtime.RunContext(options.copy())
+    loaded = _Checkpoint(restart)
+    assert restart['_urn_expectation_methods'] == {'exact_boundary': True}
+    del loaded.state['wallenius_methods']
+    loaded.save()
+    old = runtime.RunContext(options.copy())
+    _Checkpoint(old)
+    assert old['_urn_expectation_methods'] == {}
+
+
 def test_ocs_screen_only_skips_impossible_positive_finite_winners(monkeypatch):
     from csubst import indexed_search as search
     syn = SimpleNamespace(projections={'any2spe': csr_matrix((10, 32), dtype=float)})
@@ -173,3 +191,57 @@ def test_ocs_screen_only_skips_impossible_positive_finite_winners(monkeypatch):
     for change in (dict(site_index_mode='hits'), dict(cutoff_stat='OCNany2spe,0.5|omegaCany2spe,0')):
         with pytest.raises(InterruptedError):
             search._score(dict(g, **change), syn, None, batch, 4, .5)
+
+
+@pytest.mark.native
+@pytest.mark.requires_cython
+def test_site_graph_masks_and_paged_heap():
+    native = combination.combination_cy
+    if native is None:
+        pytest.skip('native extensions disabled')
+    high = 1 << 63
+    masks = np.array([high | 1] * 4, dtype=np.uint64)
+    ids = np.arange(4, dtype=np.int64)
+    args = site_index._memberships([{-1}, set(), {-1}, set()],
+                                   {0: {0: high}, 1: {0: high, 1: 1}, 3: {1: 1}},
+                                   dict(enumerate(masks)))
+    expected = [1, 0, high | 1, high | 1, high, high | 1]
+    np.testing.assert_array_equal(native.site_edges(ids, masks, *args), np.array(expected, dtype=np.uint64))
+    with pytest.raises(IndexError):
+        native.site_edges(ids + 1, masks, *args)
+    with pytest.raises(ValueError, match='offsets'):
+        native.site_edges(ids, masks, args[0] + 100, *args[1:])
+
+    def page(key, mask):
+        return np.array([key], dtype=np.int64), np.array([mask], dtype=np.uint64)
+
+    streams = [[], [page([1, 2], 1), page([1, 5], 2)], [page([1, 2], high), page([2, 3], 4)]]
+    assert list(native.merge_site_pages(streams, 2)) == [((1, 2), high | 1), ((1, 5), 2), ((2, 3), 4)]
+    with pytest.raises(ValueError, match='dimensions'):
+        list(native.merge_site_pages(streams, 3))
+
+
+def test_mixed_site_sizes_and_fallback_resume_after_last_yield(monkeypatch):
+    ids = np.arange(12, dtype=np.int64)
+    index = ([(ids[:n], np.ones((n, 1))) for n in (9, 12)], .5)
+    draws = [(list(range(12)), [])]
+    monkeypatch.setattr(site_index, '_MAX_GRAPH_ROWS', 10)
+    expected = [(key, 1) for key in combinations(range(12), 3)]
+    block = site_index.DrawBlock(index, draws, [set() for _ in ids], 3)
+    assert list(block.candidates(3, 1)) == expected
+    if block.memberships is None:
+        return
+    original = combination.combination_cy.merge_site_pages
+    warnings = []
+
+    def interrupted(pages, arity):
+        for i, result in enumerate(original(pages, arity)):
+            if i == 18:
+                raise ArithmeticError('interrupted page')
+            yield result
+
+    monkeypatch.setattr(combination.combination_cy, 'merge_site_pages', interrupted)
+    monkeypatch.setattr(combination, '_warn_cython_fallback', lambda name, exc: warnings.append(name))
+    cursor = expected[13][0]
+    assert list(block.candidates(3, 1, cursor)) == expected[14:]
+    assert warnings == ['merge_site_pages']

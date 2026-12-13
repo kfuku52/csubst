@@ -751,3 +751,105 @@ cpdef site_candidate_page(
                         numpy.empty((arity, values.shape[1]), dtype=numpy.float64),
                         out, hits, 0, length, after.shape[0] != 0, 0)
     return out[:count], hits[:count]
+
+
+cpdef site_edges(
+    const numpy.int64_t[:] ids, const numpy.uint64_t[:] masks,
+    const numpy.int64_t[:] offsets, const numpy.int64_t[:] labels,
+    const numpy.uint64_t[:] exclusions,
+):
+    """Intersect sorted membership lists only for pairs sharing a draw."""
+    cdef Py_ssize_t n = ids.shape[0]
+    cdef Py_ssize_t i, j, left, right, a, b, end_a, end_b, pos = 0
+    cdef numpy.uint64_t bits
+    if n > 1024 or masks.shape[0] != n or exclusions.shape[0] != labels.shape[0]:
+        raise ValueError('Invalid site graph dimensions.')
+    result = numpy.empty(n * (n - 1) // 2, dtype=numpy.uint64)
+    cdef numpy.uint64_t[:] edges = result
+    for i in range(n):
+        left = ids[i]
+        if left < 0 or left >= offsets.shape[0] - 1:
+            raise IndexError('Branch ID is out of range for site graph.')
+        if offsets[left] < 0 or offsets[left + 1] < offsets[left] or offsets[left + 1] > labels.shape[0]:
+            raise ValueError('Invalid site graph membership offsets.')
+    with cython.boundscheck(False), cython.wraparound(False):
+        for i in range(n):
+            left = ids[i]
+            end_a = offsets[left + 1]
+            for j in range(i + 1, n):
+                bits = masks[i] & masks[j]
+                if bits:
+                    right = ids[j]
+                    a = offsets[left]
+                    b = offsets[right]
+                    end_b = offsets[right + 1]
+                    while bits and a < end_a and b < end_b:
+                        if labels[a] < labels[b]:
+                            a += 1
+                        elif labels[a] > labels[b]:
+                            b += 1
+                        else:
+                            bits &= ~(exclusions[a] & exclusions[b])
+                            a += 1
+                            b += 1
+                edges[pos] = bits
+                pos += 1
+    return result
+
+
+cdef class _SitePage:
+    """Keep the heap head in its numeric page until it wins the merge."""
+    cdef object pages
+    cdef const numpy.int64_t[:, :] keys
+    cdef const numpy.uint64_t[:] masks
+    cdef Py_ssize_t row, arity
+
+    cdef bint refill(self) except -1:
+        page = next(self.pages, None)
+        if page is None:
+            return False
+        self.keys, self.masks = page
+        if (self.keys.shape[1] != self.arity or self.keys.shape[0] == 0 or
+                self.keys.shape[0] != self.masks.shape[0]):
+            raise ValueError('Invalid site merge dimensions.')
+        self.row = 0
+        return True
+
+    def __lt__(self, _SitePage other):
+        cdef Py_ssize_t j
+        for j in range(self.arity):
+            if self.keys[self.row, j] != other.keys[other.row, j]:
+                return self.keys[self.row, j] < other.keys[other.row, j]
+        return False
+
+
+def merge_site_pages(streams, int arity):
+    """Merge sorted numeric pages without expanding the whole heap to Python tuples."""
+    from heapq import heapify, heappop, heapreplace
+    cdef _SitePage head
+    cdef Py_ssize_t i
+    cdef list heap = []
+    cdef numpy.uint64_t bits = 0
+    for stream in streams:
+        head = _SitePage()
+        head.pages = iter(stream)
+        head.arity = arity
+        if head.refill():
+            heap.append(head)
+    heapify(heap)
+    previous = None
+    while heap:
+        head = heap[0]
+        key = tuple([head.keys[head.row, i] for i in range(arity)])
+        if previous is not None and key != previous:
+            yield previous, bits
+            bits = 0
+        previous = key
+        bits |= head.masks[head.row]
+        head.row += 1
+        if head.row == head.keys.shape[0] and not head.refill():
+            heappop(heap)
+        else:
+            heapreplace(heap, head)
+    if previous is not None:
+        yield previous, bits

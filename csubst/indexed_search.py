@@ -147,11 +147,17 @@ class _Checkpoint:
             self.state = record['state']
             print('Resuming site index after {} configurations, K = {}.'.format(
                 len(self.state['rows']), self.state['k']), flush=True)
+        if g.get('expectation_method') == 'urn':
+            # A completed block need never be scored again. Carry its method
+            # labels forward even when resuming directly at the final output.
+            methods = g.setdefault('_urn_expectation_methods', {})
+            methods.update(self.state.get('wallenius_methods', {}))
+            self.state['wallenius_methods'] = methods
 
     def save(self):
         if self.path is not None:
-            resource_cache.atomic_write_json(self.path, dict(
-                signature=self.signature, state=self.state, digest=_digest(self.signature, self.state)))
+            record = dict(signature=self.signature, state=self.state, digest=_digest(self.signature, self.state))
+            resource_cache.atomic_write_text(self.path, json.dumps(record, separators=(',', ':')) + '\n')
 
 
 def _update(best, cb, batch, k):
