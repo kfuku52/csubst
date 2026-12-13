@@ -6,6 +6,26 @@ from scipy.special import beta
 from csubst import omega, urn_expectation
 
 
+@pytest.mark.parametrize('peak', [1., 20., 21., 22.])
+def test_two_draw_mass_boundary_matches_ordered_sampling(peak):
+    weights = np.r_[peak, np.linspace(.5, 1.5, 21)]
+    remaining = np.broadcast_to(weights, (len(weights), len(weights))).copy()
+    np.fill_diagonal(remaining, 0.)
+    joint = (weights / weights.sum())[:, None] * (remaining / remaining.sum(axis=1)[:, None])
+    expected = joint.sum(axis=0) + joint.sum(axis=1)
+    for scale in (1e-275, 1., 1e275):
+        actual = urn_expectation.two_draw_inclusion(weights * scale)
+        np.testing.assert_allclose(actual, expected, rtol=2e-15, atol=0.)
+
+
+def test_distinct_weight_prefix_preserves_small_urn_and_grouped_policies():
+    assert urn_expectation.wallenius_method(np.arange(1., 21.), 3) == 'exact_enumeration'
+    assert urn_expectation.wallenius_method(np.arange(1., 22.), 2) == 'exact_small_draw'
+    assert urn_expectation.wallenius_method(np.arange(1., 22.), 3) == 'approximate_mean'
+    assert urn_expectation.wallenius_method(np.r_[1., np.arange(1., 21.)], 3) == 'approximate_mean'
+    assert urn_expectation.wallenius_method(np.tile([1., 2., 3., 4.], 8), 3) == 'exact_multiple_weight_groups'
+
+
 def test_twenty_one_sites_two_draws_matches_independent_ordered_pairs():
     w = np.array([20.] + [1.] * 20)
     exact = np.zeros(21)

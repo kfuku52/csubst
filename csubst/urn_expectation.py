@@ -111,6 +111,11 @@ def wallenius_method(positive_weights, draw_size):
     n = weights.size
     if draw_size == 0 or n == 0 or draw_size >= n:
         return 'exact_boundary'
+    # Five distinct weights rule out every grouped solver. Skip building
+    # the set when the first two weights already tie, e.g. uniform profiles.
+    if (n > ENUMERATION_MAX_SITES and draw_size > 2
+            and weights[0] != weights[1] and len(set(weights[:5].tolist())) == 5):
+        return 'approximate_mean'
     first = weights == weights[0]
     first_size = int(np.count_nonzero(first))
     if first_size == n:
@@ -137,9 +142,16 @@ def wallenius_method(positive_weights, draw_size):
 def two_draw_inclusion(weights):
     """P(i first) + sum_{j != i} P(j first, i second), in O(n).
 
-    Prefix/suffix sums retain the small remaining mass when a single weight
-    dominates. Subtracting the largest weight from the total can erase it.
+    When no site carries over half the mass, all denominators retain at
+    least half the total. Otherwise preserve the small remaining mass
+    with prefix/suffix sums and a separate scale for the largest site.
     """
+    weights = np.asarray(weights, dtype=np.float64)
+    scaled = weights / weights.max()
+    total = scaled.sum()
+    if total >= 2. and scaled.min() >= np.finfo(np.float64).tiny * total:
+        odds = scaled / (total - scaled)
+        return (scaled / total) * ((1. + odds.sum()) - odds)
     remaining = np.array(weights, dtype=np.longdouble, copy=True)
     largest = int(remaining.argmax())
     w = remaining / remaining[largest]
