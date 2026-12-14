@@ -84,19 +84,16 @@ See [input, output, and rerun behavior](docs/CLI_SAFETY.md) for path resolution
 and preservation of earlier results.
 
 ## Usage
-For joint branch-endpoint probabilities and their memory/time tradeoffs, see
-[joint endpoint posteriors](https://github.com/kfuku52/csubst/wiki/Joint-endpoint-posteriors).
 
-Long-tail calibration is off by default; when enabled, its default method is
-`independent_null`. For empirical and independently sampled
-null sensitivity analyses, see [long-tail calibration](docs/LONGTAIL_CALIBRATION.md).
+Display commands and options:
 
-Analysis commands default to [joint endpoint posteriors](docs/ENDPOINT_POSTERIORS.md).
-Use `--substitution_posterior marginal` for the legacy estimator.
-For exact observed `any2spe` counts across two branches, use
-`search --pair_posterior joint --output_stat any2spe`.
-For new fits, `search` and `benchmark` default to `ECMK07_GY0K+F+R4`, which
-estimates one nonsynonymous rate multiplier for the alignment.
+```bash
+csubst -h
+csubst SUBCOMMAND -h
+csubst SUBCOMMAND --help-advanced
+```
+
+## Functions
 
 CSUBST provides ten main subcommands:
 
@@ -110,61 +107,6 @@ CSUBST provides ten main subcommands:
 - [`csubst simulate`](https://github.com/kfuku52/csubst/wiki/csubst-simulate): simulate codon sequence evolution with custom settings or [evaluation scenario presets](docs/SIMULATE_SCENARIOS.md).
 - [`csubst benchmark`](https://github.com/kfuku52/csubst/wiki/csubst-benchmark): run `csubst search` over parameter grids on the same input data and summarize runtime and output metrics.
 - [`csubst benchmark-plot`](https://github.com/kfuku52/csubst/wiki/csubst-benchmark-plot): collect existing benchmark outputs, compare performance across parameter settings, and write an overview figure.
-
-Display commands and options:
-
-```bash
-csubst -h
-csubst SUBCOMMAND -h
-csubst SUBCOMMAND --help-advanced
-```
-
-`--threads` controls CSUBST task/process parallelism; `--blas_threads` limits
-native BLAS/OpenMP work separately (default 1). Analysis commands support
-`--outdir`, `--output_prefix`, and `--log_file`. For a complete example, see the
-[typical workflow](https://github.com/kfuku52/csubst/wiki/Typical-workflow).
-
-<a id="vesm-35m-variant-effect-scores-in-csubst-sites"></a>
-
-The default 3Di predictor, ESM3Di-35M, can be prepared before an offline or batch job:
-
-```bash
-csubst download --resource esm3di-35m
-csubst download --resource esm3di-35m --no_download yes
-```
-
-Omitting `--resource` also selects ESM3Di-35M. For variant-effect scoring,
-prepare VESM separately with `csubst download --resource vesm-35m`.
-
-ESM3Di and VESM files and structure downloads use the CSUBST cache: first
-`--resource_cache_dir`, then `CSUBST_CACHE_DIR`, then `$XDG_CACHE_HOME/csubst`
-when set, otherwise `~/.cache/csubst`. ProstT5 weights use
-Hugging Face's cache or `--prostt5_local_dir`, independently of that setting.
-See [model caches and offline use](https://github.com/kfuku52/csubst/wiki/csubst-download)
-and [VESM-35M scoring](https://github.com/kfuku52/csubst/wiki/csubst-sites#vesm-35m-variant-effect-scoring).
-
-For 3Di recoding, `--sa_backend` selects ESM3Di-35M (default), ProstT5-CNN,
-or the original ProstT5 generator. See [3Di predictors and CPU inference](docs/STRUCTURAL_ALPHABET.md)
-for the optional `csubst[3di]` dependencies and model-specific limitations.
-
-For high-order hits and the experimental maximum-K clade test, see
-[site-indexed search](docs/HIGHER_ORDER_SEARCH.md#site-indexed-search).
-
-For experimental urn expectations, see [ASRV training, precision and calibration](docs/URN_CALIBRATION.md).
-
-For simulation truth comparisons, see [Q-based branch-pair expectations](docs/SIMULATE_EXPECTED_OMEGA.md).
-
-Foreground formats, higher-order search, site outputs, structure mapping, and
-simulation guides are available in the [Wiki](https://github.com/kfuku52/csubst/wiki).
-For `--pdb besthit` with an existing BLAST+ or MMseqs2 database, see
-[local sequence searches](https://github.com/kfuku52/csubst/wiki/Mapping-convergent-substitutions-on-protein-structures#local-sequence-searches).
-AlphaFold DB retrieval follows the latest model for each accession by default.
-Use `--alphafold_version 6` to pin the model version.
-Developer setup and checks are documented in [CONTRIBUTING.md](CONTRIBUTING.md),
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [TESTING.md](TESTING.md).
-
-All sites are retained by default. Optional site filters change the analysis target;
-see [site selection and excluded-count diagnostics](docs/SITE_FILTERING.md).
 
 ## Citation
 Fukushima K, Pollock DD. 2023. Detecting macroevolutionary genotype-phenotype associations using error-corrected rates of protein convergence. Nature Ecology & Evolution 7: 155–170. [DOI: 10.1038/s41559-022-01932-7](https://doi.org/10.1038/s41559-022-01932-7)
