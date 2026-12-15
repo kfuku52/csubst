@@ -3,6 +3,7 @@ import hashlib
 import json
 from itertools import islice
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -17,25 +18,31 @@ _DRAWS = 32
 _COUNTS = ['OCNany2spe', 'cutoff_OCNany2spe', 'OCSany2spe', 'ECNany2spe', 'ECSany2spe', 'omegaCany2spe']
 
 
-def _configurations(g, trait, start=0):
-    """Yield the observed foreground, then fixed, size-matched clade assignments."""
+class _Draw(NamedTuple):
+    stems: tuple
+    targets: tuple
+    key: tuple = ()
+    source: int | None = None
+
+
+def _configurations(g, trait, start=0, history=None):
+    """Expand descendants only for assignments requiring a new search."""
     if trait is None:
         branches = tuple(int(ete.get_prop(n, 'numerical_label')) for n in g['tree'].traverse()
                          if not ete.is_root(n))
-        yield (), (branches, ())
+        yield _Draw((), (branches, ()))
         return
     pool = tuple(map(int, g['target_ids'][trait]))
     excluded = [tuple(map(int, group)) for group in g['fg_dep_ids'][trait]]
     if g['site_index_mode'] == 'hits':
-        yield (), (pool, excluded)
+        yield _Draw((), (pool, excluded))
         return
     # The generator owns a single trait's clade index until its last draw.
     cache = foreground._build_trait_clade_permutation_cache(g, trait)
     stems = np.flatnonzero(cache['is_fg_stem'])
     bids = cache['branch_ids']
-    if not start:
-        yield tuple(bids[stems].tolist()), (pool, excluded)
     if not g['fg_clade_permutation']:
+        yield _Draw(tuple(bids[stems].tolist()), (pool, excluded))
         return
 
     # Condition on the component counts in each size bin, including components
@@ -52,10 +59,13 @@ def _configurations(g, trait, start=0):
                                        cache['descendant_indices_by_index'])
 
     def expand(config):
-        parts = []
-        for group in config:
-            part = foreground._resolve_randomized_target_ids(cache, np.asarray(group), g['fg_stem_only'])
-            parts.append(tuple(map(int, part)))
+        # The sampler guarantees disjoint clades. DrawBlock uses only
+        # membership, so no concatenated array, sort or deduplication is needed.
+        if g['fg_stem_only']:
+            parts = [tuple(int(bids[i]) for i in group) for group in config]
+        else:
+            descendants = cache['descendant_branch_ids_by_index']
+            parts = [tuple(b for i in group for b in descendants[i].tolist()) for group in config]
         targets = tuple(b for part in parts for b in part)
         return targets, [part for part in parts if len(part) > 1 and g['fg_exclude_wg']]
 
@@ -63,13 +73,75 @@ def _configurations(g, trait, start=0):
     expected = {frozenset(pool).intersection(group) for group in excluded}
     if set(observed) != set(pool) or {frozenset(p) for p in observed_exclusions} != {p for p in expected if len(p) > 1}:
         raise ValueError('Foreground cannot be reproduced by non-overlapping clade assignments.')
+
+    def interval(i):
+        return int(cache['clade_starts'][i]), int(cache['clade_stops'][i])
+
+    def key(config):
+        # The same stems partitioned into different lineages can have
+        # different within-group exclusions. Only ignore their ordering.
+        return tuple(sorted(tuple(sorted(map(interval, group))) for group in config))
+
+    if not start:
+        yield _Draw(tuple(bids[stems].tolist()), (pool, excluded), key(plan.observed))
     for draw in range(max(1, start), g['fg_clade_permutation'] + 1):
         rng = randomness.generator(g['random_seed'], 'max_k', trait, draw)
         try:
             config, _ = scan_permutation.sample_configuration(plan, rng)
         except scan_permutation.SamplingError as exc:
             raise ValueError(f'No valid clade assignment for {trait}, draw {draw}.') from exc
-        yield tuple(int(bids[i]) for group in config for i in group), expand(config)
+        stem_ids = tuple(int(bids[i]) for group in config for i in group)
+        clades = key(config)
+        source = _reuse_draw(history, clades, cache, g['fg_stem_only']) if history else None
+        yield _Draw(stem_ids, expand(config) if source is None else ((), ()), clades, source)
+
+
+def _covers(broad, narrow):
+    # Clades are disjoint preorder intervals. Component-wise containment
+    # within matched lineages preserves eligibility at *every* K.
+    if len(broad) != len(narrow):
+        return False
+    for outer, inner in zip(broad, narrow):
+        if len(outer) != len(inner):
+            return False
+        for (lo, hi), (start, stop) in zip(outer, inner):
+            if start < lo or stop > hi:
+                return False
+    return True
+
+
+def _reuse_draw(history, key, cache, stem_only):
+    """Return the index of a completed draw proving the same maximum or miss."""
+    if key in history:
+        return history[key][0]
+    if stem_only:
+        return None
+
+    def contains(bid):
+        pos = cache['clade_starts'][cache['branch_id_to_index'][bid]]
+        return any(lo <= pos < hi for group in key for lo, hi in group)
+
+    # Most assignments are disjoint. Reject those on the first interval
+    # before comparing all components. A miss remains a miss. A winner,
+    # including its tie-break, must still be in the smaller assignment.
+    first = key[0][0][0]
+    for broad, (source, winner) in history.items():
+        lo, hi = broad[0][0]
+        if lo <= first < hi and _covers(broad, key) and all(map(contains, winner)):
+            return source
+    return None
+
+
+def _remember(history, items, rows):
+    # Store only clade intervals, a row index and the winning branch IDs.
+    # Bound both the containment scan and the number of retained components.
+    limit = min(256, 8192 // len(items[0].stems))
+    for offset, item in enumerate(items, start=len(rows) - len(items)):
+        row = rows[offset]
+        winner = tuple(map(int, row['branches'].split(','))) if row['arity'] else ()
+        history[item.key] = offset, winner
+        if len(history) > limit:
+            del history[next(iter(history))]
 
 
 def _score(g, syn, nonsyn, batch, k, minimum):
@@ -187,17 +259,21 @@ def _summary(rows):
     # A miss ranks below every hit. It is still a draw in the test denominator.
     def rank(row):
         return row['arity'], row.get('omegaCany2spe', 0.)
-    exceedances = sum(rank(r) >= rank(obs) for r in null)
+    # The same branches under the same fit are a tie, including when
+    # replaying checkpoints written with batch-dependent rounding.
+    exceedances = sum(r['branches'] == obs['branches'] or rank(r) >= rank(obs) for r in null)
     return dict(obs, mode='max_k', num_permutations=len(null), null_as_extreme=exceedances,
                 p_max_k=(1 + exceedances) / (1 + len(null)) if null else np.nan)
 
 
 def _max_block(g, syn, nonsyn, block, configurations, checkpoint, trait, first, minimum):
     state = checkpoint.state
+    sources = state.get('reuse', [None] * len(configurations))
     best = state['best'] or [None] * len(configurations)
-    cap = max((plan[2] for plan in block.plans), default=1)
+    cap = max((plan[2] for plan in block.plans), default=1) if block is not None else 1
     for k in range(state['k'] or cap, 1, -1):
-        pending = sum(1 << i for i, row in enumerate(best) if row is None or row['arity'] == k)
+        pending = sum(1 << i for i, row in enumerate(best)
+                      if sources[i] is None and (row is None or row['arity'] == k))
         if not pending:
             break
         stream = block.candidates(k, pending, tuple(state['after']))
@@ -212,10 +288,14 @@ def _max_block(g, syn, nonsyn, block, configurations, checkpoint, trait, first, 
         state.update(k=k - 1, after=[], best=best)
         if count:
             checkpoint.save()
-    for i, (stems, _) in enumerate(configurations):
-        hit = best[i] or dict(arity=0, branches=[])
-        state['rows'].append(dict(hit, trait=trait, draw=first + i, stems=','.join(map(str, stems)),
-                                  branches=','.join(map(str, hit['branches']))))
+    for i, item in enumerate(configurations):
+        if sources[i] is not None:
+            result = state['rows'][sources[i]]
+        else:
+            hit = best[i] or dict(arity=0, branches=[])
+            result = dict(hit, branches=','.join(map(str, hit['branches'])))
+        state['rows'].append(dict(result, trait=trait, draw=first + i, stems=','.join(map(str, item.stems))))
+    state.pop('reuse', None)
     state.update(k=None, after=[], best=[])
     checkpoint.save()
 
@@ -266,7 +346,7 @@ def run(g, syn, nonsyn):
     for ordinal, name in enumerate(names):
         trait = ('foreground' if name == 'PLACEHOLDER' else name) if name is not None else 'all'
         if g['site_index_mode'] == 'hits':
-            pool = next(_configurations(g, name))[1]
+            pool = next(_configurations(g, name)).targets
             block = site_index.DrawBlock(index, [pool], deps, g['max_arity'])
             summaries.extend(_hits(g, syn, nonsyn, block, trait, minimum, written))
             del block
@@ -275,12 +355,21 @@ def run(g, syn, nonsyn):
         # Each draw has a separate random stream. Skip completed blocks
         # directly, including their clade sampling and descendant expansion.
         completed = len(rows) - start
-        configs = _configurations(g, name, start=completed)
+        history = {}
+        configs = _configurations(g, name, start=completed, history=history)
         for first in range(completed, size, _DRAWS):
             items = list(islice(configs, _DRAWS))
-            block = site_index.DrawBlock(index, [item[1] for item in items], deps, g['max_arity'])
+            # Preserve mask positions and the exact candidate stream on a
+            # mid-block restart, including checkpoints predating reuse.
+            if any(item.source is not None for item in items):
+                checkpoint.state['reuse'] = [item.source for item in items]
+            sources = checkpoint.state.get('reuse', [None] * len(items))
+            draws = [item.targets if source is None else ((), ()) for item, source in zip(items, sources)]
+            block = site_index.DrawBlock(index, draws, deps, g['max_arity']) if None in sources else None
             _max_block(g, syn, nonsyn, block, items, checkpoint, trait, first, minimum)
             del block
+            if first + len(items) < size:
+                _remember(history, items, rows)
         summaries.append(_summary(rows[start:start + size]))
     if rows:
         columns = ['trait', 'draw', 'stems', 'arity', 'branches', *_COUNTS]

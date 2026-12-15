@@ -115,7 +115,7 @@ def test_maximum_draws_resume_at_batch_boundary(tmp_path, monkeypatch):
 
     monkeypatch.setattr(search, '_score', score)
     block = SimpleNamespace(plans=[(None, None, 3)], candidates=candidates)
-    items = [((), None)] * 4
+    items = [search._Draw((), ((), ()))] * 4
     with pytest.raises(InterruptedError):
         search._max_block(g, None, None, block, items, search._Checkpoint(g), 'X', 0, .5)
     resumed = search._Checkpoint(g)
@@ -129,6 +129,33 @@ def test_maximum_draws_resume_at_batch_boundary(tmp_path, monkeypatch):
     assert search._summary(rows[::-1])['p_max_k'] == 1.
     with pytest.raises(ValueError, match='checkpoint'):
         search._Checkpoint(runtime.RunContext(dict(g.config, random_seed=5)))
+
+
+def test_maximum_reuse_respects_stems_lineage_partitions_and_missing_winners():
+    from csubst.indexed_search import _reuse_draw
+    a, b, c, d = (0, 5), (5, 8), (9, 12), (12, 15)
+    broad = ((a, b), (c, d))
+    narrow = (((1, 3), b), (c, d))
+    # Branch IDs are independent of the clades' preorder intervals.
+    cache = dict(branch_id_to_index={42: 2, 57: 0, 61: 1}, clade_starts=np.array([11, 3, 1]))
+    history = {broad: (0, (42, 57))}
+    assert _reuse_draw(history, broad, cache, True) == 0
+    assert _reuse_draw(history, narrow, cache, False) == 0
+    assert _reuse_draw(history, narrow, cache, True) is None
+    assert _reuse_draw({broad: (0, (61, 57))}, narrow, cache, False) is None
+    assert _reuse_draw(history, ((a, c), (b, d)), cache, False) is None
+    assert _reuse_draw({broad: (0, ())}, narrow, cache, False) == 0
+    assert _reuse_draw({narrow: (0, ())}, broad, cache, False) is None
+
+
+def test_maximum_replay_ties_same_branches_without_relaxing_other_scores():
+    from csubst.indexed_search import _summary
+    observed = dict(arity=2, branches='12,17', omegaCany2spe=4.)
+    rounded = dict(observed, omegaCany2spe=np.nextafter(4., 0.).item())
+    different = dict(rounded, branches='12,18')
+    summary = _summary([observed, rounded, different])
+    assert summary['null_as_extreme'] == 1
+    assert summary['p_max_k'] == 2 / 3
 
 
 @pytest.mark.parametrize('change', [

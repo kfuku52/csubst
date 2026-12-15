@@ -141,10 +141,23 @@ space. Sampling uses the [scan assignment sampler](SCAN_CALIBRATION.md)
 and a random stream derived from the seed, trait and draw.
 A failed assignment stops the test. Zero hits count as a valid result.
 A null draw is at least as extreme if its K is larger, or its K ties
-and its ωC is at least as large. Two misses tie.
+and its ωC is at least as large. Two misses tie. Identical winning branch
+tuples also tie, even if a previous checkpoint recorded slightly different
+rounding for the same tuple. For empirical urns, maximum-K search sums site
+products in the same order for each pair regardless of batch density.
 `p_max_k = (1 + null_as_extreme) / (N + 1)`. This tests the entire search
 up to the requested K for one trait and cutoff configuration. It does
 not correct for choosing among traits or thresholds.
+
+Maximum-K search keeps a bounded history of completed assignments for
+each trait. Repeated assignments can reuse the same winner or miss.
+With `--fg_stem_only no`, a narrower assignment can also reuse a result
+when each clade lies within its matched clade in the earlier assignment,
+the lineage grouping is preserved, and the earlier winner remains eligible
+or the earlier search found no hit. Under those conditions every eligible
+combination at every K was eligible in the earlier search. The original
+draw order, stem IDs and multiplicities are retained in `cb_max_k.tsv` and
+the permutation test. The savings depend on how often assignments overlap.
 
 For a reproducible software example, run the following in a fresh directory.
 The first 12 PEPC tips are arbitrary separate lineages for this example.

@@ -176,6 +176,25 @@ def test_same_destination_and_any_destination_triple_have_distinct_products(monk
     np.testing.assert_allclose(out['any2any'], [.5 * .5 * .7 + .1 * .3 * .4])
 
 
+def test_max_k_pair_has_identical_overlap_in_sparse_and_dense_blocks():
+    from itertools import combinations
+
+    rng = np.random.default_rng(35)
+    profiles = rng.random((12, 971, 1))
+    totals = rng.random((12, 1))
+
+    def score(pairs):
+        out = {'any2spe': np.zeros(len(pairs))}
+        empirical_urn._add_group_overlaps(out, np.array(pairs), profiles, totals, {'site_index_mode': 'max_k'})
+        return out['any2spe']
+
+    pairs = list(combinations(range(len(profiles)), 2))
+    # Both blocks use all branches but only one reaches the Gram-matrix
+    # density threshold. A shared pair must tie without any tolerance.
+    sparse = pairs[:11]
+    np.testing.assert_array_equal(score(pairs)[:len(sparse)], score(sparse))
+
+
 def test_regional_n_preserves_s_and_accounts_for_removed_alignment_sites():
     import pytest
     g, ids, n, s = _example()

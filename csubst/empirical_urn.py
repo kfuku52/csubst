@@ -134,11 +134,11 @@ def _allocate_branch_totals(profile, observed, channel):
     return (weights * scale[:, None]).reshape(profile.shape)
 
 
-def _overlaps(combos, inclusions):
+def _overlaps(combos, inclusions, *, allow_dense=True):
     # Dense fold pairs share most of their branch rows. Reuse the dot
     # products without gathering a pair-by-site array for each destination.
     n = len(inclusions)
-    if combos.shape[1] == 2 and n <= 512 and len(combos) * 8 >= n * n:
+    if allow_dense and combos.shape[1] == 2 and n <= 512 and len(combos) * 8 >= n * n:
         left, right = combos.T
         return (inclusions @ inclusions.T)[left, right]
     return omega._calc_cb_site_overlap(combos, inclusions, np.float64)
@@ -195,6 +195,10 @@ class _InclusionCache:
 def _add_group_overlaps(result, combos, profile, totals, g, cache=None, ids=None, group=None):
     use_any = 'any2any' in result
     use_spe = 'any2spe' in result
+    # A pair can occur in both sparse and dense draw blocks. Switching
+    # between a Gram matrix and row sums changes the last bits and can
+    # break exact ties in the maximum-K permutation test.
+    allow_dense = g.get('site_index_mode') != 'max_k'
     all_dest = np.zeros(profile.shape[:2]) if use_any else None
     for dest, (weights, draws) in enumerate(zip(np.moveaxis(profile, -1, 0), totals.T)):
         if not draws.any():
@@ -206,9 +210,9 @@ def _add_group_overlaps(result, combos, profile, totals, g, cache=None, ids=None
         if use_any:
             all_dest += included
         if use_spe:
-            result['any2spe'] += _overlaps(combos, included)
+            result['any2spe'] += _overlaps(combos, included, allow_dense=allow_dense)
     if use_any:
-        result['any2any'] += _overlaps(combos, all_dest)
+        result['any2any'] += _overlaps(combos, all_dest, allow_dense=allow_dense)
 
 
 @dataclass
