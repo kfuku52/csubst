@@ -21,6 +21,14 @@ def enabled(g):
             and str(g.get('substitution_posterior', 'marginal')).lower() == 'joint')
 
 
+def codon_only_urn_search(g):
+    # Joint events come from codon endpoints. The empirical fit projects
+    # parent codon probabilities itself and never needs peptide marginals.
+    return (enabled(g) and g.get('subcommand') in ('search', 'analyze')
+            and g.get('expectation_method') == 'urn' and g.get('asrv') in asrv.EMPIRICAL_MODES
+            and g.get('nonsyn_recode', 'no') == 'no')
+
+
 def validate_codon_model(name):
     pattern = r'(?:ECMK07|ECMrest|GY)(?:\+(?:F(?:O|Q|1X4|3X4)?|G\d*|R\d*|I))*'
     mg_pattern = r'MGK?(?:\+(?:F1X4|F3X4|G\d*|R\d*|I))*'
@@ -525,8 +533,12 @@ def _build(g, structural=False):
                 ng, ns = shape[2:4]
                 features = {'any2any': ng, 'spe2any': ng * ns, 'any2spe': ng * ns,
                             'spe2spe': ng * ns * ns}
+                # Empirical urns accumulate branch/site counts from each block
+                # below. Keep any2any for that reduction, but don't also store
+                # its full CSR or Gram matrix unless an output needs it.
+                stored_stats = selected_stats if empirical else observed_stats
                 obuilders[kind] = {stat: builder(kind, stat, features[stat])
-                                   for stat in observed_stats}
+                                   for stat in stored_stats}
                 if pairwise or empirical:
                     branch_sites[kind] = np.zeros((n, num_site))
                 if empirical:
@@ -554,7 +566,7 @@ def _build(g, structural=False):
                 # reconstructions. Internal marginals include the inserted root.
                 pp = record.node * observed[node, sl, None]
                 source[node, sl] = pp
-                if not structural:
+                if not structural and g['state_pep'] is not None:
                     g['state_pep'][node, sl] = pp @ aa_mapping
                     if 'N' in mappings:
                         g['state_nsy'][node, sl] = pp @ mappings['N']
@@ -770,6 +782,8 @@ def observed_tensor(g, state, mode):
     if mode == 'syn':
         kind = 'S'
     elif state is g.get('state_nsy'):
+        # For codon-only urn searches both aliases are None. The prepared
+        # N and AA tensors coincide for the unrecoded alphabet.
         kind = 'N'
     elif state is g.get('state_pep'):
         kind = 'AA'

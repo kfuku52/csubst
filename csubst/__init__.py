@@ -1,4 +1,4 @@
-__version__ = '1.19.13'
+__version__ = '1.19.14'
 
 # These compatibility attributes remain available when the optional compiled
 # extensions have not been built. Internal modules load extensions lazily.

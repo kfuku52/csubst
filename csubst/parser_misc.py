@@ -1198,10 +1198,11 @@ def apply_site_filters(g):
 
 
 def _report_search_state_memory(g, memory_mapped):
+    from csubst import endpoint_io
     # annotate_tree assigns contiguous labels on the fitted tree after rooting.
     nodes = sum(1 for _ in g['tree'].traverse())
     sites, codons = int(g['num_input_site']), int(g['num_input_state'])
-    amino_acids = len(g['amino_acid_orders'])
+    amino_acids = 0 if endpoint_io.codon_only_urn_search(g) else len(g['amino_acid_orders'])
     input_dtype = np.dtype(g['float_type'])
     state_dtype = np.dtype(bool) if g['ml_anc'] else input_dtype
     state_bytes = nodes * sites * state_dtype.itemsize
@@ -1209,13 +1210,14 @@ def _report_search_state_memory(g, memory_mapped):
     storage = 'memory-mapped state arrays (logical size)' if memory_mapped else 'RAM for basic state arrays'
     print(f'Memory estimate for search: {storage} = {runtime.format_byte_size(codon_bytes + amino_acid_bytes)} '
           f'({nodes:,} nodes x {sites:,} codon sites, {state_dtype.name}).', flush=True)
-    print(f'  Codon states ({codons}): {runtime.format_byte_size(codon_bytes)}; '
-          f'amino-acid states ({amino_acids}): {runtime.format_byte_size(amino_acid_bytes)}.', flush=True)
+    peptide_info = (f'amino-acid states ({amino_acids}): {runtime.format_byte_size(amino_acid_bytes)}'
+                    if amino_acids else 'no separate amino-acid state array')
+    print(f'  Codon states ({codons}): {runtime.format_byte_size(codon_bytes)}; {peptide_info}.', flush=True)
     if g['ml_anc']:
         input_bytes = nodes * sites * codons * input_dtype.itemsize
         location = ' (memory-mapped)' if memory_mapped else ''
         print(f'  Codon probabilities before binarization{location}: {runtime.format_byte_size(input_bytes)}.', flush=True)
-    if not memory_mapped:
+    if not memory_mapped and amino_acids:
         print(f'  Temporary amino-acid conversion buffer: {runtime.format_byte_size(amino_acid_bytes)}.', flush=True)
     stages = ['state preparation', 'substitution storage']
     if g.get('nonsyn_recode', 'no') != 'no':
@@ -1229,6 +1231,7 @@ def _report_search_state_memory(g, memory_mapped):
 
 
 def prep_state(g, apply_site_filtering=True):
+    from csubst import endpoint_io
     state_nuc = None
     state_cdn = None
     state_pep = None
@@ -1344,7 +1347,8 @@ def prep_state(g, apply_site_filtering=True):
         if g.get('subcommand') in ('search', 'analyze'):
             _report_search_state_memory(g, memory_mapped=loaded_branch_ids is not None)
         state_cdn = parser_iqtree.get_state_tensor(g, selected_branch_ids=loaded_branch_ids)
-        state_pep = sequence.cdn2pep_state(state_cdn=state_cdn, g=g, selected_branch_ids=loaded_branch_ids)
+        if not endpoint_io.codon_only_urn_search(g):
+            state_pep = sequence.cdn2pep_state(state_cdn=state_cdn, g=g, selected_branch_ids=loaded_branch_ids)
         # The default nonsynonymous alphabet is the amino-acid alphabet, so
         # state_nsy and state_pep are semantically identical.  Sharing the
         # array avoids keeping a second node x site x 20 tensor alive.
@@ -1360,7 +1364,6 @@ def prep_state(g, apply_site_filtering=True):
     g['state_nsy'] = state_nsy
     if state_cdn is not None:
         get_site_index_alignment(g=g, expected_num_site=state_cdn.shape[1])
-    from csubst import endpoint_io
     endpoint_io.prepare(g)
     if apply_site_filtering:
         g = apply_site_filters(g)

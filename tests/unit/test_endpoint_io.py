@@ -438,6 +438,9 @@ def test_streaming_retains_projections_when_later_consumers_need_them(tmp_path, 
     ('empirical_all', 2, ['any2any', 'any2spe']),
     ('empirical_all', 3, ['any2any', 'any2spe']),
     ('empirical_all', 2, ['any2any']),
+    ('empirical', 2, ['any2spe']),
+    ('empirical_all', 2, ['any2spe']),
+    ('empirical_all', 3, ['any2spe']),
 ])
 def test_empirical_urn_stream_retains_learning_totals_and_observed_counts(tmp_path, mode, arity, stats):
     import pandas as pd
@@ -457,6 +460,7 @@ def test_empirical_urn_stream_retains_learning_totals_and_observed_counts(tmp_pa
         b = full['_endpoint_tensors'][kind]
         assert isinstance(a, ProjectedSubstitutionTensor)
         assert isinstance(a, PairwiseSubstitutionSummary) == (arity == 2)
+        assert set(a.pairwise if arity == 2 else a.projections) == set(stats)
         for saved, reduced in zip(empirical_urn._event_totals(a, routes), empirical_urn._event_totals(b, routes)):
             np.testing.assert_allclose(saved, reduced, atol=1e-14)
         np.testing.assert_array_equal(a.eligible, b.eligible)
@@ -469,6 +473,43 @@ def test_empirical_urn_stream_retains_learning_totals_and_observed_counts(tmp_pa
     streamed['asrv'] = 'each'
     endpoint_io.prepare(streamed)
     assert not isinstance(streamed['_endpoint_tensors']['N'], PairwiseSubstitutionSummary)
+
+
+@pytest.mark.parametrize('mode', ['empirical', 'empirical_all'])
+def test_joint_empirical_search_needs_only_codon_states(tmp_path, monkeypatch, capsys, mode):
+    g, _ = toy_context(tmp_path)
+    g.update(subcommand='search', expectation_method='urn', asrv=mode, max_arity=2,
+             output_stats=['any2spe'], input_data_type='cdn', infile_type='iqtree',
+             num_input_site=3, num_input_state=3)
+    reference = copy.deepcopy(g)
+    endpoint_io.prepare(reference)
+    monkeypatch.setattr(parser_misc.parser_iqtree, 'get_state_tensor',
+                        lambda g, selected_branch_ids=None: g['state_cdn'])
+    monkeypatch.setattr(parser_misc.sequence, 'cdn2pep_state',
+                        lambda **kwargs: pytest.fail('unneeded peptide conversion'))
+    parser_misc.prep_state(g, apply_site_filtering=False)
+    assert g['state_pep'] is g['state_nsy'] is None
+    report = capsys.readouterr().out
+    assert 'no separate amino-acid state array' in report
+    assert 'conversion buffer' not in report
+    np.testing.assert_array_equal(g['state_cdn'], reference['state_cdn'])
+    for kind, key, label in [('N', 'state_nsy', 'asis'), ('S', 'state_cdn', 'syn')]:
+        actual = substitution.get_substitution_tensor(g[key], mode=label, g=g)
+        expected = reference['_endpoint_tensors'][kind]
+        np.testing.assert_array_equal(actual.branch_site, expected.branch_site)
+        np.testing.assert_array_equal(actual.event_totals, expected.event_totals)
+        np.testing.assert_array_equal(actual.pairwise['any2spe'], expected.pairwise['any2spe'])
+    np.testing.assert_array_equal(parser_misc._get_zero_substitution_mass_site_mask(g),
+                                  parser_misc._get_zero_substitution_mass_site_mask(reference))
+
+
+@pytest.mark.parametrize('overrides', [
+    dict(subcommand='sites'), dict(substitution_posterior='marginal'),
+    dict(nonsyn_recode='3di20'), dict(expectation_method='codon_model'), dict(asrv='each'),
+])
+def test_peptide_state_consumers_still_request_conversion(overrides):
+    g = dict(subcommand='search', substitution_posterior='joint', expectation_method='urn', asrv='empirical_all')
+    assert not endpoint_io.codon_only_urn_search({**g, **overrides})
 
 
 def test_streamed_full_statistics_accept_empty_site_axis(tmp_path):
