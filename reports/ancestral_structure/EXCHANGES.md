@@ -139,6 +139,43 @@ the gradient and Hessian with finite differences on 16 problems and
 to multipliers on individual branches, the recovered exchange odds,
 zero mass, missing edges and leave-one-gene-out fits.
 
+## Empirical predictions
+
+The [predictions](exchange_genes.tsv) cover 428,637 pairs and
+31,111,076 overlapping exchanges per baseline. The maximum relative
+error in any preserved branch total was below 2 × 10⁻¹³. The raw
+and unit-slope controls reproduced the [branch-margin comparison](MARGINS.md).
+On all five panels, GC and G had the same effects at both limits.
+The table shows the decrease in absolute log contrast and the
+change in N log score per observed N relative to raw. The fitted
+G slope alone was allowed to reach four. Positive values favor G.
+
+| Panel | Urn contrast | Urn N score | Codon contrast | Codon N score |
+| --- | ---: | ---: | ---: | ---: |
+| 37 training enzymes, gene omitted | 0.01554 | 0.001340 | 0.01512 | 0.001228 |
+| 30 other mammalian proteins | 0.01936 | −0.000173 | 0.02668 | −0.000303 |
+| 35 additional mammalian proteins | 0.01651 | −0.000649 | 0.02079 | −0.000477 |
+| 17 nonmammalian enzymes | 0.08681 | 0.004046 | 0.09034 | 0.003953 |
+| 8 other nonmammalian proteins | 0.14522 | 0.021737 | 0.16453 | 0.032803 |
+
+On the 35 additional mammalian proteins the [paired 95% intervals](exchange_effects.tsv)
+under the urn were [0.00911, 0.02520] for the contrast and
+[−0.001812, 0.000327] for the N score. Only 16/35 N scores improved.
+The corresponding exchange score change was −0.000468
+[−0.001225, 0.000284]. Using C alone reduced the contrast by
+0.00328 [0.00184, 0.00493] with a change of 0.000195
+[−0.000169, 0.000539] in N score. Thus a smaller contrast does
+not reliably indicate better prediction on these proteins.
+
+Adding VAP instead of VA to G reduced the contrast by 0.000697
+[−0.000534, 0.001969] under the urn. Its N score change was
+−0.000057 [−0.000181, 0.000071] and its exchange score change
+was −0.000207 [−0.000335, −0.000084]. The latter remained negative
+after excluding the flagged fit and after requiring a minimum of
+one in every raw band count. Under codon the primary direct variants
+all reduced to G. None of these comparisons supports a general
+structure-specific correction.
+
 ## Reproduction
 
 Start with the [five fitted panels and margin inputs](MARGINS.md#reproduction)
@@ -153,6 +190,7 @@ are used by the [evaluator](evaluate_exchange.py).
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 d=reports/ancestral_structure
 python "$d/check_exchanges.py"
+python "$d/check_exact_exchange.py"
 for pair in enzymes/fits taxa/other-fits replication/replica-fits outside/outside-fits validation/validation-fits
 do
     sample=${pair%/*}
@@ -161,6 +199,7 @@ do
 done
 python "$d/fit_exchange.py" "$work" "$work/exchange-score"
 cmp "$d/exchange_weights.tsv" "$work/exchange-score/exchange_weights.tsv"
+python "$d/exact_exchange.py" "$work" "$work/exact_exchange.tsv"
 python "$d/evaluate_exchange.py" empirical "$work" "$work/exchange-summary"
 python "$d/exchange_inputs.py" simulated "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" \
     "$work/paired" "$work/switch-replays" --jobs 2
@@ -186,3 +225,19 @@ maximum feasible derivative sufficient for global optimality. If a
 positive direction remains, fit the two predictors jointly. Repeat
 after deleting each protein. Compare the derivatives at zero with
 the archived sufficient statistics and check against small examples.
+
+The [exact solver](exact_exchange.py) reproduced the gradients and
+diagonal curvatures at zero for each protein. It profiles out G at
+each C by finding the root of the decreasing G derivative or the
+appropriate endpoint. It then solves the remaining one-dimensional
+problem with the same boundary check. [Independent examples](check_exact_exchange.py)
+verified 80 finite-difference gradients and 160 constrained fits,
+including instances whose optima put weight on C.
+
+At limit four, exact G rose from 2.3327 to 2.4324 for the urn and
+from 2.4908 to 2.6056 for codon. All [152 solutions](exact_exchange.tsv)
+across the two limits, two references and 38 gene selections still had
+C = 0. The least negative feasible C derivative was −0.00004147.
+The largest linear optimality gap was below 9 × 10⁻¹⁹. The zero
+estimate is therefore robust to the quadratic approximation at the
+specified penalties and scale.
