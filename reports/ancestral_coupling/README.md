@@ -229,3 +229,34 @@ original expectations and again left contact and linear nearly tied.
 ```sh
 python reports/ancestral_coupling/rescale.py "$work/coupled" "$work/preserved-enzymes"
 ```
+
+## Posterior agreement on mammalian enzymes
+
+[Agreement diagnostics](context_mismatch.tsv) · [Joint-context scores](context_genes.tsv) ·
+[Within-fold estimates](context_within.tsv) · [Paired effects](context_comparisons.tsv)
+
+The replacement of marginal overlap by tree-based posterior agreement
+was numerically small after pooling. There were 60,828,139 supported
+pair-site cells. Mean mismatch was 0.037088 by total variation and
+0.037158 by the joint calculation. Individual differences could reach
+0.494. The shared count projections, uncorrected predictions, constant
+agreement, intercepts and scoreable strata were checked directly.
+The 1,554 joint-context score rows were reproduced independently using
+the ordinary panel summarizer.
+
+For the bounded contact estimator with N second moment, the additional
+near/far reduction from using joint context was 0.000096 [0.000056,
+0.000142]. The within-fold reduction was 0.000072. The count gain was
++0.000004 [−0.000005, 0.000014]. Under the codon model the additional
+near/far reduction was 0.000009 and count gain −0.000003. These results
+refer only to changing the divergence predictor. The [joint observation
+and expectation experiment](../ancestral_joint/README.md) addresses
+different quantities.
+
+```sh
+d=reports/ancestral_coupling
+python "$d/empirical.py" "$work/fits" "$work/predictions" "$work/enzymes-context" --joint-context
+python "$d/compare_context.py" "$work/fits" "$work/coupled" "$work/enzymes-context" "$work/context-summary"
+python "$d/empirical_scores.py" "$work/enzymes-context" "$work/contextcheck"
+cut -f2- "$work/context-summary/genes.tsv" | cmp - "$work/contextcheck/genes.tsv"
+```
