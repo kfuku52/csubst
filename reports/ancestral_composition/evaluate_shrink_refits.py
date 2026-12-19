@@ -113,20 +113,20 @@ def records(root, matched, *, available=False):
                 raise ValueError('Signal and drift lack paired focal sequences.')
 
 
-def paired(group, weights, tests=TESTS):
+def paired(group, weights, tests=TESTS, *, scores=SCORES):
     blocks = {key: row.set_index('seed').sort_index() for key, row in group.groupby(['fit', 'model'])}
     seeds = next(iter(blocks.values())).index
     if not seeds.is_unique or len(seeds) != weights.shape[1] or any(not v.index.equals(seeds) for v in blocks.values()):
         raise ValueError('Seed mismatch.')
     for model, control in tests:
-        for field in ERRORS + (SCORES if group.distance.iloc[0] == 'inferred' else []):
+        for field in ERRORS + (scores if group.distance.iloc[0] == 'inferred' else []):
             change, mass, keep = {}, {}, {}
             for fit in FITS:
                 a, b = blocks[fit, model], blocks[fit, control]
                 change[fit] = (a[field] - b[field]).to_numpy() * (-1. if field in ERRORS else 1.)
-                mass[fit] = a.mass.to_numpy() if field in SCORES else None
+                mass[fit] = a.mass.to_numpy() if field in scores else None
                 keep[fit] = np.isfinite(change[fit])
-                if field in SCORES:
+                if field in scores:
                     keep[fit] &= mass[fit] > 0.
             joint = keep['four'] & keep['single']
             means = {f: summarize(weights, change[f], keep[f], mass[f]) for f in FITS}
@@ -139,14 +139,14 @@ def paired(group, weights, tests=TESTS):
                            undefined=(~valid).sum(), gain=values[0], low=lo, high=hi)
 
 
-def evaluate(data, out, *, tests=TESTS, params=PARAMS):
+def evaluate(data, out, *, tests=TESTS, params=PARAMS, scores=SCORES):
     keys = ['dataset', 'fit', 'arm', 'baseline', 'model', 'distance']
     rng = np.random.default_rng(82739)
     effects, signal = [], []
     for name, block in data.groupby('dataset'):
         weights = frequencies(block.seed.nunique(), rng, 5000)
         for (arm, base, order), group in block.groupby(['arm', 'baseline', 'distance']):
-            for row in paired(group, weights, tests):
+            for row in paired(group, weights, tests, scores=scores):
                 effects.append(dict(dataset=name, arm=arm, baseline=base, distance=order, **row))
         for (fit, base, model, order), group in block.groupby(['fit', 'baseline', 'model', 'distance']):
             for row in shifts(group, weights):

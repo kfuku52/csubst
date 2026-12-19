@@ -83,3 +83,82 @@ Evaluate each distance band, the near-minus-far change in the VAP
 advantage, and the sensitivity to requiring all four raw count sums
 to be at least one in each band. Use the same paired gene resampling.
 An allocation gain alone cannot validate a correction to ωC.
+
+## Calculation
+
+[Branch balancing](branch_margins.py) uses symmetric proportional
+updates and a Newton step. For current branch sums c = M E and
+target t = M B, the update solves
+
+    diag(1/c) M diag(E) Mᵀ Δ = diag(1/c) M (B − E) .
+
+Each column of the incidence matrix has two ones. The diagonal of
+the matrix on the left is one and the off-diagonal entries are
+E_ab / c_a. Use a least-norm step on singular graphs and backtrack
+on the maximum absolute log ratio of branch sums. Positive edges
+alone enter the system. The convergence criterion is a maximum
+relative margin error below 2 × 10⁻¹³. In an initial RPE calculation
+the Newton step for log margins failed on a nearly disconnected
+weighted graph. Subtracting the edge expectations before summation
+and solving for the count residual gave a maximum relative error of
+2.23 × 10⁻¹⁶ or less in seven steps on that fold.
+
+For the change retained, first rescale A to the total of B in each
+fold, giving A′. Then D(B ∥ A′) = D(B ∥ E) + D(E ∥ A′), with D the
+same divergence as above. The identity follows by summing
+(B − E) log(E / A′) over edges and collecting equal branch totals.
+The [calculation](branch_margins.py) checks this identity and stores
+all three terms, summed over the folds. Use D(B ∥ E) / D(B ∥ A′)
+only if the denominator is positive. This is a fraction of the
+proposed change in the expected counts, independent of the change
+in the distance contrast.
+
+## Reproduction
+
+Use the same software, five sets of fitted inputs, and summary
+tables as in [the slope experiment](VALIDATION.md#reproduction).
+The [input reconstruction](margin_inputs.py) repeats both original
+decay fits and the three direct adjustments on their matched cells.
+The [evaluation](evaluate_margins.py) compares the controls available
+in the earlier reports, including the unrestricted raw allocation
+gains. No site allocation is inferred from a branch total.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_structure
+python "$d/check_margins.py"
+python "$d/margin_inputs.py" enzymes "$work/fits" "$work/margin-enzymes"
+python "$d/margin_inputs.py" taxa "$work/other-fits" "$work/margin-taxa"
+python "$d/margin_inputs.py" replication "$work/replica-fits" "$work/margin-replication"
+python "$d/margin_inputs.py" outside "$work/outside-fits" "$work/margin-outside"
+python "$d/margin_inputs.py" validation "$work/validation-fits" "$work/margin-validation"
+python "$d/evaluate_margins.py" "$work" "$work/margin-summary"
+```
+
+The [independent checks](check_margins.py) cover 100 four-edge
+cycles with a scalar root, 300 graphs with a known optimum and their
+permutations, and a complete four-branch example with positive edges
+spanning 17 orders of magnitude. They also check invariance across
+folds, branch-specific multipliers, the optimality conditions in
+the null space, tiny and zero mass, and invalid inputs.
+
+In the tables `raw`, `contact`, `global`, `VA`, `VAP`, and `VAS`
+are the original per-pair proposals. The last three use the global
+reference. Prefix `fold_` rescales each proposal to the unadjusted
+fold sum. Prefixes `raw_` and `global_` preserve every individual
+branch total under that reference. For example, `global_VAP` and
+`global_VA` have exactly the same branch margins as `global`.
+
+For recovery use both input folders from the
+[paired simulation](../ancestral_pair_traits/REFITS.md#reproduction).
+The [replay](margin_recovery.py) checks the original scores including
+both distance assignments, contact-independent reference levels,
+focal tip identity between the drift and signal arms and common
+arrays with the earlier single-rate output. It records the changes
+in the count score only, since the margin constraint concerns pair
+totals. The comparisons use the [same paired resampling](../ancestral_composition/evaluate_shrink_refits.py).
+
+```sh
+python reports/ancestral_structure/margin_recovery.py "$work/paired" "$work/sites-main" \
+    --out "$work/margin-recovery"
+```
