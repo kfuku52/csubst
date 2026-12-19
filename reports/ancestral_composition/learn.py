@@ -28,12 +28,12 @@ class Sample:
     moments: np.ndarray
 
     @classmethod
-    def pool(cls, blocks, label):
+    def pool(cls, blocks, label, width=len(COLUMNS)):
         features, probabilities, group, owners, totals, moments = [], [], [], [], [], []
         eligible = 0
         for i, row in enumerate(blocks):
             x, base, y = row['x'], row[label], row['y']
-            if x.shape != (*base.shape, len(COLUMNS)) or y.shape != base.shape:
+            if x.shape != (*base.shape, width) or y.shape != base.shape:
                 raise ValueError('Inconsistent training dimensions.')
             if not all(np.isfinite(v).all() for v in [x, base, y]) or (base < 0.).any() or (y < 0.).any():
                 raise ValueError('Invalid training features or exposure.')
@@ -41,7 +41,7 @@ class Sample:
                 raise ValueError('The model does not support an observed cell.')
             amount = y.sum()
             if not amount:
-                moments.append(np.zeros(len(COLUMNS)))
+                moments.append(np.zeros(width))
                 continue
             keep = y.sum(axis=1) > 0.
             x, base, y = x[keep], base[keep], y[keep] / amount
@@ -74,7 +74,8 @@ class Sample:
         def loss(beta):
             weighted = self.probability * np.exp(x @ beta)
             normalizer = np.bincount(self.fold, weights=weighted)
-            value = mass @ np.log(normalizer) - target @ beta + .5 * penalty * (beta @ beta)
+            ridge = penalty * (beta @ beta) if np.ndim(penalty) == 0 else (penalty * beta) @ beta
+            value = mass @ np.log(normalizer) - target @ beta + .5 * ridge
             fitted = x.T @ (weighted * (mass / normalizer)[self.fold])
             gradient = fitted - target + penalty * beta
             return value, gradient
@@ -82,15 +83,16 @@ class Sample:
         return loss
 
 
-def optimize(loss, size):
+def optimize(loss, size, limit=LIMIT):
     zero = np.zeros(size)
     if loss is None:
         return zero, 0., 0.
-    result = minimize(loss, zero, jac=True, method='L-BFGS-B', bounds=[(-LIMIT, LIMIT)] * size,
+    limits = np.broadcast_to(limit, size)
+    result = minimize(loss, zero, jac=True, method='L-BFGS-B', bounds=[(-x, x) for x in limits],
                       options={'gtol': 1.e-10, 'ftol': 1.e-14, 'maxls': 50})
     beta = result.x
     score, gradient = loss(beta)
-    residual = np.max(np.abs(beta - np.clip(beta - gradient, -LIMIT, LIMIT)))
+    residual = np.max(np.abs(beta - np.clip(beta - gradient, -limits, limits)))
     if not result.success or not np.isfinite(score) or score > 1.e-10 or not residual <= 1.e-7:
         raise ArithmeticError(f'Conditional fit failed with residual {residual}: {result.message}')
     return beta, -score, residual
@@ -110,7 +112,7 @@ def fit(blocks, genes, label):
         print(label, name, 'coefficient vectors complete', flush=True)
 
 
-def learn(root, output):
+def training(root):
     genes, _ = registry('enzymes')
     blocks = []
     for gene in genes:
@@ -118,6 +120,11 @@ def learn(root, output):
             if str(row['gene']) != gene or row['columns'].tolist() != COLUMNS:
                 raise ValueError(f'Unexpected study input for {gene}')
             blocks.append({k: row[k] for k in [*BASES, 'y', 'x']})
+    return blocks, genes
+
+
+def learn(root, output):
+    blocks, genes = training(root)
     results = pd.DataFrame([record for base in BASES for record in fit(blocks, genes, base)])
     results.to_csv(output, sep='\t', index=False, float_format='%.17g', mode='x')
 

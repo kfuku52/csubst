@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from compose import BASES, MODELS, registry
+from relaxed import EXPANDED
 from conditional import PANELS
 from distance_profile import QUARTILES, bounds, dispersion, frequencies, weighted_mean
 
@@ -13,10 +14,17 @@ COMPARISONS = [(key, 'none') for key in ['fixed', *MODELS]] + [
     ('VAP', 'VA'), ('VAP', 'VAS'), ('VP', 'V'), ('VP', 'VS'), ('VAP', 'VP'), ('VAP', 'fixed'),
     ('VAPZ', 'VAP'), ('VAPZ', 'VAPZs'), ('VAPZ', 'fixed'), ('VA', 'V')]
 METRICS = ['joint_gain', 'allocation_gain', 'count_gain', 'odds_gain', 'abs_log_ratio', 'profile_rms']
+RELAXED = [(kind + candidate, kind + control if wider else control)
+           for kind in ['wide_', 'spline_']
+           for candidate, control, wider in [('VAP', 'VA', True), ('VAP', 'VAS', True),
+                                              ('VA', 'VAP', False), ('VAP', 'VAP', False),
+                                              ('VAP', 'none', False), ('VA', 'none', False)]]
 
 
-def validate(frame, panel, genes):
+def validate(frame, panel, genes, relaxed=False):
     models = ['none', 'fixed', *MODELS]
+    if relaxed:
+        models.extend(EXPANDED)
     keys = ['dataset', 'baseline', 'model']
     expected = pd.MultiIndex.from_product([genes, BASES, models])
     if (set(frame.panel) != {panel} or frame.duplicated(keys).any()
@@ -32,12 +40,12 @@ def validate(frame, panel, genes):
     return frame.assign(profile_rms=dispersion(logs)[:, 0])
 
 
-def contrast(frame, genes):
+def contrast(frame, genes, comparisons=COMPARISONS):
     weights = frequencies(len(genes), np.random.default_rng(91183), 10000)
     for baseline, rows in frame.groupby('baseline'):
         prof = {name: item.set_index('dataset').loc[genes, METRICS].to_numpy()
                 for name, item in rows.groupby('model')}
-        for model, control in COMPARISONS:
+        for model, control in comparisons:
             a, b = prof[model], prof[control]
             changes = (a - b) * np.array([1., 1., 1., 1., -1., -1.])
             means = weighted_mean(weights, changes)
@@ -56,15 +64,16 @@ def contrast(frame, genes):
 
 def run(args):
     genes, _ = registry(args.panel)
-    frame = validate(pd.read_table(args.root / 'genes.tsv'), args.panel, genes)
-    tables = dict(genes=frame, contrasts=pd.DataFrame(contrast(frame, genes)))
+    frame = validate(pd.read_table(args.root / 'genes.tsv'), args.panel, genes, args.relaxed)
+    comparisons = RELAXED if args.relaxed else COMPARISONS
+    tables = dict(genes=frame, contrasts=pd.DataFrame(contrast(frame, genes, comparisons)))
     if args.quality:
         quality = pd.read_table(args.quality)
         if sorted(quality.gene) != genes:
             raise ValueError('Unexpected set of fit audits.')
         keep = sorted(quality.loc[quality[['nonfinite', 'warning_lines']].eq(0).all(axis=1), 'gene'])
         if keep and len(keep) < len(genes):
-            tables['sensitivity'] = pd.DataFrame(contrast(frame[frame.dataset.isin(keep)], keep))
+            tables['sensitivity'] = pd.DataFrame(contrast(frame[frame.dataset.isin(keep)], keep, comparisons))
     args.out.mkdir()
     for name, table in tables.items():
         table.to_csv(args.out / (name + '.tsv'), sep='\t', index=False, na_rep='NA', float_format='%.10g')
@@ -77,4 +86,5 @@ if __name__ == '__main__':
     parser.add_argument('root', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--quality', type=Path)
+    parser.add_argument('--relaxed', action='store_true', help='Summarize the variability sensitivity analysis.')
     run(parser.parse_args())

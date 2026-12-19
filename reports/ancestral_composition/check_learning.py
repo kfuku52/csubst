@@ -7,6 +7,7 @@ from compose import BASES, COLUMNS, MODELS, Fold, compress, percentile, site_fea
 from evaluate_composition import COMPARISONS, contrast, validate
 from learn import LIMIT, PENALTY, Sample, indices, optimize
 from predict_composition import proposed, selections
+from relaxed import EXPANDED, MAX_RATE, NAMES, expanded, segments, settings
 from scores import paired
 
 
@@ -103,6 +104,44 @@ def check_features():
     assert all(len(set(indices(m))) == len(indices(m)) for m in MODELS)
 
 
+def check_relaxed():
+    cases = [sample(k) for k in range(4)]
+    blocks = [compress(y, {'codon': b}, folds) for y, b, folds in cases]
+    for block in blocks:
+        block['x'] = segments(block['x'])
+    pool = Sample.pool(blocks, 'codon', width=len(NAMES))
+    expanded_cases = [(y, b, expanded(folds)) for y, b, folds in cases]
+    test = np.array([.5, .2, -.1, -.4, -.5, 0.])
+    x = segments(np.column_stack([test, np.zeros((len(test), len(COLUMNS) - 1))]))
+    np.testing.assert_allclose(x[:, -4:], [[0., 0., .25, .25], [0., 0., .2, 0.],
+                                           [0., -.1, 0., 0.], [-.15, -.25, 0., 0.],
+                                           [-.25, -.25, 0., 0.], [0., 0., 0., 0.]])
+
+    for model, terms in EXPANDED.items():
+        cols, bounds, penalties = settings(terms)
+        loss = pool.objective(cols, 2, penalties)
+        beta, gain, _ = optimize(loss, len(cols), limit=bounds)
+
+        def value(z):
+            return direct(z, expanded_cases, cols, 2, penalty=0.) + .5 * (z**2 @ penalties)
+
+        other = minimize(value, np.zeros_like(beta), method='SLSQP', bounds=[(-x, x) for x in bounds],
+                         options={'ftol': 1.e-13})
+        assert other.success
+        np.testing.assert_allclose(-gain, other.fun, rtol=0., atol=1.e-11)
+        z = np.linspace(-1.2, .5, len(terms))
+        steps = np.eye(len(terms)) * 2.e-5
+        grad = [(value(z + h) - value(z - h)) / 4.e-5 for h in steps]
+        np.testing.assert_allclose(loss(z)[1], grad, atol=1.e-10, rtol=1.e-8)
+        if model.startswith('spline'):
+            wide, _, p = settings(['V', *terms[4:]])
+            chosen = np.r_[MAX_RATE, z[4:]]
+            linear = pool.objective(wide, 2, p)(chosen)
+            spl = loss(np.r_[[MAX_RATE] * 4, z[4:]])
+            np.testing.assert_allclose(spl[0], linear[0], atol=1.e-13)
+            np.testing.assert_allclose(np.r_[spl[1][:4].sum(), spl[1][4:]], linear[1], atol=1.e-13)
+
+
 def check_scoring():
     y, b, folds = sample(338)
     rng = np.random.default_rng(209)
@@ -169,6 +208,7 @@ def check_contrasts():
 if __name__ == '__main__':
     check_features()
     check_fit()
+    check_relaxed()
     check_scoring()
     check_contrasts()
     print('Verified likelihood, derivatives, optima, exclusions, score identities and paired intervals.')

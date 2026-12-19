@@ -10,6 +10,7 @@ import pandas as pd
 
 from compose import BASES, COLUMNS, MODELS, data, registry
 from learn import LIMIT, indices
+from relaxed import EXPANDED, NAMES, expanded, settings
 from conditional import PANELS
 from coupling import allocation_gain
 from scores import score
@@ -18,16 +19,22 @@ from scores import score
 def selections(table, panel, gene, base):
     omit = 'none' if panel == 'replication' else gene
     fitted = table[(table.heldout == omit) & (table.baseline == base)]
-    if sorted(fitted.model) != sorted(MODELS):
+    extra = 'V1' in table
+    names = NAMES if extra else COLUMNS
+    if sorted(fitted.model) != sorted([*MODELS, *EXPANDED] if extra else MODELS):
         raise ValueError(f'Unexpected coefficient settings for {base} holding out {omit}')
-    fixed = np.zeros(len(COLUMNS))
+    fixed = np.zeros(len(names))
     fixed[COLUMNS.index('Z')] = -1.
     yield 'fixed', fixed
     for row in fitted.itertuples():
-        beta = np.array([getattr(row, k) for k in COLUMNS])
-        if not np.isfinite(beta).all() or (np.abs(beta) > LIMIT + 1.e-13).any():
+        beta = np.array([getattr(row, k) for k in names])
+        if row.model in EXPANDED:
+            active, bounds, _ = settings(EXPANDED[row.model])
+        else:
+            active, bounds = indices(row.model), LIMIT
+        if not np.isfinite(beta).all() or (np.abs(beta[active]) > bounds + 1.e-13).any():
             raise ValueError('Invalid coefficients.')
-        if np.any(np.delete(beta, indices(row.model))):
+        if np.any(np.delete(beta, active)):
             raise ValueError('Unexpected active coefficients.')
         yield row.model, beta
 
@@ -52,6 +59,8 @@ def proposed(base, observed, folds, beta):
 
 
 def evaluate(gene, panel, table, frame, observed, profiles, folds):
+    if 'V1' in table:
+        folds = expanded(folds)
     band = np.searchsorted(frame.dist_bl.quantile([.25, .5, .75]).to_numpy(), frame.dist_bl)
     for label in BASES:
         profile = profiles[label]
@@ -84,13 +93,19 @@ def run(args):
     work = args.out.resolve()
     work.mkdir(exist_ok=args.resume or args.available)
     checksum = hashlib.sha256(args.weights.read_bytes()).hexdigest()
+    table = pd.read_table(args.weights, converters={name: float for name in COLUMNS})
+    if args.relaxed:
+        checksum += '\n' + hashlib.sha256(args.relaxed.read_bytes()).hexdigest()
+        extra = pd.read_table(args.relaxed, converters={name: float for name in NAMES})
+        for name in NAMES[len(COLUMNS):]:
+            table[name] = 0.
+        table = pd.concat([table, extra], ignore_index=True)
     spec = work / 'input.txt'
     assignment = args.panel + '\n' + checksum + '\n'
     if spec.exists() and spec.read_text() != assignment:
         raise ValueError('Cannot mix panels or frozen coefficient sets.')
     if not spec.exists():
         spec.write_text(assignment)
-    table = pd.read_table(args.weights, converters={name: float for name in COLUMNS})
     genes, coords = registry(args.panel)
     rows = []
     for gene in genes:
@@ -125,6 +140,7 @@ if __name__ == '__main__':
     parser.add_argument('panel', choices=PANELS)
     for field in ['fits', 'reference', 'weights', 'out']:
         parser.add_argument(field, type=Path)
+    parser.add_argument('--relaxed', type=Path, help='Also predict with wider and nonlinear V coefficients.')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--available', action='store_true')
     mode.add_argument('--resume', action='store_true')

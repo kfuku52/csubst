@@ -83,3 +83,5 @@ calculation](../ancestral_enzymes/scores.py). The prediction step also
 compares the global and fixed −4 predictions with the earlier fold
 normalization, verifies the pooled masses and reconciles changes in the
 joint score with separate allocation and pair scores.
+
+[Wider and piecewise-linear variability controls](RELAXED.md)
