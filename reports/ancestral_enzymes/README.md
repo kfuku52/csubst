@@ -90,3 +90,66 @@ observed N match. For the absolute log ratio, a positive difference
 means a smaller magnitude after adjustment. Each gene contributes once.
 Percentile intervals use 10,000 draws of whole genes with replacement
 (seed 91183), retaining the paired estimates for each gene in every draw.
+
+## Does the 3D neighborhood add information?
+
+**There is a smaller near/far difference on average. Its reduction does
+not appear specific to the contact map.** The 37 genes yielded 144,039
+held-out pairs, including 46,414 pairs of terminal edges. All 37 genes
+had estimable near and far ωC. The unadjusted near/far ratio exceeded
+one for 32 genes under the N-only urn and 30 under the codon model.
+The geometric mean ratios were 1.445 and 1.356. These are descriptive
+trends across proteins without known ground truth.
+
+The table gives the gene mean of |log(ωC near / ωC far)|, using parent
+distance quartiles. Smaller values indicate less variation between the two
+extreme quartiles. Ordinary all-branch urn results with the usual sister
+filter are a [separate comparison](STANDARD.md).
+
+| Estimator | Unadjusted | Contacts | Whole sequence | Whole sequence + contacts |
+| --- | ---: | ---: | ---: | ---: |
+| N-only urn | 0.4265 | 0.3989 | 0.3352 | 0.3293 |
+| Codon | 0.3798 | 0.3622 | 0.3004 | 0.2919 |
+
+* For the primary comparison, adding contacts to whole-sequence
+  divergence in the N-only urn changed the held-out count score by
+  +0.00033 [−0.00250, +0.00288] per N match. The median was effectively
+  zero and the observation-weighted gain was +0.00027. With terminal
+  edges alone the mean gain was −0.00138 [−0.00514, +0.00194].
+* The extra decrease in absolute log ratio was +0.00596
+  [−0.00862, +0.01733]. Prediction of **which sites** accumulated
+  matches worsened by 0.00343 [0.00108, 0.00595] log units per match.
+  The codon and N second-moment models showed similar patterns.
+* Relative to no adjustment, contacts reduced the absolute log ratio
+  in 31/37 genes with the N-only urn and 29/37 with the codon model.
+  The reductions relative to shuffled neighbors were −0.00214
+  [−0.01344, +0.00811] and −0.00003 [−0.01063, +0.01100]. Linear
+  sequence neighbors also performed similarly to contacts. The
+  whole-sequence predictor gave a larger average reduction without
+  using the local arrangement of residues.
+* Three genes contributed positive observed S matches with zero urn S
+  expectation at CLI precision. The conditional N/S comparisons for the
+  N-based methods use 34 genes for all pairs and 36 for terminals.
+  Count, allocation and distance contrasts use all 37. See the
+  [numerical checks](QUALITY.md) for the affected rows and fits.
+
+![Paired changes in prediction score and distance trend](paired_effects.png)
+
+The points compare matched pairs within each protein. The lower left
+quadrant indicates worse predictions and a larger near/far contrast.
+Counts of positive changes use strict signs, including changes close to
+machine precision. See the [point values](paired_effects.tsv), [per-gene
+estimates](genes.tsv) and [paired effects](contrasts.tsv) for all controls,
+sign counts, contributing genes, mean, median and observation-weighted
+values. To recreate the figure and its point table run the following
+after the fits and predictions above.
+
+```sh
+python reports/ancestral_enzymes/plot_effects.py "$work/predictions" "$work/scatter"
+```
+
+Resampling genes preserves the dependence among branch pairs within
+each protein. Shared taxa, similar functions and possible gene-family
+relationships still limit independence among proteins. Intervals
+summarize this panel. No correction for the multiple secondary
+comparisons or prospective claim of improved biological accuracy is made.
