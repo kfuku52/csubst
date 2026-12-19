@@ -93,3 +93,27 @@ The transfer step accepts `--available` to process completed genes as
 the corresponding holdouts become available. Repeat without the flag
 before evaluating the full panel. The site-level arrays are reconstructed
 in memory for one gene at a time.
+
+## Transfer to held-out enzymes
+
+[Gene scores](side_genes.tsv) · [Paired comparisons](side_contrasts.tsv) ·
+[Training curves](side_training.tsv) · [Development cases](side_development.tsv)
+
+For the matched side-chain contrast the N second-moment coefficient
+was 0.125 when leaving out 23 proteins and zero for the other 14.
+All 37 codon holdouts chose zero. Relative to global decay the N
+second-moment allocation gain was −0.00048 [−0.00066, 0.00042] per
+observed N match. The decrease in absolute log near/far ratio was
+−0.00031 [−0.00146, 0.00034]. Comparing side-chain neighbors directly
+to whole-sequence divergence yielded allocation gain −0.00006
+[−0.00085, 0.00047] and a near/far reduction of +0.00070 [−0.00032,
+0.00197]. Thus the different definition of contact gave no dependable
+improvement on the primary comparisons. The intervals incorporate
+reselection of the coefficient on each resample.
+
+[Continuous distances](SMOOTH.md) allow exact matching on sequence
+separation. [Analytic bounds](ALLOCATION.md) check improvements between
+the evaluated grid points. [Signed coefficients](SIGNED.md) distinguish
+a site's usual local variation from changes specific to the pair of
+interest. They give different predictions for where the N matches
+occur, with little effect on the near/far contrast.

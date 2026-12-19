@@ -90,3 +90,19 @@ equal TV on both sides have no effect. The two development proteins had
 202,174 and 39,704 eligible combinations of center and offset in PEPC
 and PGK respectively. Their unmodified scores matched Q1 through Q4 on
 7,545 and 1,426 scored pairs, as well as in the terminal subsets.
+
+## Results for 37 mammalian genes
+
+[Selected models](smooth_selected.tsv) · [Paired contrasts](smooth_contrasts.tsv) ·
+[Full-panel choices](smooth_transfer.tsv)
+
+The hard and Gaussian distances both chose a zero tilt on all 37
+leave-one-gene-out training sets for both the ordinary urn and codon
+models. Every prediction therefore equaled the global baseline. Among
+the swapped controls, fitting all genes selected a coefficient of
+0.5 at 4 Å in the codon model and zero in the urn. The Gaussian model's
+codon allocation gain over this control was +0.00053 [−0.00036,
+0.00190] on held-out genes. The [bounds](ALLOCATION.md) also examine
+arbitrarily small positive coefficients. The [signed experiment](SIGNED.md)
+separates the effect of the direction constraint from the spatial
+information in the predictor.

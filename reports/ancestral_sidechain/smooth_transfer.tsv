@@ -1,0 +1,9 @@
+baseline	method	eligible	gamma	kernel
+codon	global	37	0	hard_8
+codon	hard	37	0	hard_8
+codon	gauss	37	0	gauss_4
+codon	swap	37	0.5	swap_4
+empirical_all	global	37	0	hard_8
+empirical_all	hard	37	0	hard_8
+empirical_all	gauss	37	0	gauss_4
+empirical_all	swap	37	0	swap_4

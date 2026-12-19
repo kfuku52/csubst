@@ -89,3 +89,18 @@ They do not quantify sampling uncertainty. For the N second-moment
 estimate the side-chain neighborhood relative to global divergence
 had a positive initial slope, but using matched noncontacts in place
 of global divergence reversed the sign.
+
+## Bounds on the 37-gene study
+
+[All derivative and gain bounds](allocation_panel.tsv)
+
+For every nonrandom Gaussian width and for the hard threshold, the
+upper derivative bound was negative on the full panel and on all
+37 training sets in each baseline. For the 8 Å Gaussian the full-panel
+derivative is in [−0.0020572, −0.0020454] for the ordinary urn and
+[−0.0018366, −0.0018249] for codon (rounded outwards). Concavity rules
+out gains in the training objective by choosing a finer positive grid
+for these terms. The matched side-chain predictor under the N second
+moment had a positive derivative, but even its full-panel optimum
+could improve the training score by at most 0.000143 per observed N
+match. This is consistent with the small [transfer results](README.md).
