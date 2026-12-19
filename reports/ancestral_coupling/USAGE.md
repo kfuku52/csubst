@@ -32,6 +32,7 @@ Run the independent input and numerical checks with the following command.
 ```sh
 python reports/ancestral_coupling/check_estimate.py --full
 python reports/ancestral_coupling/check_estimate.py --extended
+python reports/ancestral_coupling/check_odds.py
 ```
 
 This checks both tip names with a precomputed contact table and numerical
@@ -99,6 +100,13 @@ The extended check also verifies the optional estimators below.
   Computation and memory grow with the number of modeled branches and
   pair-site cells. The unadjusted rows for these two additional codon
   comparisons use different observations from the ordinary codon model.
+* Use `--profile_odds` for [conditional N/S calibration](ODDS.md).
+  This estimates how much of each bounded prediction to use. With
+  `--include_decay` the same check is applied to the decay predictions.
+  These extra estimates leave the unadjusted sum of expected N on the
+  **background** unchanged. The focal sum may change. The estimated
+  coefficient can be zero. Each fit is conditional on the same branch
+  and site models as its proposal.
 * Choose an absent output directory. Inputs are copied to private work
   space when running CSUBST. The caller's input files are never used as
   output paths. Verify `run.json` before consuming a result.
@@ -130,6 +138,7 @@ pooled estimates.
 | `contact`, `sequence`, `shuffle` | Cα neighbors, closest linear positions or randomized mapped positions with matching neighborhood size. |
 | `preserved_contact`, `preserved_global` | Rescale the corresponding predictions to preserve the original focal sum of expected N. This leaves their near/far ratio unchanged for a single calibration. |
 | `decay_*` | Optionally multiply by an exponential decay adjusted to preserve background expected mass within each site. |
+| `odds_bounded_*`, `odds_decay_*` | Limit each proposed change using the background N/S odds. In `global+contact`, `global+sequence` and `global+shuffle` the coefficient interpolates from the calibrated global estimate toward the named proposal. |
 
 `coefficients.tsv` records mixing coefficients, clipping or fallback status
 and the background target. A zero coefficient leaves the expected N
@@ -137,6 +146,10 @@ unchanged. The fit assumes unit background pooled ωC when feasible.
 It cannot distinguish a biological excess shared with the background
 from unexplained calibration error. Inspect comparisons with global,
 sequence and shuffled controls before interpreting contact effects.
+For the conditional fits, `log_scale` is the applied log normalization.
+`nuisance_intercept` is the fitted intercept used only when choosing
+the coefficient. An impossible outcome on a structural zero or a missing
+informative N or S channel gives the starting estimate for that step.
 
 `branches.tsv` records the eligible IDs and both calibration and training
 sets. `contacts.tsv` and optional `mapping.tsv` make coordinate conversion

@@ -32,7 +32,7 @@ def calibration_inputs():
     label = 'empirical_all'
 
     def run(which, obs):
-        return predict(cb, which, label, base, gap, obs, maps, x)
+        return predict(cb, which, label, base, gap, obs, maps, x, weights=[])
 
     full = np.ones(len(cb), dtype=bool)
     original = run(allowed, y)
@@ -49,7 +49,9 @@ def calibration_inputs():
     changed[withheld, 0] *= 60.
     job = cb.index[(group == [0, 1]).all(axis=1)]
     prediction = [k for k in original if not k.endswith(':allocation')]
-    assert len(prediction) == 10
+    assert len(prediction) == 20
+    ordinary = predict(cb, allowed, label, base, gap, y, maps, x)
+    pd.testing.assert_frame_equal(ordinary, original[ordinary.columns], check_exact=True)
     pd.testing.assert_frame_equal(original.loc[job, prediction], run(allowed, changed).loc[job, prediction],
                                   check_exact=True)
     print('Both fitted adjustments exclude the withheld clades and filtered pairs.', flush=True)

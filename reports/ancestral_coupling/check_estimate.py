@@ -137,10 +137,16 @@ def pgk(tmp, full, extended):
                 assert (part.ECNany2spe >= ref.ECNany2spe - 1.e-14).all()
     if not extended:
         return
-    extra = run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'extra', '--include_decay', '--joint_codon']))
-    assert extra['include_decay'] and extra['joint_codon']
+    extra = run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'extra', '--include_decay', '--joint_codon',
+                                '--profile_odds']))
+    assert extra['include_decay'] and extra['joint_codon'] and extra['profile_odds']
     frame = pd.read_table('extra/pairs.tsv.gz')
-    assert len(frame) == 66 * 5 * 14
+    assert len(frame) == 66 * 5 * 24
+    scaled = frame[frame.adjustment.str.startswith('odds_')]
+    assert len(scaled) == 66 * 5 * 10 and np.isfinite(scaled.ECNany2spe).all()
+    coefs = pd.read_table('extra/coefficients.tsv')
+    weights = coefs[coefs.model.str.startswith('odds_')]
+    assert len(weights) == 50 and weights.coefficient.between(0., 1.).all()
     prior = frame[frame.baseline.isin(pairs.baseline) & frame.adjustment.isin(pairs.adjustment)]
     pd.testing.assert_frame_equal(prior.reset_index(drop=True),
                                   pd.read_table('mapped/pairs.tsv.gz'),
@@ -168,11 +174,12 @@ def pgk(tmp, full, extended):
 
     target, training = eligible('focal'), eligible('background')
     assert len(target) < 66 and len(training) < 210
-    filtered = run(cli.parse_args([*fixed, *labels, *edge, '--exclude_sister_pair', 'yes',
+    filtered = run(cli.parse_args([*fixed, *labels, *edge, '--exclude_sister_pair', 'yes', '--profile_odds',
                                    '--outdir', 'nosisters']))
     assert one['exclude_sister_pair'] == 'no' and filtered['exclude_sister_pair'] == 'yes'
     assert (filtered['training_pairs'], filtered['focal_pairs']) == (len(training), len(target))
     focal = pd.read_table('nosisters/pairs.tsv.gz')
+    assert len(focal) == len(target) * 3 * 14
     for label, data in focal[focal.adjustment == 'none'].groupby('baseline'):
         ref = raw[raw.baseline == label].set_index(KEY).loc[sorted(target)].sort_index()
         observed = data.set_index(KEY).sort_index()

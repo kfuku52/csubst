@@ -18,6 +18,7 @@ from csubst import __version__, ete, parser_iqtree, tree
 from csubst.omega_statistics import _calc_raw_omega, _calc_raw_rate
 from apply_model import leaf_ids, profiles
 from coupling import agreement, allocation_gain, calibrate as fit_bound, components
+from odds import PROPOSALS, mixtures
 from reference import read_contacts
 from rescale import preserve
 
@@ -52,6 +53,8 @@ def parser():
     cli.add_argument('--context', choices=['overlap', 'joint'], default='overlap')
     cli.add_argument('--include_decay', action='store_true',
                      help='Also fit site-conditioned decay with the same background pairs and neighborhoods.')
+    cli.add_argument('--profile_odds', action='store_true',
+                     help='Limit changes of shape using conditional N/S odds in background pairs.')
     cli.add_argument('--joint_codon', action='store_true',
                      help='Also integrate the shared ancestor and category for codon counts. Uses more memory.')
     cli.add_argument('--n_training', choices=['nonfocal', 'background', 'internal'], default='nonfocal',
@@ -230,20 +233,26 @@ def cautions(summary):
     return messages
 
 
-def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None):
+def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None, profile_odds=False):
     """Fit the same controls for ordinary profiles and the integrated double-event marginals."""
     scale, fitted = fit_bound(base, gap, maps, ~test, (y.sum(axis=1), s, es))
     b = base[test]
     expected = b.sum(axis=1)
     values = {'none': expected, 'intercept': expected * scale}
-    coefficients = []
+    coefficients, full = [], {}
+    rows = slice(None) if profile_odds else test
+
     def record(key, prediction):
-        values[key] = prediction.sum(axis=1)
+        total = prediction.sum(axis=1)
+        if profile_odds:
+            full[key] = total
+            total, prediction = total[test], prediction[test]
+        values[key] = total
         if allocation is not None:
             allocation[key] = allocation_gain(y[test], b, prediction)
 
     for key, fit in fitted.items():
-        record(key, b + fit.value * gap[test] * maps[key][test])
+        record(key, base[rows] + fit.value * gap[rows] * maps[key][rows])
         coefficients.append(dict(baseline=label, model=key, coefficient=fit.value, status=fit.status,
                                  scale=scale, target=fit.target))
     for name in ('contact', 'global'):
@@ -253,9 +262,23 @@ def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None):
             key = 'decay_' + name
             features = [x[k] for k in name.split('+')]
             decay = calibrate(y[~test], base[~test], [v[~test] for v in features])
-            record(key, b * decay.factors([v[test] for v in features]))
+            record(key, base[rows] * decay.factors([v[rows] for v in features]))
             coefficients.append(dict(baseline=label, model=key, coefficient=decay.beta[0], status='decay',
                                      second=decay.beta[1] if len(features) > 1 else np.nan))
+    if profile_odds:
+        for kind in (['bounded', 'decay'] if x is not None else ['bounded']):
+            prefix = 'decay_' if kind == 'decay' else ''
+            proposed = {name: full[prefix + name] for name in PROPOSALS}
+            updated, weights = mixtures(base.sum(axis=1), proposed, es, ~test, y.sum(axis=1), s)
+            for name, weight in weights.items():
+                key = f'odds_{kind}_{name}'
+                values[key] = updated[name][test]
+                if allocation is not None:
+                    # This step only changes the pair total. Site proportions stay at baseline.
+                    allocation[key] = np.zeros_like(expected)
+                coefficients.append(dict(baseline=label, model=key, coefficient=weight.value,
+                                         status=weight.status, log_scale=weight.log_scale,
+                                         nuisance_intercept=weight.intercept))
     return values, coefficients
 
 
@@ -302,7 +325,8 @@ def estimate(root, args, options, edges):
                        background_ocs=float(reference['obs_s'][~test].sum()))
 
     def collect(label, base, gap, observed_n, observed_s, syn):
-        values, fit = adjust(label, base, gap, observed_n, observed_s, syn, maps, x, test)
+        values, fit = adjust(label, base, gap, observed_n, observed_s, syn, maps, x, test,
+                             profile_odds=args.profile_odds)
         coefficients.extend(fit)
         for method, e in values.items():
             result = out.copy()
@@ -394,7 +418,7 @@ def run(args):
         info = dict(status='complete', csubst=__version__, seed=args.seed, context=args.context,
                     inputs=inputs, outputs=files, labels=args.labels, n_training=args.n_training,
                     structure=diagnostics, warnings=cautions(summary), iqtree=fit, genetic_code=1,
-                    include_decay=args.include_decay, joint_codon=args.joint_codon,
+                    include_decay=args.include_decay, joint_codon=args.joint_codon, profile_odds=args.profile_odds,
                     exclude_sister_pair=args.exclude_sister_pair, **analysis)
         manifest_text = json.dumps(info, indent=2, allow_nan=False) + '\n'
         args.outdir.mkdir(parents=True, exist_ok=False)
