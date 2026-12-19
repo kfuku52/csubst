@@ -63,3 +63,44 @@ Small background samples and shared branches may make u especially noisy.
   ωC correction seek lower near/far and all-band dispersion with improved
   pair score over the sequence and shuffled controls. A gain confined
   to site allocation would support a site predictor alone.
+
+## Conditional results
+
+[Adaptive means](adaptive_known_means.tsv) · [Paired effects](adaptive_known_effects.tsv)
+
+Under the original assignment the method could turn off all extra
+reweighting at the correct rates and keep most or all of it when rates
+were omitted. At the intermediate setting, shrinking the pair totals
+separately reduced error substantially. Mean absolute log near/far
+errors on the 64 draws per scaffold are below. The last two columns
+are mean VAP strengths for sites and pair totals.
+
+| Scaffold | Rates | Global | Fixed VAP | Joint VAP | Split VAP | Mean t | Mean u |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PEPC | Omitted | 0.11774 | 0.04146 | 0.04146 | 0.04146 | 1 | 1 |
+| PEPC | Partial | 0.03771 | 0.02966 | 0.00972 | 0.00151 | 0.691 | 0.793 |
+| PEPC | Exact | 0 | 0.05423 | 0 | 0 | 0 | 0 |
+| PGK | Omitted | 0.06951 | 0.01707 | 0.01707 | 0.01644 | 1 | 0.976 |
+| PGK | Partial | 0.02172 | 0.03340 | 0.01630 | 0.00344 | 0.690 | 0.594 |
+| PGK | Exact | 0 | 0.04786 | 0 | 0 | 0 | 0 |
+
+With rates partially specified, the extra near/far reductions against
+split VA were only +0.00005 [−0.00014, 0.00025] and +0.00029
+[−0.00020, 0.00077]. Site allocation gains from adding packing
+remained +0.01634 and +0.02962 per N match. These are results with
+exact background expectations. See the [sampling experiment](SAMPLING.md)
+for the consequences of fitting the same rule from finite observations.
+
+Use the [same inputs and software](ORACLE.md#reproduction). The
+`--adaptive-reference` check requires every original prediction to
+match exactly and the allocation scores to agree between the joint
+and split methods. The independent numerical check covers 80 simulated
+problems, direct scalar optimization, planted t and u, and unsupported
+or zero-mass cells.
+
+```sh
+d=reports/ancestral_composition
+python "$d/check_adaptive.py"
+python "$d/known_rates.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" "$work/adaptive.tsv" --adaptive
+python "$d/evaluate_known.py" "$work/adaptive.tsv" "$work/adaptive-summary" --adaptive-reference "$work/known.tsv"
+```

@@ -87,3 +87,5 @@ joint score with separate allocation and pair scores.
 [Wider and piecewise-linear variability controls](RELAXED.md)
 
 [Conditional error with known and missing rates](ORACLE.md)
+
+[Site and pair shrinkage](ADAPTIVE.md) · [Finite observations](SAMPLING.md)

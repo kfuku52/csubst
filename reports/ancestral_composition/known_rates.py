@@ -8,6 +8,7 @@ import pandas as pd
 from scipy.linalg import expm
 
 from compose import COLUMNS, HERE, site_features
+from adaptive import DIRECTIONS, Strength
 from predict_composition import selections
 from relaxed import NAMES, PIECES, segments
 from calibration import calibrate, neighborhood_maps
@@ -91,6 +92,10 @@ def features(tv, coords, test, verify=False):
 def outcomes(y, base, z, band):
     proposed = base * np.exp(z)
     proposed *= base.sum() / proposed.sum()
+    return score_prediction(y, base, proposed, band)
+
+
+def score_prediction(y, base, proposed, band):
     truth, original, fitted = (x.sum(axis=1) for x in [y, base, proposed])
     mass = truth.sum()
     np.testing.assert_allclose(fitted.sum(), original.sum(), rtol=1.e-12)
@@ -103,21 +108,38 @@ def outcomes(y, base, z, band):
                 contrast=q[0]-q[-1], abs_log_ratio=abs(q[0]-q[-1]), profile_rms=dispersion(q)[0])
 
 
-def estimates(exposures, x, global_tv, test, band, weights):
+def estimates(exposures, x, global_tv, test, band, weights, adaptive=False):
     truth = exposures[2]
     for label, base in zip(RATES, exposures, strict=True):
         fit = calibrate(truth[~test], base[~test], [global_tv[~test]])
         initial = base[test] * fit.factors([global_tv[test]])
         if label == 'known':
             np.testing.assert_allclose(initial, truth[test], rtol=1.e-12, atol=1.e-15)
+        if adaptive:
+            train = base[~test] * fit.factors([global_tv[~test]])
+            background = np.ones_like(train, bool)
+            focal = np.ones_like(initial, bool)
         for method, coef in weights.items():
             row = outcomes(truth[test], initial, x @ coef, band)
             if label == 'known' and max(row[k] for k in ['count_gain', 'allocation_gain', 'joint_gain']) > 1.e-12:
                 raise AssertionError('A predicted distribution beat the exact reference.')
             yield dict(rates=label, model=method, slope=fit.beta[0], **row)
+            if not adaptive or method not in DIRECTIONS:
+                continue
+            z = x @ coef
+            learned = Strength.fit(truth[~test], train, z, background)
+            joint, split = learned.apply(initial, z, focal)
+            np.testing.assert_allclose(joint / joint.sum(axis=1, keepdims=True),
+                                       split / split.sum(axis=1, keepdims=True), rtol=1.e-12)
+            if label == 'known':
+                assert learned == Strength(0., 0.)
+            for name, adjusted in [('joint_', joint), ('split_', split)]:
+                gain = score_prediction(truth[test], initial, adjusted, band)
+                yield dict(rates=label, model=name + method, slope=fit.beta[0],
+                           t=learned.site, u=learned.pair, **gain)
 
 
-def replicates(sc, coords, title, count, pilot):
+def replicates(sc, coords, title, count, pilot, adaptive=False):
     table, weights = reference(sc, title), parameters()
     weights = dict(none=np.zeros(len(NAMES)), **weights)
     left, right, test, band, graph = design(sc)
@@ -136,7 +158,7 @@ def replicates(sc, coords, title, count, pilot):
             global_tv = (tv.sum(axis=1, keepdims=True) - tv) / (tv.shape[1] - 1)
             global_tv[:, ~graph] = -1.
             x, active = features(tv, coords, test, verify=i == 0)
-            for row in estimates(exposures, x, global_tv, test, band, weights):
+            for row in estimates(exposures, x, global_tv, test, band, weights, adaptive):
                 yield dict(dataset=title, seed=seed, assignment=assignment, **row)
             if assignment == 'original':
                 perm[active] = np.random.default_rng(900000 + seed).permutation(perm[active])
@@ -150,6 +172,7 @@ if __name__ == '__main__':
     parser.add_argument('pgk', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--pilot', action='store_true')
+    parser.add_argument('--adaptive', action='store_true', help='Include two adaptive strengths per direction.')
     args = parser.parse_args()
     if args.out.exists():
         raise FileExistsError(args.out)
@@ -157,5 +180,5 @@ if __name__ == '__main__':
     with TemporaryDirectory() as tmp:
         for key, source in [('PEPC', args.pepc), ('PGK', args.pgk)]:
             case, xyz = scaffold(Path(tmp), key, source)
-            results.extend(replicates(case, xyz, key, 2 if args.pilot else 64, args.pilot))
+            results.extend(replicates(case, xyz, key, 2 if args.pilot else 64, args.pilot, args.adaptive))
     pd.DataFrame(results).to_csv(args.out, sep='\t', index=False, mode='x', float_format='%.17g')
