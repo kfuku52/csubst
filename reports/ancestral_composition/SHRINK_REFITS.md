@@ -34,3 +34,17 @@ available. This diagnostic uses shared replicates and is exploratory.
   scoring. Retain all undefined estimates. A smaller false trend under
   rates alone will be considered alongside any loss of the true shift.
   Avoid combining the two scaffolds into a population estimate.
+
+## Separating the two changes
+
+After inspecting the real-data comparisons, attenuation of global
+decay alone increased the absolute contrast on all four panels and
+both baselines. Add a secondary 2 × 2 comparison on the same empirical
+and reconstructed pairs. For direct VA and VAP, evaluate each of
+the ordinary and attenuated global profiles at both multiplier 1
+and multiplier h. Keep h fixed at the value estimated from the
+attenuated background in all four combinations. This omission of one
+change at a time tests dependence on the global step. It introduces
+no new fitted coefficients. Assess all four bands and N and N/S scores
+in the empirical panels. Use the same resampling as in each parent
+study. Avoid selecting the best combination per gene.
