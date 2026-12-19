@@ -17,9 +17,11 @@ HERE = Path(__file__).resolve().parent
 ENZYMES = HERE.parent / 'ancestral_enzymes'
 
 
-def choose(raw, source, out):
+def choose(raw, source, out, *, replication=False):
+    origin = HERE.parent / 'ancestral_replication' if replication else ENZYMES
+    reference_dir = origin / 'nonmammals' if replication else HERE
     tree = ete.PhyloNode(fetch(UCSC + 'hg38.100way.nh', raw / 'hg38.100way.nh', digest=TREE_SHA), format=1)
-    original = pd.read_table(ENZYMES / 'manifest.tsv', dtype=str, keep_default_na=False)
+    original = pd.read_table(origin / 'manifest.tsv', dtype=str, keep_default_na=False)
     known = original[original.status == 'included'].set_index('gene')
     full = fetch(UCSC + SOURCE, raw / 'canonical.fa.gz', digest=ALIGNMENT_SHA)
     hits = records(full, known.protein_sha256.to_dict())
@@ -34,6 +36,10 @@ def choose(raw, source, out):
         transcript, protein, rows = hits[gene]
         assert transcript == reference.transcript and len(protein) == int(reference.sites)
         old = source / gene
+        if replication:
+            for path in ['tree.nwk', 'alignment.fa', 'contacts.tsv']:
+                if hashlib.sha256((old / path).read_bytes()).hexdigest() != reference[path.split('.')[0] + '_sha256']:
+                    raise ValueError(f'Changed {path} for {gene}.')
         expected = {v.id: str(v.seq) for v in SeqIO.parse(old / 'alignment.fa', 'fasta')}
         if quality_control(tree, protein, rows) != expected:
             raise ValueError(f'Original alignment failed to reproduce for {gene}.')
@@ -63,7 +69,7 @@ def choose(raw, source, out):
     for name, results in [('manifest', table), ('taxa', pd.DataFrame(taxa))]:
         dest = out / (name + '.tsv')
         results.to_csv(dest, sep='\t', index=False, na_rep='NA')
-        saved = HERE / dest.name
+        saved = reference_dir / dest.name
         if saved.exists() and saved.read_bytes() != dest.read_bytes():
             raise ValueError(f'Taxon selection changed in {dest.name}.')
     print(table.status.value_counts().to_string())
@@ -74,5 +80,6 @@ if __name__ == '__main__':
     parser.add_argument('raw', type=Path)
     parser.add_argument('source', type=Path)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--replication', action='store_true', help='Select from the 30 additional proteins.')
     args = parser.parse_args()
-    choose(args.raw, args.source, args.out)
+    choose(args.raw, args.source, args.out, replication=args.replication)

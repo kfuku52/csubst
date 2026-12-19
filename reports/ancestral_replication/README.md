@@ -54,3 +54,28 @@ A separate run using the locked manifest yielded byte-identical
 trees, coding alignments, mapped coordinates and contact tables for
 all 30 proteins. The original mammalian and nonmammalian panels still
 use the original gene order for their seeds.
+
+## Reproducing the comparisons
+
+Use the fixed inputs and commands above, including the fit checks on
+all retained genes. The [replication script](replicate.py) verifies
+each gene's seed against its original ordinal, checks unrounded
+projections and reconstructs the clade holdouts. The second command
+can additionally repeat any flagged IQ-TREE runs with safe likelihood
+calculations.
+
+```sh
+python "$d/replicate.py" "$work/replica-fits" "$work/replica-scores" "$work/replica-summary"
+python reports/ancestral_enzymes/fit_quality.py "$work/replica-fits" "$work/replica-audit" \
+  --panel replication --safe-refit "$work/replica-panel"
+```
+
+The `--available` option computes intermediate tables for completed
+fits without aggregating across proteins. After the last fit, use
+`--resume` on the same source and cache to finish and evaluate the
+complete panel. Neither option is required for a run from scratch.
+The [conditional controls](CONDITIONAL.md), [fitted site models](../ancestral_composition/README.md)
+and [direct pair estimators](../ancestral_pair_traits/README.md) reuse
+the same ancestral estimates and branch partition. A further
+[disjoint taxon check](nonmammals/PROTOCOL.md) excludes the mammalian
+sequences.
