@@ -159,6 +159,85 @@ After adding the smooth option the preceding ALDOA run retained the
 same 46 estimate records, 300 background rows, eight band summaries
 and repeated position controls.
 
+## Results in the 35 additional mammalian proteins
+
+**Allowing steeper decay at loosely packed sites did not consistently
+improve either primary outcome.** The [35 reconstructions](validation/README.md)
+contributed 142,013 non-sister pairs in 525 held-out clade blocks.
+The whole-sequence coefficient was zero in 113 blocks for the urn
+and 97 for codon, and at its upper bound in 211 and 238 respectively.
+These are counts of folds, including many that share training data.
+
+The primary common VAP, VA and VAS estimates had identical contrasts
+for every gene under both baselines. In the smooth follow-up the
+coefficient on packing was positive but the change in distance
+contrast was very small. For the smooth VAP versus VA comparison,
+all ten intervals for the change in the contrast across five panels
+and both baselines included zero. On the additional 35 proteins,
+positive entries below mean a smaller absolute log near/far contrast
+or a higher log score per observed N. Brackets give paired gene
+bootstrap intervals (95%, 10,000 draws).
+
+| Comparison | Baseline | Contrast reduction | Count score change |
+| --- | --- | ---: | ---: |
+| Common VAP vs VA | Urn | 0 | 0 |
+| Smooth VAP vs VA | Urn | −0.000057 [−0.000198, 0.000076] | 0.000012 [−0.000006, 0.000028] |
+| Local VAP vs VA | Urn | 0.000127 [−0.000167, 0.000477] | 0.000022 [−0.000031, 0.000081] |
+| Common VAP vs VA | Codon | 0 | 0 |
+| Smooth VAP vs VA | Codon | −0.000115 [−0.000255, 0.000015] | 0.000012 [−0.000007, 0.000034] |
+| Local VAP vs VA | Codon | 0.000144 [−0.000092, 0.000415] | 0.000010 [−0.000040, 0.000061] |
+
+Removing HPRT1 because of numerical warnings gave smooth contrast
+reductions of −0.000055 and −0.000125. Against smooth VAS on all
+35 proteins the changes were −0.000068 and −0.000116 respectively.
+In the tables, `common_` uses the shared L1 fit, `smooth_` the shared
+Euclidean fit and `local_` a background-only L1 fit.
+
+### Repeated contact and all-position controls
+
+| Baseline | Raw | Contact | Matched global | Both | Both with shared limit | Duplicated global | All-position global |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Urn | 0.7496 | 0.7145 | 0.6451 | 0.6304 | 0.6449 | 0.6159 | 0.6198 |
+| Codon | 1.1168 | 1.0891 | 1.0127 | 1.0062 | 1.0140 | 0.9969 | 0.9936 |
+
+Each entry is a mean of within-gene absolute log ratios. The
+exceptionally small raw N sums in CNOT9 make these means sensitive
+to individual proteins. Contact alone reduced the contrast in 31/35
+genes under the urn and 26/35 under codon. Adding contact to the
+matched global model with separate limits reduced it by 0.01470
+[0.00182, 0.02953] and 0.00649 [−0.00496, 0.01910]. With the same
+limit on the sum of the slopes the gain was 0.00021 [−0.00471,
+0.00500] and −0.00135 [−0.00789, 0.00527]. The count score still
+increased by 0.00132 [0.00008, 0.00279] under the urn and 0.00101
+[−0.00320, 0.00641] under codon.
+
+The all-position direct VAP versus VA contrast reductions were
+0.00301 [−0.00419, 0.01038] and 0.00349 [−0.00170, 0.00889],
+with improvements in 19/35 genes for each baseline. The corresponding
+count score gains were 0.00060 [−0.00010, 0.00137] and 0.00016
+[−0.00119, 0.00147]. A direct increase in the precision of the
+distance correction was not established.
+
+### Predicting locations at fixed raw pair totals
+
+| Baseline | VAP vs VA | VAP vs matched packing permutations |
+| --- | ---: | ---: |
+| Urn | 0.00902 [−0.00060, 0.01941] | 0.01564 [0.00681, 0.02729] |
+| Codon | 0.01252 [−0.00179, 0.02836] | 0.01907 [0.00719, 0.03361] |
+
+These are conditional allocation log gains per observed N. The real
+positions outperformed 199 matched rearrangements on average.
+The advantage over VA alone was smaller and its interval
+included zero for both baselines. Rearranging packing can itself
+worsen an estimate. The larger gains over VA in the
+[first additional sample](../ancestral_composition/PLACEMENT.md)
+should therefore be interpreted with caution.
+
+[Individual predictions](varying_genes.tsv) · [Coefficients by gene](varying_strengths.tsv) ·
+[Paired differences](varying_contrasts.tsv) · [Numerical sensitivity](varying_sensitivity.tsv) ·
+[Location comparisons](varying_positions.tsv) · [Location effects](varying_position_effects.tsv) ·
+[Location sensitivity](varying_position_sensitivity.tsv) · [Rank displacement](varying_displacements.tsv)
+
 ## Reproduction
 
 Use the [four original studies](../ancestral_composition/SHRINKAGE.md#reproduction)
