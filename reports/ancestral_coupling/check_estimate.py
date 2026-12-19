@@ -1,6 +1,7 @@
 """Test inputs, sparse bands, provenance and optional end-to-end PGK recovery."""
 import argparse
 from contextlib import chdir
+from itertools import combinations
 import json
 from pathlib import Path
 import shutil
@@ -10,7 +11,7 @@ import subprocess
 
 import numpy as np
 import pandas as pd
-from Bio import SeqIO
+from Bio import Phylo, SeqIO
 
 from estimate import (KEY, cautions, compare, digest, filenames, parser, read_labels, run, search_checked,
                       selected, summarize, validate_prefit)
@@ -155,6 +156,30 @@ def pgk(tmp, full, extended):
     assert (np.abs(original[counts] - joint_a[counts]) > 1.e-5).any().any()
     assert (np.abs(joint_b[expected] - joint_a[expected]) > 1.e-5).any().any()
     assert frame[frame.adjustment.str.startswith('decay_')].ECNany2spe.notna().all()
+    # Compute immediate parents independently from the original Newick.
+    phylogeny = Phylo.read('PGK.tree.nwk', 'newick')
+    parents = {child.name: parent for parent in phylogeny.find_clades() for child in parent.clades
+               if child.is_terminal()}
+
+    def eligible(group):
+        data = branches[branches[group]].set_index('branch_id')
+        return {(a, b) for a, b in combinations(sorted(data.index), 2)
+                if parents[data.tip[a]] is not parents[data.tip[b]]}
+
+    target, training = eligible('focal'), eligible('background')
+    assert len(target) < 66 and len(training) < 210
+    filtered = run(cli.parse_args([*fixed, *labels, *edge, '--exclude_sister_pair', 'yes',
+                                   '--outdir', 'nosisters']))
+    assert one['exclude_sister_pair'] == 'no' and filtered['exclude_sister_pair'] == 'yes'
+    assert (filtered['training_pairs'], filtered['focal_pairs']) == (len(training), len(target))
+    focal = pd.read_table('nosisters/pairs.tsv.gz')
+    for label, data in focal[focal.adjustment == 'none'].groupby('baseline'):
+        ref = raw[raw.baseline == label].set_index(KEY).loc[sorted(target)].sort_index()
+        observed = data.set_index(KEY).sort_index()
+        pd.testing.assert_frame_equal(observed[[*counts, *expected, 'dist_bl']],
+                                      ref[[*counts, *expected, 'dist_bl']], check_exact=True)
+        cut = ref.dist_bl.quantile([.25, .5, .75])
+        np.testing.assert_array_equal(1 + np.searchsorted(cut, ref.dist_bl), observed.quartile)
 
 
 if __name__ == '__main__':

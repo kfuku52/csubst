@@ -17,7 +17,7 @@ import pandas as pd
 from csubst import __version__, ete, parser_iqtree, tree
 from csubst.omega_statistics import _calc_raw_omega, _calc_raw_rate
 from apply_model import leaf_ids, profiles
-from coupling import agreement, calibrate as fit_bound, components
+from coupling import agreement, allocation_gain, calibrate as fit_bound, components
 from reference import read_contacts
 from rescale import preserve
 
@@ -39,6 +39,8 @@ def parser():
     cli.add_argument('--background', type=Path, help='One label per line. In tip mode omitted means other eligible tips.')
     cli.add_argument('--labels', choices=('tip', 'branch_id'), default='tip',
                      help='How to interpret both group files. Branch IDs require explicit background labels.')
+    cli.add_argument('--exclude_sister_pair', choices=('yes', 'no'), default='no',
+                     help='Omit pairs sharing an immediate parent from calibration and scoring.')
     options = cli.add_mutually_exclusive_group()
     options.add_argument('--iqtree_prefix', type=Path, help='Complete IQ-TREE fit prefix, before .iqtree etc.')
     options.add_argument('--iqtree_model', choices=MODELS, help='Model for a new fit (default ECMK07+F+R4).')
@@ -153,7 +155,7 @@ def selected(path, lookup, eligible):
     return np.sort(np.array([lookup[v] for v in labels], dtype=int))
 
 
-def holdout(root, args, g):
+def holdout(root, args, g, parents):
     eligible = g['_asrv_training_ids']
     tree = g['tree']
     tips = leaf_ids(tree)
@@ -170,6 +172,8 @@ def holdout(root, args, g):
         train = np.setdiff1d(eligible, np.r_[tips, focal, background])
     cb = pd.read_table(root / 'urn/csubst_cb_2.tsv', usecols=KEY).sort_values(KEY)
     pairs = cb[KEY].to_numpy()
+    if args.exclude_sister_pair == 'yes':
+        pairs = pairs[parents[pairs[:, 0]] != parents[pairs[:, 1]]]
     use = np.isin(pairs, background).all(axis=1)
     test = np.isin(pairs, focal).all(axis=1)
     if not test.any() or not use.any():
@@ -226,15 +230,20 @@ def cautions(summary):
     return messages
 
 
-def adjust(label, base, gap, y, s, es, maps, x, test):
+def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None):
     """Fit the same controls for ordinary profiles and the integrated double-event marginals."""
     scale, fitted = fit_bound(base, gap, maps, ~test, (y.sum(axis=1), s, es))
     b = base[test]
     expected = b.sum(axis=1)
     values = {'none': expected, 'intercept': expected * scale}
     coefficients = []
+    def record(key, prediction):
+        values[key] = prediction.sum(axis=1)
+        if allocation is not None:
+            allocation[key] = allocation_gain(y[test], b, prediction)
+
     for key, fit in fitted.items():
-        values[key] = (b + fit.value * gap[test] * maps[key][test]).sum(axis=1)
+        record(key, b + fit.value * gap[test] * maps[key][test])
         coefficients.append(dict(baseline=label, model=key, coefficient=fit.value, status=fit.status,
                                  scale=scale, target=fit.target))
     for name in ('contact', 'global'):
@@ -244,7 +253,7 @@ def adjust(label, base, gap, y, s, es, maps, x, test):
             key = 'decay_' + name
             features = [x[k] for k in name.split('+')]
             decay = calibrate(y[~test], base[~test], [v[~test] for v in features])
-            values[key] = (b * decay.factors([v[test] for v in features])).sum(axis=1)
+            record(key, b * decay.factors([v[test] for v in features]))
             coefficients.append(dict(baseline=label, model=key, coefficient=decay.beta[0], status='decay',
                                      second=decay.beta[1] if len(features) > 1 else np.nan))
     return values, coefficients
@@ -261,7 +270,7 @@ def joint_projection(g, data, pairs):
 
 def estimate(root, args, options, edges):
     g, data, pooled, n = load([*options, '--max_arity', '3'])
-    pairs, test, training, branches = holdout(root, args, g)
+    pairs, test, training, branches = holdout(root, args, g, data.parents)
     reference = counts(root, pairs)
     observed = g['_endpoint_tensors']['N'].project('any2spe').toarray()
 
@@ -385,7 +394,8 @@ def run(args):
         info = dict(status='complete', csubst=__version__, seed=args.seed, context=args.context,
                     inputs=inputs, outputs=files, labels=args.labels, n_training=args.n_training,
                     structure=diagnostics, warnings=cautions(summary), iqtree=fit, genetic_code=1,
-                    include_decay=args.include_decay, joint_codon=args.joint_codon, **analysis)
+                    include_decay=args.include_decay, joint_codon=args.joint_codon,
+                    exclude_sister_pair=args.exclude_sister_pair, **analysis)
         manifest_text = json.dumps(info, indent=2, allow_nan=False) + '\n'
         args.outdir.mkdir(parents=True, exist_ok=False)
         for name in tables:

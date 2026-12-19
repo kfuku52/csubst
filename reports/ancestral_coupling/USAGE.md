@@ -67,8 +67,12 @@ The extended check also verifies the optional estimators below.
   To include internal branches, supply both files with CSUBST numerical
   branch IDs and set `--labels branch_id`. Use IDs from the same analysis.
   Direct children of the root are ineligible. Each disjoint set needs at
-  least one eligible pair. Mixed pairs between sets are excluded. Sister
-  pairs are included.
+  least one eligible pair. Mixed pairs between sets are excluded. By
+  default this research command includes sisters to reproduce the
+  development examples. Set `--exclude_sister_pair yes` to match the
+  usual CSUBST pair filter. This removes pairs sharing an immediate
+  parent from both calibration and scoring, then recomputes distance
+  quartiles. Individual edges remain eligible for site-rate estimation.
 * The default `--n_training nonfocal` trains the N-only site and route
   model using eligible branches outside the focal set. `background`
   restricts this to the named background. `internal` uses neither tips
