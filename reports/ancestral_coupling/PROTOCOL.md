@@ -89,3 +89,15 @@ per protein for the four-category comparison (310001–310032 and
 Use the same seeds for all estimators within a block. The pilot streams
 93601 and 103601 are excluded. Retain the generating-distance sensitivity
 analysis and report the effective number of complete blocks in all cases.
+
+### Exploratory check for changes of scale between holdouts
+
+The development genes showed that a different constant multiplier in each
+holdout can move the pooled near/far ratio. Evaluate two diagnostics before
+inspecting the 37-gene outcomes. First, profile separate fold intercepts in
+the two distance bins. Second, multiply each fitted N expectation by the
+ratio of the original to the adjusted sum on that fold's scored pairs.
+This uses scored expectations and no scored pair-match responses. It fixes
+the pooled level of ωC on the prespecified set, and collapses an intercept-only
+adjustment back to the baseline. It cannot fix error in the pooled level.
+Report these alongside the prespecified unnormalized results.

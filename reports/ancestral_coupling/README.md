@@ -60,3 +60,62 @@ python reports/ancestral_coupling/check.py
 python reports/ancestral_coupling/oracle.py "$work/known" --jobs 2
 python reports/ancestral_coupling/compare_oracle.py "$work/known"
 ```
+
+## Development genes after reconstruction
+
+The contact fit improved prediction of N match counts relative to constant
+or global agreement in both genes. In PGK it **worsened the allocation
+among sites**, relative to the global prediction. Among all pairs there is
+no consistent improvement in the near/far ωC ratio. The N-only urn with
+the shared second moment gives the following results.
+
+| Protein | Measure | Uncorrected | Intercept | Constant | Global | Contacts |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PEPC | Pooled near/far ratio | 1.667 | 1.807 | 1.827 | 1.732 | 1.704 |
+| PGK | Pooled near/far ratio | 1.546 | 1.594 | 1.613 | 1.542 | 1.500 |
+| PEPC | Within-fold log contrast | 0.311 | 0.311 | 0.323 | 0.276 | 0.262 |
+| PGK | Within-fold log contrast | 0.507 | 0.507 | 0.507 | 0.476 | 0.451 |
+| PEPC | Allocation gain × 1,000 | 0 | 0 | 27.98 | 28.69 | 30.42 |
+| PGK | Allocation gain × 1,000 | 0 | 0 | 63.99 | 64.10 | 46.80 |
+
+Each calibration fold has its own background. Even changing just its scale
+can move a pooled distance contrast if the near and far bins contain different
+proportions of held-out folds. For a follow-up [stratified analysis](stratified.py)
+aggregate N and S in those two bins within each fold. Fit the N proportion
+among N and S with log(ECN/ECS) as an offset, a separate intercept per fold
+and a common coefficient for the near bin. Fit this as a descriptive equation
+on fractional counts. Profile out the intercepts by matching the N total
+in each stratum. A different overall multiplier per fold cancels exactly.
+
+Only 12 of 15 PEPC folds (3,329 of 3,803 near or far pairs) and 9 of 15
+PGK folds (524 of 724 pairs) support this comparison. The strata and weights
+differ from the full pooled comparison. In particular, these conditional
+results do not reverse the original pooled findings. The [gene summaries](development_genes.tsv),
+[coefficients](development_coefficients.tsv) and [within-fold results](development_stratified.tsv)
+also cover the codon model and terminal pairs. A separate terminal-only
+calibration estimates rates either on all background branches or just on
+internal branches, to check dependence on reusing calibration tips.
+
+Run after preparing the [enzyme-panel inputs](../ancestral_enzymes/README.md)
+and defining the same work directory. The control run reuses the bundled
+PEPC and PGK fits. The full enzyme run also creates the original holdout
+tables if absent. Use fresh directories for a new analysis.
+
+```sh
+python reports/ancestral_coupling/empirical.py "$work/controls" "$work/controls" "$work/gene-controls" --controls
+python reports/ancestral_coupling/empirical_scores.py "$work/gene-controls" "$work/development" --controls
+python reports/ancestral_coupling/stratified.py "$work/gene-controls" "$work/development/stratified.tsv" --controls
+python reports/ancestral_coupling/empirical.py "$work/fits" "$work/predictions" "$work/coupled"
+python reports/ancestral_coupling/empirical_scores.py "$work/coupled" "$work/enzymes"
+python reports/ancestral_coupling/stratified.py "$work/coupled" "$work/enzymes/stratified.tsv"
+```
+
+The [new projections](apply_model.py) reproduced the stored reference
+predictions on eight pilot alignments, four each with single-rate and
+four-rate fits. [reconstruct.py](reconstruct.py) uses new simulated data
+and four-rate fits, one thread per IQ-TREE and CSUBST process. Use
+`--resume` with matching settings to continue a partial panel.
+
+```sh
+python reports/ancestral_coupling/reconstruct.py "$work/four-rates" --jobs 3
+```

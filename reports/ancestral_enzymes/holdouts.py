@@ -21,7 +21,7 @@ MODELS = ['contact', 'sequence', 'shuffle', 'global', 'global+contact', 'global+
 BASES = ['N', 'N_moment', 'codon']
 
 
-def projections(root):
+def projections(root, *, by_destination=False):
     cb = pd.read_table(root / 'counts.tsv')
     report, = (root / 'iqtree').glob('*.iqtree')
     args = arguments(root / 'tips.fa', root / 'tree.nwk', report)
@@ -49,10 +49,14 @@ def projections(root):
         return values
 
     obs = by_site(obs, 'OCNany2spe')
-    codon = by_site(codon, 'codon')
+    codon_counts = by_site(codon, 'codon')
     # Use the same precision as the adjusted codon estimates, even on
     # very short branches where the CLI can round counts to zero.
-    cb['codon'] = codon.sum(axis=1)
+    cb['codon'] = codon_counts.sum(axis=1)
+    if by_destination:
+        codon = codon.reshape(len(n), -1, n.shape[1]).transpose(0, 2, 1)
+    else:
+        codon = codon_counts
     pooled = matches(urn_profiles(g, data, train, rates.n_rate), pairs)
     np.testing.assert_allclose(pooled.sum(axis=1), cb.ECNany2spe, rtol=1.e-9, atol=1.e-12)
     return cb, obs, codon, g, data, n, folds

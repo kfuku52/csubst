@@ -61,13 +61,13 @@ def summarize_gene(name, root):
     return result
 
 
-def paired(frame, draws=10000):
+def paired(frame, draws=10000, *, contrasts=CONTRASTS, baselines=BASES):
     genes = sorted(frame.dataset.unique())
     rng = np.random.default_rng(91183)
     samples = rng.integers(len(genes), size=(draws, len(genes)))
-    for (subset, base), group in frame[frame.baseline.isin(BASES)].groupby(['subset', 'baseline']):
+    for (subset, base), group in frame[frame.baseline.isin(baselines)].groupby(['subset', 'baseline']):
         by_model = {m: g.set_index('dataset').loc[genes] for m, g in group.groupby('model')}
-        for candidate, control in CONTRASTS:
+        for candidate, control in contrasts:
             a, b = by_model[candidate], by_model[control]
             np.testing.assert_array_equal(a.observed_n, b.observed_n)
             for metric in ['count_gain', 'allocation_gain', 'odds_gain', 'abs_log_ratio']:
