@@ -83,6 +83,14 @@ python reports/ancestral_enzymes/fit_quality.py "$work/confirmation-fits" \
     "$work/confirmation-safe" --panel confirmation --safe-refit "$work/confirmation-panel"
 ```
 
+All eight [fit audits](quality.tsv) passed, including the model, seed,
+tree score, four rates and the agreement of both searches on observed
+counts. Of 38,230 pairs, the 824 with a root-adjacent branch had the
+expected mask. There were no numerical underflow warnings or nonfinite
+rows in the marginal state tables. No safe rerun was indicated. All
+trees had some near-zero internal branches (2–17 per tree), so the
+number of pairs alone can overstate the information available.
+
 ## Checks and scoring
 
 The combined predictor reproduced the previous split membership and
@@ -98,7 +106,7 @@ splits across comparisons within a protein.
 
 ```sh
 d=reports/ancestral_structure
-python "$d/confirm_predictions.py" "$work/enzymes-primary" "$work/check-ALDOA" \
+python "$d/confirm_predictions.py" "$work/fits" "$work/check-ALDOA" \
     --check enzymes ALDOA --previous "$work"
 python "$d/confirm_predictions.py" "$work/replica-fits" "$work/check-FNTB" \
     --check replication FNTB --previous "$work"
@@ -116,3 +124,54 @@ individual pair totals. The separate `conditional` comparisons hold
 each raw total fixed and change only its distribution over sites.
 Gains in the summary are positive for smaller distance losses or
 higher prediction scores. Undefined comparisons are counted separately.
+
+## Results
+
+Both baselines retained the same 33,895 pairs. All eight proteins
+passed the minimum-one rule, with minima across the [raw band
+totals](bands.tsv) of 1.1504 for the urn and 5.1349 for codon.
+The sensitivity analysis thus repeats the full sample. Both continuous
+slopes were finite for each of the [352 profiles](genes.tsv). Direct
+whole-protein resampling reproduced all [1,164 comparisons](effects.tsv)
+including the [80 conditional site summaries](sites.tsv) as inputs.
+The intervals are pointwise. These eight proteins give little precision
+for the mean effect across proteins.
+
+The primary comparison adds contacts to the matched whole-sequence
+predictor, keeping the same upper bound on the sum of slopes.
+The first four columns of numbers are means of the absolute log
+near/far ratio across genes. The last column is the paired reduction
+from global alone, with its 95% interval.
+
+| Baseline | Raw | Contact | Global | Both, shared cap | Reduction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Urn | 0.26377 | 0.21437 | 0.13980 | 0.13576 | 0.00403 [−0.02815, 0.03928] |
+| Codon | 0.37576 | 0.33690 | 0.28046 | 0.28937 | −0.00892 [−0.02693, 0.00564] |
+
+Contact alone reduced the contrast relative to raw in seven urn and
+six codon proteins. Adding it to global reduced the contrast in four
+and three. The absolute rank slope increased on average by 0.02923
+for the urn and 0.01801 for codon. With separate slope limits,
+combining the predictors also gave larger contrasts on average than
+using two copies of global, by 0.00704 and 0.03436.
+
+The N count score changed by +0.00258 [−0.00328, 0.00938] for the urn
+and +0.00427 [0.00103, 0.00727] for codon when adding contact to global
+with a shared cap. Yet the absolute codon rank slope grew in seven of
+eight genes, and the score of the locations assigned by that same
+model decreased in all eight. For the six-class replacement the N
+score also rose on average, by 0.00444 and 0.00243. Its absolute
+near/far contrast grew by 0.00768 and 0.02201. This differs from the
+[earlier panels](../CLASSES.md#results) on count prediction and
+agrees on the direction of the contrast. No candidate gave consistent
+improvement on both outcomes.
+
+Adding packing to the direct pair predictor increased the contrast
+by 0.01170 and 0.01253 versus VA. With each raw total held fixed,
+adding packing changed the site log score per observed N by +0.00580
+[−0.01109, 0.02582] and +0.00347 [−0.01708, 0.03586]. Against VAS,
+which permutes packing, the gains were 0.00765 and 0.00582, again
+with intervals spanning zero. The VAP gain over VA was larger in
+the farthest band than in the nearest in seven genes under each
+baseline. This last comparison concerns location only and is one of
+many related contrasts.
