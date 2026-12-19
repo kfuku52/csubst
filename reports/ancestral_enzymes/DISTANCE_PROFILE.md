@@ -65,3 +65,34 @@ profile with identical extremes, invariance to a common change of scale,
 quartile reversal, a zero middle band and paired draws with a missing
 replicate. For each contrast the two reported means use the same set
 of complete profiles.
+
+## Results on 37 mammalian proteins
+
+[All paired profile comparisons](profiles.tsv) · [Coefficient limit controls](SLOPES.md) ·
+[Single-rate simulation results](../ancestral_transfer/README.md)
+
+The following values are gene means of the centered log RMS across
+all four quartiles, on the same 142,440 sister-excluded pairs. Smaller
+values indicate less variation with distance. The contact-only and global
+columns refer to the site-conditioned exponential adjustment.
+
+| Baseline | Original | Contact | Linear | Shuffled | Global | Global + contact |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empirical_all | 0.21568 | 0.20660 | 0.20550 | 0.20175 | 0.17663 | 0.17263 |
+| Codon | 0.22154 | 0.21575 | 0.21527 | 0.21641 | 0.20287 | 0.20092 |
+
+With the ordinary urn, contact-only decay reduced RMS by 0.00908
+[0.00587, 0.01229]. It lost 0.00486 [0.00151, 0.00840] to the shuffled
+control. Adding contacts to global improved RMS by 0.00400 [0.00248,
+0.00550] in the urn and 0.00195 [−0.00005, 0.00397] in the codon model.
+The improvement was concentrated in the linear component (+0.00691,
++0.00379). The remaining components showed little benefit (−0.00085,
+−0.00062). These reductions in component magnitudes need not sum to
+the reduction in total RMS.
+
+Restricting evaluation to terminal pairs gave incremental gains of
++0.00076 [−0.00131, 0.00268] and −0.00135 [−0.00383, 0.00087].
+With all non-sisters but equal limits on total decay, the changes were
+−0.00053 and +0.00026. The four-band comparison therefore gives the
+same caution as the extreme quartiles. The bounded contact model gave
+RMS 0.21713 and 0.22641, both above the corresponding original RMS.
