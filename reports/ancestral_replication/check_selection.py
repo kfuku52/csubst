@@ -8,10 +8,10 @@ import pandas as pd
 from Bio import Align, SeqIO
 from scipy.spatial.distance import pdist, squareform
 
-from select_proteins import COUNT, ENZYMES, HERE, digest, identity
+from select_proteins import COUNT, ENZYMES, HERE, VALIDATION, digest, identity
 
 
-def check_order(table, panel):
+def check_order(table, panel, *, next_sample=False):
     candidates = table[table.status == 'candidate']
     assert len(candidates) == COUNT
     assert all(candidates.maximum_identity < .4) and all(candidates.taxa >= 35)
@@ -23,6 +23,11 @@ def check_order(table, panel):
     old = pd.read_table(ENZYMES / 'enzymes.tsv')
     assert set(panel.gene).isdisjoint([*old.gene, 'PGK1', 'PGK2'])
     assert set(panel.accession).isdisjoint(old.accession)
+    if next_sample:
+        previous = pd.read_table(HERE / 'screen.tsv')
+        for field in ('gene', 'accession', 'protein_sha256'):
+            assert set(table[field]).isdisjoint(previous[field])
+        assert digest('csubst-structure-1/' + previous.accession.iloc[-1]) < order[0]
 
 
 def check_identity():
@@ -62,10 +67,13 @@ def check_protein(row, source):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
+    parser.add_argument('--next-sample', action='store_true')
     args = parser.parse_args()
     check_identity()
-    panel = pd.read_table(HERE / 'manifest.tsv')
-    check_order(pd.read_table(HERE / 'screen.tsv'), panel)
+    registry = VALIDATION if args.next_sample else HERE
+    assert (registry / 'manifest.tsv').read_bytes() == (args.source / 'manifest.tsv').read_bytes()
+    panel = pd.read_table(registry / 'manifest.tsv')
+    check_order(pd.read_table(registry / 'screen.tsv'), panel, next_sample=args.next_sample)
     for row in panel.itertuples():
         if row.status == 'included':
             check_protein(row, args.source)

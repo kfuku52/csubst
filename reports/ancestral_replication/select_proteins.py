@@ -17,6 +17,8 @@ ENZYMES = HERE.parent / 'ancestral_enzymes'
 QUERY = '(organism_id:9606) AND (reviewed:true) AND (length:[200 TO 500]) AND (database:pdb)'
 FIELDS = 'accession,gene_primary,id,length,xref_pdb,sequence'
 COUNT = 96
+VALIDATION = HERE.parent / 'ancestral_structure' / 'validation'
+UNIPROT_SHA = '2ef65f603177871c094729187024ea45cb03a1fffc6ee16c739aa1c3f40ce3ab'
 
 
 def digest(text):
@@ -57,11 +59,11 @@ def identity(aligner, a, b):
     return alignment.counts().identities / min(len(a), len(b))
 
 
-def screen(items, hits, original, tree):
+def screen(items, hits, original, tree, *, count=COUNT):
     previous = original.copy()
     aligner = Align.PairwiseAligner(mode='global', match_score=2., mismatch_score=-1.,
                                     open_gap_score=-5., extend_gap_score=-.2)
-    remaining = COUNT
+    remaining = count
     rows = []
     for item in items.itertuples():
         gene = item.gene
@@ -87,20 +89,35 @@ def screen(items, hits, original, tree):
     raise ValueError('Insufficient eligible sequences.')
 
 
-def prepare(cache, raw, out, discover):
+def continuation(current):
+    """Keep all earlier candidates in the identity screen, then verify and remove the prefix."""
+    prefix = (HERE / 'screen.tsv').read_bytes()
+    n = len(prefix.splitlines()) - 1
+    text = current.iloc[:n].to_csv(sep='\t', index=False, float_format='%.10g', na_rep='NA')
+    if text.encode() != prefix:
+        raise ValueError('Earlier screen did not reproduce.')
+    return current.iloc[n:].copy()
+
+
+def prepare(cache, raw, out, discover, *, next_sample=False):
     out.mkdir()
+    registry = VALIDATION if next_sample else HERE
     tree = ete.PhyloNode(fetch(UCSC + 'hg38.100way.nh', cache / 'hg38.100way.nh', digest=TREE_SHA), format=1)
     fasta = fetch(UCSC + SOURCE, cache / 'canonical.fa.gz', digest=ALIGNMENT_SHA)
     if discover:
         original, items = proteins(cache, raw)
+        if next_sample and hashlib.sha256((raw / 'uniprot.tsv').read_bytes()).hexdigest() != UNIPROT_SHA:
+            raise ValueError('The extended screen requires the same source release.')
         hits = records(fasta, items.set_index('gene').protein_sha256.to_dict())
         print(len(hits), 'exact transcript matches.', flush=True)
-        selected = screen(items, hits, original, tree)
+        selected = screen(items, hits, original, tree, count=2 * COUNT if next_sample else COUNT)
+        if next_sample:
+            selected = continuation(selected)
         selected.to_csv(out / 'screen.tsv', sep='\t', index=False, float_format='%.10g', na_rep='NA')
         panel = selected[selected.status == 'candidate']
         locked = {}
     else:
-        panel = pd.read_table(HERE / 'manifest.tsv', dtype=str, keep_default_na=False)
+        panel = pd.read_table(registry / 'manifest.tsv', dtype=str, keep_default_na=False)
         locked = panel.set_index('gene').to_dict('index')
         hits = records(fasta, panel.set_index('gene').protein_sha256.to_dict())
     if len(panel) != COUNT or not panel.gene.is_unique or not panel.gene.str.fullmatch('[a-zA-Z0-9-]+').all():
@@ -128,7 +145,7 @@ def prepare(cache, raw, out, discover):
         print(i, gene, row['status'], row.get('pdb', '-'), flush=True)
     result = pd.DataFrame(rows)
     result.to_csv(out / 'manifest.tsv', sep='\t', index=False, float_format='%.10g', na_rep='NA')
-    if not discover and (out / 'manifest.tsv').read_bytes() != (HERE / 'manifest.tsv').read_bytes():
+    if not discover and (out / 'manifest.tsv').read_bytes() != (registry / 'manifest.tsv').read_bytes():
         raise ValueError('Panel failed to reproduce.')
     print(result.status.value_counts().to_string())
 
@@ -139,5 +156,7 @@ if __name__ == '__main__':
     parser.add_argument('raw', type=Path, help='Cache for the additional references')
     parser.add_argument('out', type=Path)
     parser.add_argument('--discover', action='store_true', help='Discover new identifiers in place of locked inputs')
+    parser.add_argument('--next-sample', action='store_true', help='Use candidates 97–192 from the same screen.')
     args = parser.parse_args()
-    prepare(args.cache.resolve(), args.raw.resolve(), args.out.resolve(), args.discover)
+    prepare(args.cache.resolve(), args.raw.resolve(), args.out.resolve(), args.discover,
+            next_sample=args.next_sample)

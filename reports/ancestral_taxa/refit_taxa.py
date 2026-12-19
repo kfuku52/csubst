@@ -13,13 +13,15 @@ from fit_quality import quality
 HERE = Path(__file__).resolve().parent
 
 
-def refit(source, out, jobs, resume, *, replication=False, nonmammal_replication=False):
-    if replication and nonmammal_replication:
+def refit(source, out, jobs, resume, *, replication=False, nonmammal_replication=False, next_sample=False):
+    if sum((replication, nonmammal_replication, next_sample)) > 1:
         raise ValueError('Select one input panel.')
     additional = HERE.parent / 'ancestral_replication'
     registry = additional if replication else HERE
     if nonmammal_replication:
         registry = additional / 'nonmammals'
+    if next_sample:
+        registry = HERE.parent / 'ancestral_structure' / 'validation'
     if (registry / 'manifest.tsv').read_bytes() != (source / 'manifest.tsv').read_bytes():
         raise ValueError('Expected the fixed sample.')
     manifest = pd.read_table(source / 'manifest.tsv')
@@ -34,6 +36,9 @@ def refit(source, out, jobs, resume, *, replication=False, nonmammal_replication
     if nonmammal_replication:
         first = 447101
         order = pd.read_table(additional / 'manifest.tsv').gene
+    if next_sample:
+        first = 547101
+        order = manifest.gene
     fit(source, out, None, 'ECMK07+F+R4', resume, jobs, first_seed=first, seed_order=order)
     records = [quality(out / row.gene, row) for row in selected.itertuples()]
     table = pd.DataFrame(records)
@@ -51,6 +56,7 @@ if __name__ == '__main__':
     panel.add_argument('--replication', action='store_true', help='Use the separate sample of mammalian proteins.')
     panel.add_argument('--nonmammal-replication', action='store_true',
                        help='Use the nonmammalian sequences of the separate sample of proteins.')
+    panel.add_argument('--next-sample', action='store_true', help='Use the next 96 screened mammalian proteins.')
     args = parser.parse_args()
     refit(args.source.resolve(), args.out.resolve(), args.jobs, args.resume, replication=args.replication,
-          nonmammal_replication=args.nonmammal_replication)
+          nonmammal_replication=args.nonmammal_replication, next_sample=args.next_sample)
