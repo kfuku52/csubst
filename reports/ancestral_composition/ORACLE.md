@@ -54,3 +54,58 @@ replicate using 5,000 paired draws per scaffold, seed 71413. Report
 separately what the full adjustment buys and what adding P buys.
 These are controlled conditional codon calculations. They do not
 simulate the empirical_all urn estimator or its reconstruction errors.
+
+## Results
+
+[Mean scores and errors](known_means.tsv) · [Paired comparisons](known_effects.tsv)
+
+The structural increment helped the near/far comparison when none of the
+rate differences were modeled. It **increased** error when the model
+already incorporated half of each true log-rate difference. With the exact
+rates the original expected counts were correct. Further changes could
+only degrade prediction. The table gives mean absolute log near/far
+error. The last column is the reduction due to adding P to VA, with a
+95% paired interval over replicates conditional on the scaffold.
+
+| Scaffold | Rates supplied | Global | VA | VAP | Increment |
+| --- | --- | ---: | ---: | ---: | ---: |
+| PEPC | Omitted | 0.11774 | 0.05679 | 0.04146 | +0.01534 [0.01470, 0.01597] |
+| PEPC | Partial | 0.03771 | 0.02108 | 0.02966 | −0.00858 [−0.00925, −0.00791] |
+| PEPC | Exact | 0 | 0.05033 | 0.05423 | −0.00390 [−0.00463, −0.00316] |
+| PGK | Omitted | 0.06951 | 0.02825 | 0.01707 | +0.01118 [0.00877, 0.01346] |
+| PGK | Partial | 0.02172 | 0.02626 | 0.03340 | −0.00714 [−0.00817, −0.00618] |
+| PGK | Exact | 0 | 0.04492 | 0.04786 | −0.00294 [−0.00385, −0.00210] |
+
+With partial rate information the VAP **allocation** score still exceeded
+VA's by 0.00978 and 0.03369 per expected N match in PEPC and PGK. Site
+prediction can improve while distance bias worsens. With rates omitted
+and columns permuted, VAP lost 0.02661 and 0.02426 per match against VA,
+and near/far gains were −0.00048 and −0.00007. This permutation preserves
+the true pair totals. The synthetic benefit depends on the relationship
+between structure and rates specified in the generator. The nominal
+intervals quantify simulation variation given two particular structures.
+The change in pooled ωC was zero by construction.
+
+## Reproduction
+
+Use the [software environment](README.md#reproduction) and coordinates
+from the [earlier rate experiment](../ancestral_sidechain/RATES.md)
+on macOS arm64. The directories below start empty. No new tree fitting
+is needed.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_composition
+python "$d/check_known.py"
+python "$d/known_rates.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" "$work/known.tsv"
+python "$d/evaluate_known.py" "$work/known.tsv" "$work/known-summary"
+```
+
+The two validation seeds per protein used `--pilot` on both scripts and
+are excluded from the 128 draws. The program checks the endpoints of the
+rate interpolation against the earlier kernels, the paired totals across
+assignments and the zero-shift property. The [independent tests](check_known.py)
+compare score differences to normalized KL divergences and the averaged
+structural contrast to a direct per-pair calculation in 32 examples.
+The PEPC fits used 1,030 background and 276 focal pairs. The PGK fits
+used 206 and 66.
