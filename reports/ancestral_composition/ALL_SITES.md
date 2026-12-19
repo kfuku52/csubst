@@ -52,3 +52,59 @@ computing it or examining results on the 30 additional genes.
   in parallel. The development and taxon results are exploratory.
   These contrasts measure prediction and stability, not the true ωC
   on any individual branch pair.
+
+## Implementation
+
+[all_sites.py](all_sites.py) computes the leave-one-position-out
+sequence average without reading coordinates. For all sites with
+background parent support, [the same rank transform](compose.py)
+is used for V and A. Only the P and S columns change when supplying a
+structure. The [two objectives](fit_all_sites.py) use sufficient
+statistics pooled by site or by pair with zero-mass padding. In both
+cases the score conditions on the fold's observed N total. The
+[predictions](predict_all_sites.py) are evaluated against the same
+unrounded counts, including the earlier matched-coverage global fit
+as a numerical check. For this study `none` means the ordinary count
+reference, `matched` the earlier global fit and `global` the new
+all-position global fit.
+
+[Independent checks](check_all_sites.py) recompute every masked
+leave-one-position-out average by explicit indexing. Removing coordinates
+and permuting them must leave the VA predictions identical. Perturbing
+focal differences must leave the background ranks identical. The test
+recovers the penalized likelihood of 24 fits directly from the
+uncompressed predictions. A pilot on ACAA2, ACAT1 and ALDOA verified
+48 parameter vectors and 18 predictions for ALDOA, including agreement
+with the standard and matched-coverage counts and scores.
+
+## Reproduction
+
+Use the [same reference fits and software](README.md#reproduction) and
+[common set of profiles](../ancestral_structure/overview.py). The
+following commands assume that the combined `profiles.tsv` has already
+been generated. The predictive check on the independent proteins
+uses the coefficients fitted on all 37 enzymes.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_composition
+python "$d/check_all_sites.py"
+python "$d/all_sites.py" "$work/fits" "$work/all-train"
+python "$d/fit_all_sites.py" "$work/all-train" "$work/all-weights.tsv"
+for panel in enzymes taxa replication
+do
+  case "$panel" in
+    enzymes) root="$work/fits" ;;
+    taxa) root="$work/other-fits" ;;
+    replication) root="$work/replica-fits" ;;
+  esac
+  python "$d/predict_all_sites.py" "$panel" "$root" "$d/all_weights.tsv" "$work/all-$panel"
+done
+python "$d/evaluate_all_sites.py" "$work" "$d/all_weights.tsv" \
+  reports/ancestral_structure/profiles.tsv "$work/all-summary"
+```
+
+The [evaluation](evaluate_all_sites.py) checks alignment of the raw
+and matched-coverage comparisons and uses the same paired draws
+of genes for VAP versus VA and their difference across coverage rules.
+The latter combines both changes in eligibility and refitting.
