@@ -94,6 +94,8 @@ do
   python "$d/predict_shrinkage.py" "$panel" "$root" "$work/shrink-$panel"
 done
 python "$d/evaluate_shrinkage.py" "$work" "$work/all-summary" "$work/outside-summary" "$work/shrink-summary"
+python "$d/compare_strengths.py" "$work/fits" "$work/other-fits" "$work/replica-fits" \
+    "$work/outside-fits" "$work/crossed"
 ```
 
 [Numerical checks](check_shrinkage.py) compare the derivative fit to
@@ -154,3 +156,53 @@ reconstruction, a novel selective signal or the empirical urn.
 
 [Population losses](shrink_sim_means.tsv) · [Calibration summaries](shrink_sim_strengths.tsv) ·
 [Paired differences](shrink_sim_effects.tsv)
+
+## Empirical results
+
+Attenuation increased the distance contrast in all four real panels
+for both baselines. The table uses direct VAP and the same samples
+with and without attenuation. A positive change in the last column
+would be a reduction in mean absolute log near/far contrast. Intervals
+use paired resampling of genes.
+
+| Panel | Baseline | Fixed | Attenuated | Reduction [95%] |
+| --- | --- | ---: | ---: | ---: |
+| 37 mammalian enzymes | Urn | 0.29745 | 0.37983 | −0.08237 [−0.12310, −0.03897] |
+| 37 mammalian enzymes | Codon | 0.26391 | 0.31409 | −0.05018 [−0.08222, −0.01673] |
+| 17 nonmammalian enzymes | Urn | 0.93733 | 1.06564 | −0.12831 [−0.22480, −0.02128] |
+| 17 nonmammalian enzymes | Codon | 1.14251 | 1.29401 | −0.15150 [−0.24008, −0.04451] |
+| 30 other mammalian proteins | Urn | 0.40625 | 0.47227 | −0.06602 [−0.12044, −0.00879] |
+| 30 other mammalian proteins | Codon | 0.42410 | 0.49678 | −0.07268 [−0.11334, −0.02785] |
+| 8 other nonmammalian proteins | Urn | 2.59000 | 2.79162 | −0.20161 [−0.35013, −0.05009] |
+| 8 other nonmammalian proteins | Codon | 2.89328 | 3.13004 | −0.23676 [−0.35303, −0.13488] |
+
+In the 30 other mammalian proteins the mean global slope fell from
+2.879 to 0.947 under the urn and from 3.149 to 1.157 for codon.
+The mean local coefficient multipliers were 0.681 and 0.682. Global
+decay alone changed from 0.44262 to 0.51515 and from 0.44440 to
+0.52405 in the same distance metric. The N score difference between
+attenuated and fixed direct VAP was −0.00562 [−0.01254, 0.00075] and
+−0.00366 [−0.00756, 0.00025] per observed N match.
+
+The [subsequent 2 × 2 check](SHRINK_REFITS.md) separates the two
+changes while holding h fixed. Relative to ordinary direct VAP the
+following are **increases** in the distance metrics on these 30
+proteins. In both cases lower is preferable.
+
+| Component attenuated | Urn near/far | Codon near/far | Urn four-band RMS | Codon four-band RMS |
+| --- | ---: | ---: | ---: | ---: |
+| Global only (`slope_`) | 0.04886 | 0.06227 | 0.01462 | 0.01618 |
+| Direct only (`local_`) | 0.01071 | 0.00693 | 0.00224 | 0.00192 |
+| Both (`damped_`) | 0.06602 | 0.07268 | 0.01928 | 0.01928 |
+
+With global decay unchanged, attenuating only the direct correction
+changed N and N/S prediction scores by −0.00135 and −0.00128 under
+the urn and by −0.00015 and −0.00158 for codon. The contrast still
+increased, with most of the increase under full attenuation associated
+with the global step. The favorable results with known parents do
+not transfer to distance stability on these reconstructed data.
+The smallest panel is especially [sensitive to low counts](../ancestral_structure/SUPPORT.md).
+
+[Gene estimates](shrink_genes.tsv) · [Background strengths](shrink_strengths.tsv) ·
+[Paired estimates](shrink_contrasts.tsv) · [Sensitivity to fit flags](shrink_sensitivity.tsv) ·
+[Crossed predictions](crossed_genes.tsv) · [Crossed comparisons](crossed_contrasts.tsv)
