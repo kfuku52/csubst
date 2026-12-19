@@ -16,8 +16,8 @@ import pandas as pd
 
 from csubst import __version__, ete, parser_iqtree, tree
 from csubst.omega_statistics import _calc_raw_omega, _calc_raw_rate
-from apply_model import adjust, leaf_ids, profiles
-from coupling import agreement
+from apply_model import leaf_ids, profiles
+from coupling import agreement, calibrate as fit_bound, components
 from reference import read_contacts
 from rescale import preserve
 
@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ancestral_transfer
 from fit_panel import MODELS, refit
 from generator import sim
 from prediction import counts
-from calibration import features
+from calibration import calibrate, features
 from evaluate import EXT, KEY, arguments
 from prepare import codon_profiles, load, matches, urn_profiles
 
@@ -48,6 +48,10 @@ def parser():
     cli.add_argument('--chain', default='A')
     cli.add_argument('--reference_tip', help='FASTA identifier for mapping structure coordinates.')
     cli.add_argument('--context', choices=['overlap', 'joint'], default='overlap')
+    cli.add_argument('--include_decay', action='store_true',
+                     help='Also fit site-conditioned decay with the same background pairs and neighborhoods.')
+    cli.add_argument('--joint_codon', action='store_true',
+                     help='Also integrate the shared ancestor and category for codon counts. Uses more memory.')
     cli.add_argument('--n_training', choices=['nonfocal', 'background', 'internal'], default='nonfocal',
                      help='Which eligible branches train the research N-only urn.')
     cli.add_argument('--seed', type=int, default=892)
@@ -222,6 +226,39 @@ def cautions(summary):
     return messages
 
 
+def adjust(label, base, gap, y, s, es, maps, x, test):
+    """Fit the same controls for ordinary profiles and the integrated double-event marginals."""
+    scale, fitted = fit_bound(base, gap, maps, ~test, (y.sum(axis=1), s, es))
+    b = base[test]
+    expected = b.sum(axis=1)
+    values = {'none': expected, 'intercept': expected * scale}
+    coefficients = []
+    for key, fit in fitted.items():
+        values[key] = (b + fit.value * gap[test] * maps[key][test]).sum(axis=1)
+        coefficients.append(dict(baseline=label, model=key, coefficient=fit.value, status=fit.status,
+                                 scale=scale, target=fit.target))
+    for name in ('contact', 'global'):
+        values['preserved_' + name] = preserve(expected, values[name], np.zeros(test.sum(), dtype=int))
+    if x is not None:
+        for name in ('global', 'contact', 'sequence', 'shuffle', 'global+contact'):
+            key = 'decay_' + name
+            features = [x[k] for k in name.split('+')]
+            decay = calibrate(y[~test], base[~test], [v[~test] for v in features])
+            values[key] = (b * decay.factors([v[test] for v in features])).sum(axis=1)
+            coefficients.append(dict(baseline=label, model=key, coefficient=decay.beta[0], status='decay',
+                                     second=decay.beta[1] if len(features) > 1 else np.nan))
+    return values, coefficients
+
+
+def joint_projection(g, data, pairs):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ancestral_joint'))
+    from messages import joint_sites
+    from projection import setup
+    model, tips, amino, missing = setup(g)
+    np.testing.assert_array_equal(g['_endpoint_tensors']['S'].eligible, data.eligible)
+    return joint_sites(model, tips, amino, pairs, missing=missing, eligible=data.eligible)
+
+
 def estimate(root, args, options, edges):
     g, data, pooled, n = load([*options, '--max_arity', '3'])
     pairs, test, training, branches = holdout(root, args, g)
@@ -236,8 +273,13 @@ def estimate(root, args, options, edges):
     if args.context == 'joint':
         from joint_context import conditional_agreement
         maps = conditional_agreement(g, data, pairs, edges)
+        x = ({k: np.where(maps['constant'] > 0, 1. - m, -1.) for k, m in maps.items()}
+             if args.include_decay else None)
     else:
-        maps = agreement(features(data.aa_parent[data.aa_rows], pairs, edges))
+        x = features(data.aa_parent[data.aa_rows], pairs, edges)
+        maps = agreement(x)
+        if not args.include_decay:
+            x = None
     out = pd.DataFrame(pairs[test], columns=KEY)
     out['dist_bl'] = reference['distance'][test]
     out['quartile'] = 1 + np.searchsorted(out.dist_bl.quantile([.25, .5, .75]).to_numpy(), out.dist_bl)
@@ -249,6 +291,22 @@ def estimate(root, args, options, edges):
                        n_training_branches=len(training), float_tolerance=float(g['float_tol']),
                        background_ocn=float(reference['obs_n'][~test].sum()),
                        background_ocs=float(reference['obs_s'][~test].sum()))
+
+    def collect(label, base, gap, observed_n, observed_s, syn):
+        values, fit = adjust(label, base, gap, observed_n, observed_s, syn, maps, x, test)
+        coefficients.extend(fit)
+        for method, e in values.items():
+            result = out.copy()
+            if label.startswith('codon_joint'):
+                result['OCNany2spe'] = observed_n[test].sum(axis=1)
+                result['OCSany2spe'] = observed_s[test]
+            result['baseline'] = label
+            result['adjustment'] = method
+            result['ECNany2spe'] = e
+            result['ECSany2spe'] = syn[test]
+            result['omegaCany2spe'] = omega(result.OCNany2spe, result.OCSany2spe, e, syn[test], g['float_tol'])
+            estimates.append(result)
+
     for label in ['codon', 'empirical_all', 'N_moment']:
         factor = None
         if label == 'codon':
@@ -258,23 +316,22 @@ def estimate(root, args, options, edges):
         else:
             u, factor, weight = profiles(g, data, n, training)
             diagnostics['n_rate_weight'] = float(weight)
+        base, gap = components(u, pairs, factor)
         syn = reference['codon_ecs' if label == 'codon' else 'ecs']
-        values, _, fit = adjust(label, u, factor, pairs, y, reference['obs_s'], syn, maps, ~test, test)
-        coefficients.extend(fit)
         if label != 'N_moment':
-            np.testing.assert_allclose(values[label], reference[label][test], rtol=1.e-9, atol=1.e-12)
-        for name in ('contact', 'global'):
-            values[label + ':preserved_' + name] = preserve(
-                values[label], values[label + ':' + name], np.zeros(test.sum(), dtype=int))
-        for key, e in values.items():
-            method = key.split(':', 1)[-1] if ':' in key else 'none'
-            result = out.copy()
-            result['baseline'] = label
-            result['adjustment'] = method
-            result['ECNany2spe'] = e
-            result['ECSany2spe'] = syn[test]
-            result['omegaCany2spe'] = omega(result.OCNany2spe, result.OCSany2spe, e, syn[test], g['float_tol'])
-            estimates.append(result)
+            np.testing.assert_allclose(base.sum(axis=1), reference[label], rtol=1.e-9, atol=1.e-12)
+        collect(label, base, gap, y, reference['obs_s'], syn)
+        if args.joint_codon and label == 'codon':
+            joint = joint_projection(g, data, pairs)
+            yn = joint['observed_n']
+            ys = joint['observed_s'].sum(axis=1)
+            diagnostics['joint_background_ocn'] = float(yn[~test].sum())
+            diagnostics['joint_background_ocs'] = float(ys[~test].sum())
+            collect('codon_joint_observed', base, gap, yn, ys, syn)
+            joint_base = joint['expected_n']
+            collect('codon_joint_both', joint_base, joint['maximum_n'] - joint_base, yn, ys,
+                    joint['expected_s'].sum(axis=1))
+            del joint, yn, joint_base
     return pd.concat(estimates, ignore_index=True), pd.DataFrame(coefficients), branches, diagnostics
 
 
@@ -327,7 +384,8 @@ def run(args):
         files = {name: digest(ready / name) for name in tables}
         info = dict(status='complete', csubst=__version__, seed=args.seed, context=args.context,
                     inputs=inputs, outputs=files, labels=args.labels, n_training=args.n_training,
-                    structure=diagnostics, warnings=cautions(summary), iqtree=fit, genetic_code=1, **analysis)
+                    structure=diagnostics, warnings=cautions(summary), iqtree=fit, genetic_code=1,
+                    include_decay=args.include_decay, joint_codon=args.joint_codon, **analysis)
         manifest_text = json.dumps(info, indent=2, allow_nan=False) + '\n'
         args.outdir.mkdir(parents=True, exist_ok=False)
         for name in tables:

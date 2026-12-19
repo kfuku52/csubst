@@ -31,11 +31,13 @@ Run the independent input and numerical checks with the following command.
 
 ```sh
 python reports/ancestral_coupling/check_estimate.py --full
+python reports/ancestral_coupling/check_estimate.py --extended
 ```
 
 This checks both tip names with a precomputed contact table and numerical
 branch IDs with a PDB. It verifies input protection, sparse bands, provenance
 conflicts and bit-identical pair results under the two equivalent calls.
+The extended check also verifies the optional estimators below.
 
 ## Inputs
 
@@ -76,7 +78,23 @@ conflicts and bit-identical pair results under the two equivalent calls.
   the focal tips. The empirical_all reference uses all eligible branches.
 * `--context overlap` uses marginal ancestral amino-acid distributions.
   `--context joint` uses the shared ancestor and rate category to compute
-  the posterior probability of equality. This can be more expensive.
+  the posterior probability of equality for the **neighbor feature**.
+  This can be more expensive. It leaves the count estimator unchanged.
+* Add `--include_decay` for the earlier [site-conditioned
+  fit](../ancestral_neighborhood/README.md). Five additional rows per
+  baseline compare global, contact, linear and shuffled predictors and
+  the joint fit of global and contact terms. The latter's first coefficient
+  is for global divergence and `second` is for contact divergence. These
+  decay coefficients are separate from the bounded mixing weights.
+* Add `--joint_codon` for two additional [codon comparisons](../ancestral_joint/PROTOCOL.md).
+  `codon_joint_observed` shares the ancestral state and category for
+  observed matches, keeping expected counts unchanged. `codon_joint_both`
+  also integrates predictions over the joint parent distribution. All
+  other rows retain the separate-edge count convention. The same command
+  can combine this option with `--context joint` and `--include_decay`.
+  Computation and memory grow with the number of modeled branches and
+  pair-site cells. The unadjusted rows for these two additional codon
+  comparisons use different observations from the ordinary codon model.
 * Choose an absent output directory. Inputs are copied to private work
   space when running CSUBST. The caller's input files are never used as
   output paths. Verify `run.json` before consuming a result.
@@ -107,6 +125,7 @@ pooled estimates.
 | `constant`, `global` | [Bounded extra agreement](PROTOCOL.md) with constant or whole-sequence context. |
 | `contact`, `sequence`, `shuffle` | Cα neighbors, closest linear positions or randomized mapped positions with matching neighborhood size. |
 | `preserved_contact`, `preserved_global` | Rescale the corresponding predictions to preserve the original focal sum of expected N. This leaves their near/far ratio unchanged for a single calibration. |
+| `decay_*` | Optionally multiply by an exponential decay adjusted to preserve background expected mass within each site. |
 
 `coefficients.tsv` records mixing coefficients, clipping or fallback status
 and the background target. A zero coefficient leaves the expected N

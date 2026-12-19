@@ -71,7 +71,7 @@ def inputs(tmp):
         invalid(lambda: search_checked(tmp, None, {}), 'underlying search error', RuntimeError)
 
 
-def pgk(tmp, full):
+def pgk(tmp, full, extended):
     for source in (REPO / 'csubst/dataset').glob('PGK.alignment.fa*'):
         shutil.copyfile(source, tmp / source.name)
     shutil.copyfile(REPO / 'csubst/dataset/PGK.tree.nwk', tmp / 'PGK.tree.nwk')
@@ -134,15 +134,37 @@ def pgk(tmp, full):
                 np.testing.assert_allclose(part.ECNany2spe.sum(), ref.ECNany2spe.sum(), rtol=1.e-12)
             elif method not in ('intercept', 'none'):
                 assert (part.ECNany2spe >= ref.ECNany2spe - 1.e-14).all()
+    if not extended:
+        return
+    extra = run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'extra', '--include_decay', '--joint_codon']))
+    assert extra['include_decay'] and extra['joint_codon']
+    frame = pd.read_table('extra/pairs.tsv.gz')
+    assert len(frame) == 66 * 5 * 14
+    prior = frame[frame.baseline.isin(pairs.baseline) & frame.adjustment.isin(pairs.adjustment)]
+    pd.testing.assert_frame_equal(prior.reset_index(drop=True),
+                                  pd.read_table('mapped/pairs.tsv.gz'),
+                                  check_exact=True)
+    raw = frame[frame.adjustment == 'none']
+    joint_a = raw[raw.baseline == 'codon_joint_observed'].set_index(KEY)
+    joint_b = raw[raw.baseline == 'codon_joint_both'].set_index(KEY)
+    original = raw[raw.baseline == 'codon'].set_index(KEY)
+    counts = ['OCNany2spe', 'OCSany2spe']
+    expected = ['ECNany2spe', 'ECSany2spe']
+    pd.testing.assert_frame_equal(original[expected], joint_a[expected], check_exact=True)
+    pd.testing.assert_frame_equal(joint_a[counts], joint_b[counts], check_exact=True)
+    assert (np.abs(original[counts] - joint_a[counts]) > 1.e-5).any().any()
+    assert (np.abs(joint_b[expected] - joint_a[expected]) > 1.e-5).any().any()
+    assert frame[frame.adjustment.str.startswith('decay_')].ECNany2spe.notna().all()
 
 
 if __name__ == '__main__':
     check = argparse.ArgumentParser(description=__doc__)
     check.add_argument('--full', action='store_true', help='Also run both prefit routes with CSUBST on PGK.')
+    check.add_argument('--extended', action='store_true', help='Include the full checks and the optional estimators.')
     options = check.parse_args()
     sparse()
     with TemporaryDirectory() as work, chdir(work):
         root = Path.cwd()
         inputs(root)
-        pgk(root, options.full)
-    print('Estimator checks passed' + (' including PGK.' if options.full else '.'))
+        pgk(root, options.full or options.extended, options.extended)
+    print('Estimator checks passed' + (' including PGK.' if options.full or options.extended else '.'))
