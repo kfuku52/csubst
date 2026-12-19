@@ -9,6 +9,7 @@ import numpy as np
 
 from influence import MODES, moments
 from run import features, inputs
+from linear import diagnostic
 from measure import correct  # noqa: E402
 from projections import choose, overlap  # noqa: E402
 
@@ -38,10 +39,11 @@ def direct(ids, y, e, x, bands, exhaustive=True):
         return w
 
     weights = pilot()
+    steps = {v['mode']: v for v in diagnostic(ids, y, e, x, bands)} if observed.sum() > 0 else {}
     for mode in MODES:
         ans = curve.fit(mode)
 
-        def estimate(drop_s=None, drop_b=None, refresh=False):
+        def estimate(drop_s=None, drop_b=None, refresh=False, linear=False):
             r = np.ones(len(ids))
             if mode in ('branch', 'combined'):
                 r = pilot(drop_s, drop_b) if refresh else weights.copy()
@@ -55,6 +57,12 @@ def direct(ids, y, e, x, bands, exhaustive=True):
                 large = counts > 1.
                 target = np.ones_like(counts) if mode == 'cap' else counts**(1./ids.shape[1])
                 z[:, large] *= target[large]/counts[large]
+            if linear:
+                p = np.where(x >= 0., e*r[:, None], 0.)
+                total = p.sum(axis=0)
+                p /= np.where(total > 0., total, 1.)
+                delta = (p*x).sum(axis=0)-x
+                return (z*delta).sum() / (z.sum(axis=0)*(p*delta**2).sum(axis=0)).sum()
             return correct(z, e*r[:, None], x)[0]
 
         expected = [estimate(), estimate(drop_s=site, refresh=True), estimate(drop_b=branch, refresh=True)]
@@ -64,6 +72,11 @@ def direct(ids, y, e, x, bands, exhaustive=True):
             branches = [estimate(drop_b=i) for i in range(len(labels))]
             expected += [min(sites), max(sites), min(branches), max(branches)]
             result += [ans[k] for k in ('site_lo', 'site_hi', 'branch_lo', 'branch_hi')]
+            if steps:
+                value = estimate(linear=True)
+                expected += [value, max(abs(value-estimate(drop_s=j, linear=True)) for j in range(y.shape[1])),
+                             max(abs(value-estimate(drop_b=i, linear=True)) for i in range(len(labels)))]
+                result += [steps[mode][key] for key in ('step', 'step_site', 'step_branch')]
         np.testing.assert_allclose(result, expected, rtol=1.e-8, atol=1.e-8, err_msg=mode)
     for slope in [0., .7, 2.1, np.log(100.)]:
         prediction = correct(y, e, x, slope)[1]
