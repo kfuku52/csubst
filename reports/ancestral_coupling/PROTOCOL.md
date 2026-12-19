@@ -80,3 +80,12 @@ and the whole-sequence alternatives, with no selection by flattening.
    can distinguish predictive performance from stabilization of the log
    distance contrast. They cannot establish the biological truth on a
    real protein or validate a test of significance.
+
+### Four-category panel size
+
+At 226 s for the first PEPC pilot refit, plan 32 complete seed blocks
+per protein for the four-category comparison (310001–310032 and
+320001–320032), with six arms per seed, totaling 384 independent refits.
+Use the same seeds for all estimators within a block. The pilot streams
+93601 and 103601 are excluded. Retain the generating-distance sensitivity
+analysis and report the effective number of complete blocks in all cases.
