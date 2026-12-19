@@ -86,3 +86,63 @@ in a separate `varying` subdirectory. The input files and the 19
 fixed and attenuated profiles per baseline are shared. The joint
 replay checks all model names, alignment identities and fold counts
 before resampling.
+
+## Results
+
+All 256 reconstructions yielded the requested predictions. In the
+rates-only arm there was no reproducible advantage of attenuating
+both steps after reconstruction. The table gives reductions in
+absolute log near/far error for damped direct VAP with +R4 and
+inferred distances. The intervals use paired seed resampling.
+Here the sequence-wide term uses all available positions. This
+differs from the contact-matched global term in the [paired rate
+study](../ancestral_pair_traits/REFITS.md).
+
+| Scaffold | Baseline | Against fixed VAP | Against raw |
+| --- | --- | ---: | ---: |
+| PEPC | Urn | 0.0431 [−0.0614, 0.1489] | 0.0186 [−0.0246, 0.0590] |
+| PEPC | Codon | 0.0603 [−0.0341, 0.1539] | 0.0250 [−0.0271, 0.0724] |
+| PGK | Urn | −0.0120 [−0.1150, 0.0980] | 0.0093 [−0.0326, 0.0505] |
+| PGK | Codon | −0.0006 [−0.0913, 0.0989] | 0.0114 [−0.0328, 0.0560] |
+
+With a single rate the reductions against fixed VAP were 0.0474,
+0.0518, −0.0207 and −0.0060 in the same order. All their intervals
+and the paired interactions with +R4 included zero. The +R4 gains
+against raw in four-band error ranged from 0.0028 to 0.0081.
+All four N count score changes against raw were negative with
+intervals spanning zero.
+
+There is a narrower positive result for adding P to **damped** VA.
+In the PEPC contact arm the contrast error reductions with +R4
+were 0.00815 [0.00281, 0.01269] for the urn and 0.01160
+[0.00551, 0.01636] for codon. Using the generating distances gave
+0.00860 [0.00334, 0.01253] and 0.00684 [−0.00066, 0.01345].
+The PGK intervals included zero under both distance assignments.
+So did every corresponding +R4 N count score interval in this arm.
+Against **fixed** direct VAP, damped VAP increased the mean contrast
+error by 0.069–0.103 across the four contact comparisons using
+inferred distances. The benefit over damped VA alone is insufficient
+to recommend this adjustment.
+
+### Which step loses the signal?
+
+The table shows estimated shifts in log near/far contrast from drift
+to signal at +R4 with inferred distances. All columns after the target
+use direct VAP. Each heading describes which part was attenuated.
+
+| Scaffold | Baseline | Target | Neither | Direct only | Global only | Both |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PEPC | Urn | 0.350 | 0.312 | 0.317 | 0.197 | 0.202 |
+| PEPC | Codon | 0.350 | 0.301 | 0.305 | 0.188 | 0.192 |
+| PGK | Urn | 0.312 | 0.138 | 0.137 | 0.042 | 0.040 |
+| PGK | Codon | 0.312 | 0.154 | 0.156 | 0.045 | 0.046 |
+
+Attenuating global decay accounted for most of the reduction in
+the estimated shift. Keeping the original global fit left substantial
+underestimation in PGK. The `local_` and `slope_` prefixes correspond
+to direct only and global only. The two-stage multiplier is
+`damped_`. The [paired differences](attenuation_effects.tsv),
+[mean errors and strengths](attenuation_means.tsv) and
+[shifts and bias intervals](attenuation_shifts.tsv) correspond to
+the three summary files in `replayed-summary` with an added
+`attenuation_` prefix.
