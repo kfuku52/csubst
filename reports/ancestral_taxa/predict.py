@@ -29,8 +29,9 @@ def site_average(z, mask):
     return np.divide(np.where(mask, z, 0.).sum(axis=0), count, out=np.zeros(z.shape[1]), where=count > 0)
 
 
-def site_models(cb, root, label_profiles, obs, info, previous=None):
-    registry = pd.read_table(HERE.parent / 'ancestral_enzymes/manifest.tsv').set_index('gene')
+def site_models(cb, root, label_profiles, obs, info, previous=None, *, registry=None):
+    if registry is None:
+        registry = pd.read_table(HERE.parent / 'ancestral_enzymes/manifest.tsv').set_index('gene')
     xyz = coordinates(root, registry, obs.shape[1])
     tv, valid = parent_distance(info.aa_parent[info.aa_rows], cb[KEY].to_numpy())
     mask = np.zeros_like(valid)
@@ -58,7 +59,7 @@ def site_models(cb, root, label_profiles, obs, info, previous=None):
     return rows, frozen
 
 
-def estimate(root, source=None, previous=None):
+def estimate(root, source=None, previous=None, *, registry=None):
     if source is None:
         # An independent pass recreates the branch folds and checks the
         # projection totals against both archived searches.
@@ -90,7 +91,8 @@ def estimate(root, source=None, previous=None):
                 comparison = pd.concat([frame[use], extra], axis=1, verify_integrity=True)
                 names = [k.split(':')[1] for k in extra if k.count(':') == 1]
                 regular.extend(summarize(comparison, label, names, root.name, 'slopes'))
-    local, frozen = site_models(frame[use].reset_index(drop=True), root, predictions, y[use], info, previous)
+    local, frozen = site_models(frame[use].reset_index(drop=True), root, predictions, y[use], info, previous,
+                                registry=registry)
     return pd.DataFrame([*regular, *local]), frozen, diagnostics
 
 

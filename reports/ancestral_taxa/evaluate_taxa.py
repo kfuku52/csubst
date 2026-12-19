@@ -26,19 +26,19 @@ LOSS = ['abs_log_ratio', 'profile_rms']
 OBS = ['pairs', 'observed_n', 'observed_s', 'expected_s']
 
 
-def validate(data, audit, genes):
+def validate(data, audit, genes, *, panels=PANELS):
     keys = ['panel', 'subset', 'baseline', 'model', 'dataset']
     if data.duplicated(keys).any() or audit.duplicated(['panel', 'dataset']).any():
         raise ValueError('Duplicate gene entry.')
-    if set(data.panel) != set(PANELS) or set(data.subset) != set(SETS) or set(data.baseline) != set(BASES):
+    if set(data.panel) != set(panels) or set(data.subset) != set(SETS) or set(data.baseline) != set(BASES):
         raise ValueError('Unexpected evaluation settings.')
     by_gene = audit.set_index(['panel', 'dataset'])
-    expected = pd.MultiIndex.from_product([PANELS, genes])
+    expected = pd.MultiIndex.from_product([panels, genes])
     if set(by_gene.index) != set(expected) or by_gene.raw_conflicts.ne(0).any():
         raise ValueError('Incomplete diagnostics or positive S where the model predicts zero.')
     if data[['impossible_n', 'impossible_s']].ne(0).any().any():
         raise ValueError('Positive counts with zero support.')
-    for p in PANELS:
+    for p in panels:
         sizes = by_gene.loc[p].loc[genes]
         site_models = dict(none=0., **FIXED)
         if p == 'other':
@@ -90,17 +90,18 @@ def effects(values, weights):
                        low=low, high=high, median=np.median(eligible) if len(eligible) else np.nan)
 
 
-def compare(data, genes, draws=10000):
+def compare(data, genes, draws=10000, *, panels=PANELS):
     weights = frequencies(len(genes), np.random.default_rng(91183), draws)
     table = {k: t.set_index('dataset').loc[genes, METRICS].to_numpy()
              for k, t in data.groupby(['panel', 'subset', 'baseline', 'model'])}
     sign = np.array([-1. if m in LOSS else 1. for m in METRICS])
     for subset, comparisons in SETS.items():
         for base in BASES:
-            for candidate, control in comparisons + (TRANSFER if subset == 'sites' else []):
-                panels = ['other'] if candidate.startswith('from_mammals') else PANELS
+            transfer = TRANSFER if subset == 'sites' and 'other' in panels else []
+            for candidate, control in comparisons + transfer:
+                applicable = ['other'] if candidate.startswith('from_mammals') else panels
                 diff = {}
-                for p in panels:
+                for p in applicable:
                     a = table[p, subset, base, candidate]
                     b = table[p, subset, base, control]
                     diff[p] = (a - b) * sign
