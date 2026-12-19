@@ -132,3 +132,30 @@ do
     "$work/adaptive-summary-$panel" --quality "reports/ancestral_$panel/quality.tsv"
 done
 ```
+
+## Empirical results
+
+In 450 folds of the 30 new proteins the [mean fitted VAP
+strengths](strengths.tsv) t and u were 0.878 and 0.572 for the urn and
+0.887 and 0.670 for codon. For the 430 and 426 folds with t above
+zero the corresponding mean u was 0.599 and 0.708. These background
+fits supply substantially different amounts of shrinkage to the
+location and total of matches.
+
+The [paired gene estimates](contrasts.tsv) show the following changes
+from adding packing to each adaptive VA. Positive values mean an
+improvement. The conditional allocation changes for joint and split
+are identical up to floating-point precision.
+
+| Baseline and adjustment | Site allocation | N per pair | Near/far |
+| --- | ---: | ---: | ---: |
+| Urn, joint | 0.04030 | 0.00046 [0.00003, 0.00096] | 0.00218 [−0.00136, 0.00562] |
+| Urn, split | 0.04030 | 0.00027 [−0.00015, 0.00074] | 0.00101 [−0.00193, 0.00380] |
+| Codon, joint | 0.04091 | 0.00030 [0.00002, 0.00061] | 0.00075 [−0.00108, 0.00253] |
+| Codon, split | 0.04091 | 0.00034 [0.00009, 0.00064] | 0.00122 [−0.00021, 0.00272] |
+
+Relative to **fixed VAP**, the split estimator increased the absolute
+near/far contrast by 0.00322 for the urn and 0.00103 for codon.
+Allocation changed by 0.00716 [−0.00146, 0.01757] and 0.00875
+[−0.00270, 0.02400]. The extra strength fit gave no clear improvement
+in distance stability on the additional proteins.

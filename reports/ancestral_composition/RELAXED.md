@@ -71,3 +71,25 @@ do
     "$work/relaxed-summary-$panel" --relaxed --quality "reports/ancestral_$panel/quality.tsv"
 done
 ```
+
+## Results on the additional proteins
+
+The [paired comparisons](contrasts.tsv) show the following changes
+from adding P to VA with 30 genes, on the same positions throughout.
+The entries are per-match log score gains and reductions in mean
+absolute log near/far contrast. The intervals use gene resampling.
+
+| Baseline and form of V | Site allocation | N per pair | Near/far |
+| --- | ---: | ---: | ---: |
+| Urn, wider | 0.03077 [0.01555, 0.04674] | 0.00037 [0.00001, 0.00078] | 0.00181 [−0.00075, 0.00431] |
+| Urn, spline | 0.02961 [0.01355, 0.04634] | 0.00044 [0.00002, 0.00092] | 0.00235 [−0.00056, 0.00507] |
+| Codon, wider | 0.03021 [0.01427, 0.04780] | 0.00010 [−0.00015, 0.00035] | −0.00069 [−0.00206, 0.00068] |
+| Codon, spline | 0.03163 [0.01352, 0.05155] | 0.00014 [−0.00013, 0.00042] | −0.00048 [−0.00202, 0.00105] |
+
+Changing the representation of V mattered in its own right. Relative
+to the original VAP, the wide linear VAP reduced the distance contrast
+by 0.00652 for the urn and 0.00671 for codon, but lost 0.02652 and
+0.04644 in allocation on average. The spline VAP reduced the contrast
+by 0.00567 and 0.00397 and improved allocation by 0.05968 and 0.05511.
+This dependence on the sequence control makes comparisons against the
+global profile alone insufficient to credit the structure.

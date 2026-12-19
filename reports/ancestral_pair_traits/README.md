@@ -73,3 +73,34 @@ recomputes both the global scores and the original site VAP totals and
 checks them against the earlier estimates. For the 17 nonmammalian
 genes it uses the weight vector excluding the corresponding gene from
 the mammalian panel. All new proteins use the fixed full-panel vector.
+
+## Does a direct fit improve ωC?
+
+The [combined comparisons](../ancestral_composition/contrasts.tsv)
+use the prefix `pair_` for these predictions. Positive effects mean
+higher held-out N log score per observed N match or a reduction in
+absolute log near/far contrast. The table compares VAP with VA at
+the same structural coverage. Intervals resample genes.
+
+| Panel | Baseline | N per pair | Near/far |
+| --- | --- | ---: | ---: |
+| 37 mammalian enzymes | Urn | 0.00087 [0.00012, 0.00166] | 0.00584 [−0.00441, 0.01570] |
+| 37 mammalian enzymes | Codon | 0.00059 [0.00014, 0.00106] | 0.00124 [−0.00375, 0.00638] |
+| 17 nonmammalian enzymes | Urn | 0.00131 [0.00005, 0.00276] | 0.00605 [−0.00890, 0.02136] |
+| 17 nonmammalian enzymes | Codon | 0.00049 [−0.00101, 0.00176] | 0.00488 [−0.00257, 0.01235] |
+| 30 additional proteins | Urn | 0.00083 [−0.00024, 0.00202] | 0.00344 [−0.00601, 0.01302] |
+| 30 additional proteins | Codon | 0.00050 [−0.00017, 0.00123] | 0.00065 [−0.00432, 0.00538] |
+
+Compared to global decay alone, VAP reduced the contrast on the new
+proteins by 0.02384 under the urn and 0.01899 under codon. VA already
+gave reductions of 0.02040 and 0.01834. Against the shuffled VAS
+predictor, VAP gained 0.00293 [−0.00676, 0.01247] and 0.00066
+[−0.00423, 0.00534]. The N/S scores against VA improved in 15 and
+20 genes but the paired intervals included zero. The reduction of
+four-band log RMS was 0.00138 [−0.00205, 0.00472] and 0.00114
+[−0.00004, 0.00230]. Direct prediction of the totals leaves little
+evidence of a reproducible structural effect on the distance trend.
+
+See the [all-position comparison](../ancestral_composition/ALL_SITES.md)
+for the version with no structural coverage restriction on VA, and
+the [paired reconstruction experiment](REFITS.md) for known targets.

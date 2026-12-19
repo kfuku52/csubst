@@ -2,6 +2,8 @@
 
 [Protocol and estimand](PROTOCOL.md) · [Fixed coefficients](weights.tsv)
 
+[全体の結論](../ancestral_structure/README.md) · [手元のデータでの比較](FOCAL.md)
+
 This comparison asks whether the uneven distribution of matches among sites
 can also explain some of the interbranch distance pattern. Its reference is
 the site-conditioned [global divergence fit](../ancestral_enzymes/STANDARD.md).
@@ -44,6 +46,50 @@ The `training_gain` column in the weights includes the penalty. Test scores
 are unpenalized. `heldout=none` is the fixed fit for new proteins. For the
 other two panels we excluded the corresponding gene from the weights.
 The 30 new proteins do not participate in coefficient estimation.
+
+## Held-out predictions
+
+Adding P to VA helped locate matches. Improvements in the distance
+contrast were much less consistent. Each entry below compares VAP
+with VA and favors VAP when positive. The first two scores are changes
+in log score per observed N match, averaged equally over genes. The
+last column is the reduction in the mean absolute log ratio of ωC in
+the nearest and farthest quartiles. Brackets give paired 95% bootstrap
+intervals from 10,000 resamples of whole genes. The nonmammalian panel
+shares gene identities with the first panel.
+
+| Panel and baseline | Site allocation | N per pair | Near/far |
+| --- | ---: | ---: | ---: |
+| 37 enzymes, urn | 0.02695 [0.01055, 0.04299] | 0.00067 [0.00029, 0.00110] | 0.00456 [0.00083, 0.00828] |
+| 37 enzymes, codon | 0.02877 [0.00938, 0.04821] | 0.00043 [0.00022, 0.00068] | 0.00090 [−0.00114, 0.00303] |
+| 17 other vertebrate samples, urn | 0.03425 [0.02016, 0.04985] | 0.00093 [0.00037, 0.00159] | 0.00449 [−0.00082, 0.00978] |
+| 17 other vertebrate samples, codon | 0.05615 [0.03622, 0.07647] | 0.00041 [−0.00027, 0.00102] | 0.00264 [−0.00023, 0.00547] |
+| 30 additional proteins, urn | 0.03999 [0.01878, 0.06250] | 0.00059 [0.00010, 0.00114] | 0.00323 [−0.00054, 0.00684] |
+| 30 additional proteins, codon | 0.04255 [0.01947, 0.06824] | 0.00029 [−0.00002, 0.00062] | 0.00049 [−0.00135, 0.00230] |
+
+Of the 30 new proteins, allocation improved in 22 for the urn and 21
+for codon. The mean gains over the permuted VAS control were 0.04031
+and 0.04406 respectively. Adding the mirrored 8 Å predictor Z to VAP
+gave only 0.00011 [−0.00177, 0.00203] and 0.00098 [−0.00045, 0.00246]
+in allocation and a mean count change of −0.00003 in both cases.
+
+Using the urn, the near/far contrast decreased from 0.45226 with
+global decay to 0.44548 with VA and 0.44225 with VAP. The additional
+change from P favored VAP in 22 genes. For codon the values were
+0.45253, 0.44608 and 0.44559 with 15 improvements from P. The N/S
+score change from P was 0.00051 [0.00005, 0.00104] and 0.00023
+[−0.00031, 0.00076]. The corresponding reductions in four-band RMS
+were 0.00087 [−0.00033, 0.00207] and 0.00052 [0.00004, 0.00099].
+Of the two endpoints requested together in the protocol, only N
+prediction under the urn showed a consistently positive change on
+the new proteins. The large number of related comparisons also
+limits interpretation of individual intervals.
+
+Omitting the flagged fit for DDX39B gave allocation gains of 0.04017
+and 0.04219 and near/far reductions of 0.00335 and 0.00051. Removing
+the structural mask and allowing stronger effects of variability
+[reduced the incremental allocation gain](ALL_SITES.md). The
+[repeated position controls](PLACEMENT.md) use that second design.
 
 ## Reproduction
 
@@ -101,6 +147,10 @@ combine the compact estimates with the following command.
 ```sh
 python reports/ancestral_composition/collate.py "$work" "$work/compact"
 ```
+
+The archived results comprise [4,704 predictions](genes.tsv),
+[1,740 paired comparisons](contrasts.tsv), [background strengths](strengths.tsv)
+and [comparisons excluding flagged fits](sensitivity.tsv).
 
 [collate.py](collate.py) checks the shared references, requires every
 gene and model and recovers the mean differences and counts from the
