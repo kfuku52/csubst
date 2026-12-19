@@ -107,3 +107,51 @@ python "$d/signed.py" "$work/fits" "$work/smooth-curves" "$work/signed-curves"
 python "$d/evaluate_signed.py" "$work/signed-curves" "$work/signed-results" \
   --controls "$work/signed-controls"
 ```
+
+## Results on the mammalian panel
+
+[Per-gene selection](signed_selected.tsv) · [Effect estimates](signed_contrasts.tsv) ·
+[Coefficient signs](signed_settings.tsv) · [Derivatives and swap diagnostics](signed_derivatives.tsv)
+
+The centered signed predictor, the primary test, gave no reliable
+allocation gain. A separate, persistent component predicted **where**
+matches occurred within a pair. It did little for the estimated
+number of matches in each pair or the near/far ωC ratio.
+
+The table gives allocation gains per observed N match, averaged over
+37 held-out genes. A larger value favors the named predictor. Intervals
+use 5,000 gene resamples, reselecting coefficients in each draw. The
+orientation controls here choose their own coefficient. All predictions
+start with global decay. There are 142,440 pairs after removing sisters.
+
+| Baseline | Predictor | Gain over global (95% interval) | Gain over corresponding swap |
+| --- | --- | ---: | ---: |
+| Urn | Raw | +0.00373 [−0.00048, 0.00753] | +0.00382 |
+| Urn | Centered | −0.00009 [−0.00210, 0.00124] | −0.00025 |
+| Urn | Background mean | +0.00758 [0.00360, 0.01145] | +0.00797 |
+| Codon | Raw | +0.00255 [−0.00081, 0.00667] | +0.00283 |
+| Codon | Centered | −0.00002 [−0.00204, 0.00119] | −0.00019 |
+| Codon | Background mean | +0.00652 [0.00176, 0.01053] | +0.00713 |
+
+On each leave-one-out training set both raw and background choices
+were negative. All centered choices were positive. Fitting all genes
+gave −4, −4 and +1 respectively for both references. The negative
+coefficient reached the end of the search range. The sign here is
+consistent with more N matches at sites where nearer neighbors are
+typically **more divergent** than their mirrored controls.
+
+For the background component the intervals against the orientation
+control were [0.00402, 0.01234] for the ordinary urn and [0.00262,
+0.01203] for codon. Allocation improved over global for 29 and 24 genes.
+Restricting scores to terminal pairs gave gains of +0.00849 and +0.00742.
+Across all pairs, count gains were +0.00010 and −0.00001. Reductions in
+absolute log near/far ratio were +0.00026 [−0.00091, 0.00142] and
++0.00051 [−0.00029, 0.00139].
+
+The mean raw derivatives were −0.00205 and −0.00183, with 30 negative
+values in each panel. The corresponding mean background derivatives
+were −0.00253 and −0.00226. Averaging these diagnostics excludes the
+two development cases in the table. See the [rate experiments](RATES.md)
+and [permutation controls](PERMUTATION.md) for a noncausal explanation.
+The [separate taxon study](../ancestral_taxa/PROTOCOL.md) freezes the
+same coefficients for both orientations to check transfer.

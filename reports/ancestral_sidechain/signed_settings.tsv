@@ -1,0 +1,17 @@
+baseline	method	eligible	negative	zero	positive	full
+codon	global	37	0	37	0	0
+codon	positive	37	0	37	0	0
+codon	raw	37	37	0	0	-4
+codon	swap	37	37	0	0	-1
+codon	centered	37	0	0	37	1
+codon	centered_swap	37	37	0	0	-1
+codon	background	37	37	0	0	-4
+codon	background_swap	37	2	1	34	0.25
+empirical_all	global	37	0	37	0	0
+empirical_all	positive	37	0	37	0	0
+empirical_all	raw	37	37	0	0	-4
+empirical_all	swap	37	37	0	0	-1
+empirical_all	centered	37	0	0	37	1
+empirical_all	centered_swap	37	37	0	0	-1
+empirical_all	background	37	37	0	0	-4
+empirical_all	background_swap	37	35	1	1	-0.5
