@@ -1,0 +1,122 @@
+# Estimating contact-adjusted ωC on a specified set of branches
+
+[estimate.py](estimate.py) is a research command for pairwise `any2spe`.
+It requires the CSUBST source environment, Python 3.11 or newer, Biopython
+and IQ-TREE. The checks here used Python 3.12.15 and Biopython 1.89 with
+CSUBST 1.19.14. It runs the CSUBST CLI in a temporary directory. Ordinary
+`csubst search` behavior and output files are unchanged.
+
+## Example
+
+Run from the repository root. The first 12 PGK tips are a reproducible
+example of input selection. They do not define a biological foreground.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+work=$(mktemp -d)
+cp csubst/dataset/PGK.tree.nwk csubst/dataset/PGK.alignment.fa* "$work/"
+grep '^>' "$work/PGK.alignment.fa" | cut -c2- | head -n 12 > "$work/focal.txt"
+python reports/ancestral_coupling/estimate.py \
+  --alignment_file "$work/PGK.alignment.fa" \
+  --rooted_tree_file "$work/PGK.tree.nwk" \
+  --iqtree_prefix "$work/PGK.alignment.fa" \
+  --structure_file reports/3di_pilot_20260910/references/PGK_2X15_A/reference.pdb \
+  --reference_tip Homo_sapiens_ENSG00000102144 --chain A \
+  --focal "$work/focal.txt" --outdir "$work/example"
+cat "$work/example/contrast.tsv"
+```
+
+The example scores 66 tip pairs after calibration on 210 other tip pairs.
+Run the independent input and numerical checks with the following command.
+
+```sh
+python reports/ancestral_coupling/check_estimate.py --full
+```
+
+This checks both tip names with a precomputed contact table and numerical
+branch IDs with a PDB. It verifies input protection, sparse bands, provenance
+conflicts and bit-identical pair results under the two equivalent calls.
+
+## Inputs
+
+* Supply a coding FASTA alignment and a rooted Newick tree on the same
+  taxa. Use the standard genetic code. Keep the same codon columns in
+  the structure map and the alignment. Invariant columns are retained.
+* Omit `--iqtree_prefix` to fit ECMK07+F+R4 from the alignment. For a
+  single-rate fit, set `--iqtree_model ECMK07+F`. The two CSUBST runs
+  reuse the same reconstruction. An existing prefix needs `.iqtree`,
+  `.log`, `.rate`, `.state` and `.treefile` companions. If present, the
+  CSUBST provenance sidecar is checked. Legacy inputs without it require
+  the user to ensure the fit actually corresponds to the alignment and tree.
+* Use either coordinates or `--contact_file reports/ancestral_neighborhood/PGK.contacts.tsv`
+  with the matching alignment. A tabular input must include one row per
+  contact, with columns `site_a`, `site_b` and `angstrom`. Give 1-based
+  codon indices with `site_a < site_b` and distances in (0, 8] Å. Include
+  local contacts too so the linear and randomized controls can identify
+  mapped sites. Only contacts more than two alignment positions apart
+  enter the spatial feature.
+* Coordinate input supports PDB or mmCIF, including gzip, the first model
+  and one author chain. A global protein alignment maps resolved Cα atoms
+  to the translated reference tip. A low coverage (<80%) or identity
+  (<95%) flag calls for inspection of `mapping.tsv`. No missing coordinates
+  are imputed. The script does not infer interfaces or conformational states.
+* Give one distinct tip name per line in `--focal` and optionally
+  `--background`. Unspecified background means the other eligible tips.
+  To include internal branches, supply both files with CSUBST numerical
+  branch IDs and set `--labels branch_id`. Use IDs from the same analysis.
+  Direct children of the root are ineligible. Each disjoint set needs at
+  least one eligible pair. Mixed pairs between sets are excluded. Sister
+  pairs are included.
+* The default `--n_training nonfocal` trains the N-only site and route
+  model using eligible branches outside the focal set. `background`
+  restricts this to the named background. `internal` uses neither tips
+  nor branches in either set. These modes concern the N-only baseline.
+  The separate mixing coefficients always train on background pairs.
+  The reconstructed tree, event totals and S expectations can depend on
+  the focal tips. The empirical_all reference uses all eligible branches.
+* `--context overlap` uses marginal ancestral amino-acid distributions.
+  `--context joint` uses the shared ancestor and rate category to compute
+  the posterior probability of equality. This can be more expensive.
+* Choose an absent output directory. Inputs are copied to private work
+  space when running CSUBST. The caller's input files are never used as
+  output paths. Verify `run.json` before consuming a result.
+
+## Interpretation
+
+`contrast.tsv` gives pooled ωC, near (Q1) and far (Q4) estimates and their
+ratio for each baseline and adjustment. A positive `abs_log_reduction`
+means that the ratio is closer to one than the unadjusted ratio for the
+**same baseline**. This descriptor does not establish accuracy. For each
+distance band `summary.tsv` gives the four count sums. Each pooled ωC
+is (OCN / ECN) / (OCS / ECS). Ties at quartile boundaries stay in the
+lower band. Zero pooled denominators or empty bands give NA. Any sum
+below one triggers a caution, with all rows retained. Very small fractional
+counts can produce unstable ratios even if many pairs are present.
+
+`pairs.tsv.gz` retains original pair IDs, parent distances, quartiles,
+the fraction of positions supported by all maps and the four counts.
+Its individual ωC values use the CSUBST raw tolerance conventions,
+including possible zeros or infinities. Do not average them to recover
+pooled estimates.
+
+| Field | Meaning |
+| --- | --- |
+| `codon`, `empirical_all` | CSUBST codon model and empirical_all urn. Unadjusted N predictions are checked against their CLI outputs. |
+| `N_moment` | Research urn with N-only site and route training, shared second moment and empirical_all S reference. |
+| `none`, `intercept` | No adjustment, or one constant multiplier matching the background pooled level. |
+| `constant`, `global` | [Bounded extra agreement](PROTOCOL.md) with constant or whole-sequence context. |
+| `contact`, `sequence`, `shuffle` | Cα neighbors, closest linear positions or randomized mapped positions with matching neighborhood size. |
+| `preserved_contact`, `preserved_global` | Rescale the corresponding predictions to preserve the original focal sum of expected N. This leaves their near/far ratio unchanged for a single calibration. |
+
+`coefficients.tsv` records mixing coefficients, clipping or fallback status
+and the background target. A zero coefficient leaves the expected N
+unchanged. The fit assumes unit background pooled ωC when feasible.
+It cannot distinguish a biological excess shared with the background
+from unexplained calibration error. Inspect comparisons with global,
+sequence and shuffled controls before interpreting contact effects.
+
+`branches.tsv` records the eligible IDs and both calibration and training
+sets. `contacts.tsv` and optional `mapping.tsv` make coordinate conversion
+auditable. The last file written is `run.json`, with completion status,
+input and table digests, model, seed, coverage, background totals and
+warnings. The command provides no significance test or site calls.

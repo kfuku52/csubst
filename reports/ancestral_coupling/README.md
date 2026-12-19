@@ -7,6 +7,11 @@ at a site depends on whether the ancestral residues around that site have
 similar amino-acid distributions. See [the protocol](PROTOCOL.md) for the
 equation, assumptions, paired controls and planned comparisons.
 
+[Run a comparison on a focal set](USAGE.md) with a coding alignment,
+a rooted tree and either coordinates or a contact table. The research
+command returns paired estimates under the codon model, empirical_all
+urn and N second-moment baseline. The adjustment is experimental.
+
 ## When the true ancestral states are known
 
 The [positive control](oracle.py) predicts expected counts conditional on

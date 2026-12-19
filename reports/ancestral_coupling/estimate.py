@@ -1,0 +1,349 @@
+"""Experimental pairwise any2spe ωC with a disjoint set of background branches."""
+import argparse
+from contextlib import chdir, redirect_stderr, redirect_stdout
+import hashlib
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+
+from csubst import __version__, ete, parser_iqtree, tree
+from csubst.omega_statistics import _calc_raw_omega, _calc_raw_rate
+from apply_model import adjust, leaf_ids, profiles
+from coupling import agreement
+from reference import read_contacts
+from rescale import preserve
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ancestral_transfer'))
+from fit_panel import MODELS, refit
+from generator import sim
+from prediction import counts
+from calibration import features
+from evaluate import EXT, KEY, arguments
+from prepare import codon_profiles, load, matches, urn_profiles
+
+
+def parser():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--alignment_file', type=Path, required=True, help='Aligned coding FASTA. Standard genetic code.')
+    cli.add_argument('--rooted_tree_file', type=Path, required=True, help='Rooted Newick matching the alignment.')
+    cli.add_argument('--outdir', type=Path, required=True, help='New directory to create.')
+    cli.add_argument('--focal', type=Path, required=True, help='Focal labels, one per line.')
+    cli.add_argument('--background', type=Path, help='One label per line. In tip mode omitted means other eligible tips.')
+    cli.add_argument('--labels', choices=('tip', 'branch_id'), default='tip',
+                     help='How to interpret both group files. Branch IDs require explicit background labels.')
+    options = cli.add_mutually_exclusive_group()
+    options.add_argument('--iqtree_prefix', type=Path, help='Complete IQ-TREE fit prefix, before .iqtree etc.')
+    options.add_argument('--iqtree_model', choices=MODELS, help='Model for a new fit (default ECMK07+F+R4).')
+    structures = cli.add_mutually_exclusive_group(required=True)
+    structures.add_argument('--contact_file', type=Path, help='TSV of site_a, site_b and angstrom for all contacts ≤8 Å.')
+    structures.add_argument('--structure_file', type=Path, help='PDB or mmCIF, optionally gzipped.')
+    cli.add_argument('--chain', default='A')
+    cli.add_argument('--reference_tip', help='FASTA identifier for mapping structure coordinates.')
+    cli.add_argument('--context', choices=['overlap', 'joint'], default='overlap')
+    cli.add_argument('--n_training', choices=['nonfocal', 'background', 'internal'], default='nonfocal',
+                     help='Which eligible branches train the research N-only urn.')
+    cli.add_argument('--seed', type=int, default=892)
+    return cli
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def filenames(args):
+    sources = {k: v for k, v in vars(args).items()
+               if isinstance(v, Path) and k not in ('outdir', 'iqtree_prefix')}
+    if args.iqtree_prefix:
+        for suffix in [*EXT, 'ckp.gz', 'state.csubst-manifest.json']:
+            path = Path(str(args.iqtree_prefix) + '.' + suffix)
+            if suffix in EXT or path.is_file():
+                sources['fit.' + suffix] = path
+    for path in sources.values():
+        if not path.is_file():
+            raise ValueError(f'Missing input file: {path}')
+    return sources
+
+
+def fit_info(report):
+    lines = report.read_text().splitlines()
+    models = [s.split(':', 1)[1].strip() for s in lines if s.startswith('Model of substitution:')]
+    if len(models) != 1:
+        raise ValueError('Expected one codon model in the IQ-TREE report.')
+    return dict(version=lines[0].strip(), model=models[0])
+
+
+def validate_prefit(args, sources):
+    """Honor the optional CSUBST provenance file even with explicit IQ-TREE inputs."""
+    info = fit_info(sources['fit.iqtree'])
+    key = 'fit.state.csubst-manifest.json'
+    if key in sources:
+        with redirect_stdout(io.StringIO()):
+            g = tree.read_treefile(dict(rooted_tree_file=args.rooted_tree_file))
+        expected = parser_iqtree._build_portable_iqtree_manifest_context(
+            args.alignment_file, g['rooted_tree'], info['model'], 1)
+        if json.loads(sources[key].read_text()) != expected:
+            raise ValueError('IQ-TREE provenance conflict. Verify the alignment, rooted tree, model and genetic code.')
+    return {**info, 'mode': 'prefit', 'provenance_checked': key in sources}
+
+
+def search_checked(root, args, sources):
+    try:
+        return search(root, args, sources)
+    except subprocess.CalledProcessError as exc:
+        # Show the underlying failure before deleting the private workspace.
+        logs = [p for p in (root / 'codon.log', root / 'urn.log') if p.is_file()]
+        tail = '\n'.join(logs[0].read_text(errors='replace').splitlines()[-18:]) if logs else ''
+        raise RuntimeError(f'CSUBST search failed (exit {exc.returncode}).\n{tail}') from exc
+
+
+def search(root, args, sources):
+    alignment = root / 'tips.fa'
+    tree = root / 'tree.nwk'
+    shutil.copyfile(args.alignment_file, alignment)
+    shutil.copyfile(args.rooted_tree_file, tree)
+    if not args.iqtree_prefix:
+        return refit(root, SimpleNamespace(tree=tree), args.seed, args.iqtree_model or MODELS[-1])
+    fit = root / 'iqtree'
+    fit.mkdir()
+    for name, path in sources.items():
+        if name.startswith('fit.'):
+            shutil.copyfile(path, fit / name)
+    options = arguments(alignment, tree, fit / 'fit.iqtree')
+    options[options.index('--random_seed')+1] = str(args.seed)
+    for name in ('urn', 'codon'):
+        opts = options.copy()
+        if name == 'codon':
+            opts[opts.index('urn')] = 'codon_model'
+            index = opts.index('--asrv')
+            del opts[index:index+2]
+        sim.run_cli(root, name + '.log', [*opts, '--outdir', name])
+        manifest = json.loads((root / name / 'csubst_search_run.json').read_text())
+        if manifest['status'] != 'complete':
+            raise RuntimeError(f'Incomplete {name} search.')
+    return options
+
+
+def read_labels(path):
+    labels = [v.strip() for v in path.read_text().splitlines() if v.strip()]
+    if len(labels) < 2:
+        raise ValueError(f'At least two labels are required in {path}.')
+    if len(labels) != len(set(labels)):
+        raise ValueError(f'Duplicate label in {path}.')
+    return labels
+
+
+def selected(path, lookup, eligible):
+    labels = read_labels(path)
+    unknown = [v for v in labels if v not in lookup or lookup[v] not in eligible]
+    if unknown:
+        raise ValueError(f'Unknown or ineligible branches in {path}: {unknown[:5]}')
+    return np.sort(np.array([lookup[v] for v in labels], dtype=int))
+
+
+def holdout(root, args, g):
+    eligible = g['_asrv_training_ids']
+    tree = g['tree']
+    tips = leaf_ids(tree)
+    names = {int(ete.get_prop(t, 'numerical_label')): t.name for t in ete.iter_leaves(tree)}
+    lookup = {name: i for i, name in names.items()} if args.labels == 'tip' else {str(i): i for i in eligible}
+    focal = selected(args.focal, lookup, eligible)
+    background = (selected(args.background, lookup, eligible) if args.background else
+                  np.setdiff1d(np.intersect1d(tips, eligible), focal))
+    if args.n_training == 'nonfocal':
+        train = np.setdiff1d(eligible, focal)
+    elif args.n_training == 'background':
+        train = background
+    else:
+        train = np.setdiff1d(eligible, np.r_[tips, focal, background])
+    cb = pd.read_table(root / 'urn/csubst_cb_2.tsv', usecols=KEY).sort_values(KEY)
+    pairs = cb[KEY].to_numpy()
+    use = np.isin(pairs, background).all(axis=1)
+    test = np.isin(pairs, focal).all(axis=1)
+    if not test.any() or not use.any():
+        raise ValueError('Each group must contain at least one eligible CSUBST pair.')
+    if not train.size:
+        raise ValueError('No branches available to estimate the N-only urn.')
+    labels = pd.DataFrame(dict(branch_id=eligible, tip=[names.get(i, '') for i in eligible],
+                               focal=np.isin(eligible, focal), background=np.isin(eligible, background),
+                               n_training=np.isin(eligible, train)))
+    return pairs[use | test], test[use | test], train, labels
+
+
+def omega(n, s, e, es, tol):
+    return _calc_raw_omega(_calc_raw_rate(n, e, tol), _calc_raw_rate(s, es, tol), tol)
+
+
+def summarize(frame):
+    records = []
+    for (baseline, model), data in frame.groupby(['baseline', 'adjustment'], sort=False):
+        for band in range(5):
+            selected = data if not band else data[data.quartile == band]
+            counts = ['OCNany2spe', 'OCSany2spe', 'ECNany2spe', 'ECSany2spe']
+            # Keep a zero denominator undefined. A pooled mean is always computed from the four sums.
+            n, s, e, es = selected[counts].to_numpy().sum(axis=0)
+            finite = np.isfinite([n, s, e, es]).all()
+            pooled = (n / e) / (s / es) if finite and min(s, e, es) > 0. else np.nan
+            records.append(dict(baseline=baseline, adjustment=model, quartile=str(band) if band else 'all',
+                                pairs=len(selected), OCNany2spe=n, OCSany2spe=s, ECNany2spe=e, ECSany2spe=es,
+                                omegaCany2spe=pooled, any_count_below_one=min(n, s, e, es) < 1.))
+    return pd.DataFrame(records)
+
+
+def compare(summary):
+    """Compare pooled quartiles without treating ties or missing denominators as evidence."""
+    result = summary.pivot(index=['baseline', 'adjustment'], columns='quartile', values='omegaCany2spe')
+    result = result[['all', '1', '4']].rename(columns={'all': 'pooled', '1': 'near', '4': 'far'})
+    ok = (result.near > 0) & (result.far > 0) & np.isfinite(result.near) & np.isfinite(result.far)
+    result['near_over_far'] = (result.near / result.far).where(ok)
+    result['log_ratio'] = np.log(result.near_over_far)
+    absolute = result.log_ratio.abs()
+    baseline = absolute.xs('none', level='adjustment')
+    result['abs_log_reduction'] = baseline.reindex(result.index, level='baseline') - absolute
+    return result.reset_index()
+
+
+def cautions(summary):
+    messages = []
+    if (summary.pairs == 0).any():
+        messages.append('Some distance bands are empty. Ties in distance stay in the same band.')
+    if (summary.any_count_below_one & (summary.pairs > 0)).any():
+        messages.append('At least one pooled N or S count is below one. Inspect summary.tsv before interpreting ratios.')
+    if not np.isfinite(summary.omegaCany2spe).all():
+        messages.append('Some pooled estimates are undefined. No pseudocounts were added.')
+    return messages
+
+
+def estimate(root, args, options, edges):
+    g, data, pooled, n = load([*options, '--max_arity', '3'])
+    pairs, test, training, branches = holdout(root, args, g)
+    reference = counts(root, pairs)
+    observed = g['_endpoint_tensors']['N'].project('any2spe').toarray()
+
+    def reshape(matrix):
+        return matrix.reshape(len(n), -1, n.shape[1]).transpose(0, 2, 1)
+
+    y = matches(reshape(observed), pairs)
+    np.testing.assert_allclose(y.sum(axis=1), reference['obs_n'], rtol=1.e-9, atol=1.e-12)
+    if args.context == 'joint':
+        from joint_context import conditional_agreement
+        maps = conditional_agreement(g, data, pairs, edges)
+    else:
+        maps = agreement(features(data.aa_parent[data.aa_rows], pairs, edges))
+    out = pd.DataFrame(pairs[test], columns=KEY)
+    out['dist_bl'] = reference['distance'][test]
+    out['quartile'] = 1 + np.searchsorted(out.dist_bl.quantile([.25, .5, .75]).to_numpy(), out.dist_bl)
+    out['OCNany2spe'] = reference['obs_n'][test]
+    out['OCSany2spe'] = reference['obs_s'][test]
+    out['supported_fraction'] = maps['constant'][test].mean(axis=1)
+    estimates, coefficients = [], []
+    diagnostics = dict(training_pairs=int((~test).sum()), focal_pairs=int(test.sum()),
+                       n_training_branches=len(training), float_tolerance=float(g['float_tol']),
+                       background_ocn=float(reference['obs_n'][~test].sum()),
+                       background_ocs=float(reference['obs_s'][~test].sum()))
+    for label in ['codon', 'empirical_all', 'N_moment']:
+        factor = None
+        if label == 'codon':
+            u = reshape(codon_profiles([*options, '--max_arity', '3'], root))
+        elif label == 'empirical_all':
+            u = urn_profiles(g, data, g['_asrv_training_ids'], pooled.n_rate)
+        else:
+            u, factor, weight = profiles(g, data, n, training)
+            diagnostics['n_rate_weight'] = float(weight)
+        syn = reference['codon_ecs' if label == 'codon' else 'ecs']
+        values, _, fit = adjust(label, u, factor, pairs, y, reference['obs_s'], syn, maps, ~test, test)
+        coefficients.extend(fit)
+        if label != 'N_moment':
+            np.testing.assert_allclose(values[label], reference[label][test], rtol=1.e-9, atol=1.e-12)
+        for name in ('contact', 'global'):
+            values[label + ':preserved_' + name] = preserve(
+                values[label], values[label + ':' + name], np.zeros(test.sum(), dtype=int))
+        for key, e in values.items():
+            method = key.split(':', 1)[-1] if ':' in key else 'none'
+            result = out.copy()
+            result['baseline'] = label
+            result['adjustment'] = method
+            result['ECNany2spe'] = e
+            result['ECSany2spe'] = syn[test]
+            result['omegaCany2spe'] = omega(result.OCNany2spe, result.OCSany2spe, e, syn[test], g['float_tol'])
+            estimates.append(result)
+    return pd.concat(estimates, ignore_index=True), pd.DataFrame(coefficients), branches, diagnostics
+
+
+def run(args):
+    if args.outdir.exists() or args.outdir.is_symlink():
+        raise FileExistsError(f'Choose a new output directory: {args.outdir}')
+    if args.labels == 'branch_id' and not args.background:
+        raise ValueError('Branch IDs require an explicit --background file.')
+    if args.structure_file is not None and not args.reference_tip:
+        raise ValueError('Coordinate mapping requires --reference_tip.')
+    if args.contact_file is not None and args.reference_tip:
+        raise ValueError('Supply --reference_tip only when mapping a structure.')
+    if args.seed < 1:
+        raise ValueError('Use a positive seed.')
+    sources = filenames(args)
+    inputs = {key: digest(path) for key, path in sources.items()}
+    focal = read_labels(args.focal)
+    if args.background and set(focal).intersection(read_labels(args.background)):
+        raise ValueError('The focal and background branches overlap.')
+    fit = validate_prefit(args, sources) if args.iqtree_prefix else None
+    edges, mapping, diagnostics = read_contacts(args)
+    # Resolve before changing directories for CSUBST's disposable projection context.
+    args.focal = args.focal.resolve()
+    if args.background:
+        args.background = args.background.resolve()
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        options = search_checked(root, args, sources)
+        if fit is None:
+            report, = (root / 'iqtree').glob('*.iqtree')
+            fit = {**fit_info(report), 'mode': 'new'}
+        (root / 'projection').mkdir()
+        with chdir(root / 'projection'), (root / 'projection.log').open('w') as log, \
+                redirect_stdout(log), redirect_stderr(log):
+            result, coefs, branches, analysis = estimate(root, args, options, edges)
+        if inputs != {key: digest(path) for key, path in sources.items()}:
+            raise ValueError('An input changed during estimation.')
+        summary = summarize(result)
+        tables = {'pairs.tsv.gz': result, 'summary.tsv': summary, 'contrast.tsv': compare(summary),
+                  'coefficients.tsv': coefs,
+                  'branches.tsv': branches, 'contacts.tsv': edges}
+        if mapping is not None:
+            tables['mapping.tsv'] = mapping
+        ready = root / 'output'
+        ready.mkdir()
+        for name, table in tables.items():
+            compression = {'method': 'gzip', 'mtime': 0} if name.endswith('.gz') else None
+            table.to_csv(ready / name, sep='\t', index=False, na_rep='NA', float_format='%.17g',
+                         compression=compression)
+        files = {name: digest(ready / name) for name in tables}
+        info = dict(status='complete', csubst=__version__, seed=args.seed, context=args.context,
+                    inputs=inputs, outputs=files, labels=args.labels, n_training=args.n_training,
+                    structure=diagnostics, warnings=cautions(summary), iqtree=fit, genetic_code=1, **analysis)
+        manifest_text = json.dumps(info, indent=2, allow_nan=False) + '\n'
+        args.outdir.mkdir(parents=True, exist_ok=False)
+        for name in tables:
+            with (ready / name).open('rb') as src, (args.outdir / name).open('xb') as dst:
+                shutil.copyfileobj(src, dst)
+        with (args.outdir / 'run.json').open('x') as manifest:
+            manifest.write(manifest_text)
+    return info
+
+
+if __name__ == '__main__':
+    cmd = parser()
+    try:
+        status = run(cmd.parse_args())
+    except (ValueError, OSError, RuntimeError) as exc:
+        cmd.error(str(exc))
+    for message in status['structure']['warnings'] + status['warnings']:
+        print('Warning:', message, file=sys.stderr)
+    print('Scored', status['focal_pairs'], 'focal pairs using', status['training_pairs'], 'background pairs.')
