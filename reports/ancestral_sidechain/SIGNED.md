@@ -59,3 +59,22 @@ zero and the exact conditional standard deviation is √sum(c²). This
 describes the spread of the orientation control given these data. The
 randomized maps do not preserve a physical protein geometry or define a
 biological sampling distribution. Report no P values for this comparison.
+
+## Development results and a further control
+
+On [the two examples](signed_development.tsv), removing the usual local
+divergence at each site largely eliminated the negative direction. The
+ordinary urn derivative changed from −0.00415 to +0.00102 in PEPC and
+from −0.01218 to −0.00051 in PGK. The codon derivatives changed from
+−0.00786 to +0.00202 and from −0.01166 to −0.00045. For comparison, the
+conditional SD of the centered orientation control was 0.00105–0.00108
+in PEPC and 0.00262–0.00263 in PGK.
+
+Add a diagnostic before inspecting the signed or aggregate transfer
+results on the 37 proteins. Apply only the **site mean from the other
+clades**, with the same signed grid. Use zero when either the background
+or focal pair has no support. Compare to the baseline, the corresponding
+orientation control, and the uncentered predictor. The mean and centered
+predictors sum to the uncentered predictor wherever both have support.
+Only the latter two change with the focal pair's local divergence.
+The background mean can still change between clade holdouts.
