@@ -51,7 +51,7 @@ def residuals(predictions, y):
     return np.stack(result)
 
 
-def oriented(tv, valid, xyz, group, residual, *, retained=None):
+def oriented(tv, valid, xyz, group, residual, *, retained=None, support=None):
     """Each random orientation is shared by all pairs at a fixed center and offset."""
     index, train = folds(group)
     rng = np.random.default_rng(73129)
@@ -70,6 +70,8 @@ def oriented(tv, valid, xyz, group, residual, *, retained=None):
         a = np.exp(-.5 * (distances[i, left] / 8.)**2)
         b = np.exp(-.5 * (distances[i, right] / 8.)**2)
         ok = eligible[left] & eligible[right] & eligible[i]
+        if support is not None:
+            support[:, i] = ok.any(axis=0)
         denominator = 1. + (a + b) @ ok
         diff = divergence[right] - divergence[left]
         diff[~ok] = 0.

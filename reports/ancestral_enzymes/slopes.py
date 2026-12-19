@@ -79,7 +79,7 @@ def fit_models(y, e, x):
             yield scheme + '_' + term, keys, model
 
 
-def trial(frame, allowed, base, y, x, label, slopes):
+def trial(frame, allowed, base, y, x, label, slopes, *, global_sites=None):
     groups = frame[['fold_a', 'fold_b']].to_numpy()
     ids = frame[KEY].to_numpy()
     rows = []
@@ -93,6 +93,8 @@ def trial(frame, allowed, base, y, x, label, slopes):
         for name, keys, fit in fit_models(y[train], base[train], maps):
             terms = [x[k][test] for k in keys]
             pred = original * fit.factors(terms)
+            if name == 'global' and global_sites is not None:
+                global_sites[test] = pred
             prefix = label + ':' + name
             values[prefix] = pred.sum(axis=1)
             values[prefix + ':allocation'] = allocation_gain(observed, original, pred)
