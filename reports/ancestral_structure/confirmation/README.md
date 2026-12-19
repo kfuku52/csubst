@@ -52,3 +52,33 @@ with supporting N prediction, improvement over the sequence controls
 and preservation of known signals. Site allocation answers a separate
 question and cannot support changing pair totals by itself. Report
 this panel separately from earlier results, irrespective of direction.
+
+## Sample and reproduction
+
+The [plan](#sampling) was recorded at c12ce9e. Discovery reproduced the
+first 295 decisions byte for byte. Among the [next 87](screen.tsv),
+13 had no exact transcript, 20 had too few taxa and six were redundant
+at 40% identity. Of the [remaining 48](manifest.tsv), 40 lacked eligible
+coordinates. The eight retained proteins have 40–60 tips and 205–475
+codons each. Of 2,377 sites, 2,203 had coordinates. The maps contain
+6,275 contacts. Mapped identity was at least 98% and X-ray resolution
+ranged from 1.8 to 3.35 Å. Repeating selection from the frozen
+identifiers reproduced all eight alignments, trees and contact maps.
+
+Use the [original input caches](../../ancestral_replication/README.md#recreating-the-sample)
+and [software environment](../validation/README.md#reproduction).
+The runs used CSUBST 1.19.14 at b058daa, IQ-TREE 3.1.4 and Python
+3.12.15 on macOS arm64. The default reads the fixed coordinates and
+transcript choices. Add `--discover` and choose a separate output
+directory to repeat screening from the original UniProtKB table.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_replication
+python "$d/select_proteins.py" "$work/raw" "$work/replica-raw" "$work/confirmation-panel" --confirmation
+python "$d/check_selection.py" "$work/confirmation-panel" --confirmation
+python reports/ancestral_taxa/refit_taxa.py "$work/confirmation-panel" \
+    "$work/confirmation-fits" --confirmation --jobs 2
+python reports/ancestral_enzymes/fit_quality.py "$work/confirmation-fits" \
+    "$work/confirmation-safe" --panel confirmation --safe-refit "$work/confirmation-panel"
+```

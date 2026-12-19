@@ -102,13 +102,14 @@ def main():
     parser.add_argument('fits', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--panel', choices=['enzymes', 'taxa', 'replication', 'outside', 'validation',
-                                            'validation_outside'],
+                                            'validation_outside', 'confirmation'],
                         default='enzymes', help='Use validation for the next sample of 35 mammalian proteins.')
     parser.add_argument('--safe-refit', type=Path, metavar='SOURCE', help='Original panel folders for safe refits.')
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir()
     directory = {'outside': 'ancestral_replication/nonmammals',
+                 'confirmation': 'ancestral_structure/confirmation',
                  'validation_outside': 'ancestral_structure/validation/nonmammals',
                  'validation': 'ancestral_structure/validation'}.get(args.panel, 'ancestral_' + args.panel)
     panel = pd.read_table(HERE.parent / directory / 'manifest.tsv')

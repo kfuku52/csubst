@@ -18,6 +18,8 @@ QUERY = '(organism_id:9606) AND (reviewed:true) AND (length:[200 TO 500]) AND (d
 FIELDS = 'accession,gene_primary,id,length,xref_pdb,sequence'
 COUNT = 96
 VALIDATION = HERE.parent / 'ancestral_structure' / 'validation'
+CONFIRMATION = VALIDATION.parent / 'confirmation'
+FINAL_COUNT = 48
 UNIPROT_SHA = '2ef65f603177871c094729187024ea45cb03a1fffc6ee16c739aa1c3f40ce3ab'
 
 
@@ -89,30 +91,46 @@ def screen(items, hits, original, tree, *, count=COUNT):
     raise ValueError('Insufficient eligible sequences.')
 
 
-def continuation(current):
+def continuation(current, previous=(HERE,)):
     """Keep all earlier candidates in the identity screen, then verify and remove the prefix."""
-    prefix = (HERE / 'screen.tsv').read_bytes()
-    n = len(prefix.splitlines()) - 1
-    text = current.iloc[:n].to_csv(sep='\t', index=False, float_format='%.10g', na_rep='NA')
-    if text.encode() != prefix:
-        raise ValueError('Earlier screen did not reproduce.')
-    return current.iloc[n:].copy()
+    offset = 0
+    for folder in previous:
+        prefix = (folder / 'screen.tsv').read_bytes()
+        n = len(prefix.splitlines()) - 1
+        text = current.iloc[offset:offset+n].to_csv(sep='\t', index=False, float_format='%.10g', na_rep='NA')
+        if text.encode() != prefix:
+            raise ValueError('Earlier screen did not reproduce.')
+        offset += n
+    return current.iloc[offset:].copy()
 
 
-def prepare(cache, raw, out, discover, *, next_sample=False):
+def design(next_sample=False, confirmation=False):
+    if next_sample and confirmation:
+        raise ValueError('Select one sample.')
+    if confirmation:
+        return CONFIRMATION, FINAL_COUNT, (HERE, VALIDATION)
+    return (VALIDATION, COUNT, (HERE,)) if next_sample else (HERE, COUNT, ())
+
+
+def sample_options(parser):
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument('--next-sample', action='store_true', help='Use candidates 97–192 from the same screen.')
+    choice.add_argument('--confirmation', action='store_true', help='Use the reserved candidates 193–240.')
+
+
+def prepare(cache, raw, out, discover, *, next_sample=False, confirmation=False):
+    registry, count, previous = design(next_sample, confirmation)
     out.mkdir()
-    registry = VALIDATION if next_sample else HERE
     tree = ete.PhyloNode(fetch(UCSC + 'hg38.100way.nh', cache / 'hg38.100way.nh', digest=TREE_SHA), format=1)
     fasta = fetch(UCSC + SOURCE, cache / 'canonical.fa.gz', digest=ALIGNMENT_SHA)
     if discover:
         original, items = proteins(cache, raw)
-        if next_sample and hashlib.sha256((raw / 'uniprot.tsv').read_bytes()).hexdigest() != UNIPROT_SHA:
+        if previous and hashlib.sha256((raw / 'uniprot.tsv').read_bytes()).hexdigest() != UNIPROT_SHA:
             raise ValueError('The extended screen requires the same source release.')
         hits = records(fasta, items.set_index('gene').protein_sha256.to_dict())
         print(len(hits), 'exact transcript matches.', flush=True)
-        selected = screen(items, hits, original, tree, count=2 * COUNT if next_sample else COUNT)
-        if next_sample:
-            selected = continuation(selected)
+        selected = screen(items, hits, original, tree, count=len(previous) * COUNT + count)
+        selected = continuation(selected, previous)
         selected.to_csv(out / 'screen.tsv', sep='\t', index=False, float_format='%.10g', na_rep='NA')
         panel = selected[selected.status == 'candidate']
         locked = {}
@@ -120,7 +138,7 @@ def prepare(cache, raw, out, discover, *, next_sample=False):
         panel = pd.read_table(registry / 'manifest.tsv', dtype=str, keep_default_na=False)
         locked = panel.set_index('gene').to_dict('index')
         hits = records(fasta, panel.set_index('gene').protein_sha256.to_dict())
-    if len(panel) != COUNT or not panel.gene.is_unique or not panel.gene.str.fullmatch('[a-zA-Z0-9-]+').all():
+    if len(panel) != count or not panel.gene.is_unique or not panel.gene.str.fullmatch('[a-zA-Z0-9-]+').all():
         raise ValueError('Invalid candidate set.')
     rows = []
     for i, item in enumerate(panel.itertuples(), 1):
@@ -156,7 +174,7 @@ if __name__ == '__main__':
     parser.add_argument('raw', type=Path, help='Cache for the additional references')
     parser.add_argument('out', type=Path)
     parser.add_argument('--discover', action='store_true', help='Discover new identifiers in place of locked inputs')
-    parser.add_argument('--next-sample', action='store_true', help='Use candidates 97–192 from the same screen.')
+    sample_options(parser)
     args = parser.parse_args()
     prepare(args.cache.resolve(), args.raw.resolve(), args.out.resolve(), args.discover,
-            next_sample=args.next_sample)
+            next_sample=args.next_sample, confirmation=args.confirmation)

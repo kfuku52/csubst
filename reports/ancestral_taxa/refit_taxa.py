@@ -14,8 +14,8 @@ HERE = Path(__file__).resolve().parent
 
 
 def refit(source, out, jobs, resume, *, replication=False, nonmammal_replication=False, next_sample=False,
-          nonmammal_validation=False):
-    if sum((replication, nonmammal_replication, next_sample, nonmammal_validation)) > 1:
+          nonmammal_validation=False, confirmation=False):
+    if sum((replication, nonmammal_replication, next_sample, nonmammal_validation, confirmation)) > 1:
         raise ValueError('Select one input panel.')
     additional = HERE.parent / 'ancestral_replication'
     registry = additional if replication else HERE
@@ -24,6 +24,8 @@ def refit(source, out, jobs, resume, *, replication=False, nonmammal_replication
     validation = HERE.parent / 'ancestral_structure' / 'validation'
     if next_sample or nonmammal_validation:
         registry = validation / 'nonmammals' if nonmammal_validation else validation
+    if confirmation:
+        registry = validation.parent / 'confirmation'
     if (registry / 'manifest.tsv').read_bytes() != (source / 'manifest.tsv').read_bytes():
         raise ValueError('Expected the fixed sample.')
     manifest = pd.read_table(source / 'manifest.tsv')
@@ -44,6 +46,9 @@ def refit(source, out, jobs, resume, *, replication=False, nonmammal_replication
     if nonmammal_validation:
         first = 647101
         order = pd.read_table(validation / 'manifest.tsv').gene
+    if confirmation:
+        first = 747101
+        order = manifest.gene
     fit(source, out, None, 'ECMK07+F+R4', resume, jobs, first_seed=first, seed_order=order)
     records = [quality(out / row.gene, row) for row in selected.itertuples()]
     table = pd.DataFrame(records)
@@ -62,9 +67,10 @@ if __name__ == '__main__':
     panel.add_argument('--nonmammal-replication', action='store_true',
                        help='Use the nonmammalian sequences of the separate sample of proteins.')
     panel.add_argument('--next-sample', action='store_true', help='Use the next 96 screened mammalian proteins.')
+    panel.add_argument('--confirmation', action='store_true', help='Use the final 48 mammalian candidates.')
     panel.add_argument('--nonmammal-validation', action='store_true',
                        help='Use the nonmammalian sequences of the validation sample.')
     args = parser.parse_args()
     refit(args.source.resolve(), args.out.resolve(), args.jobs, args.resume, replication=args.replication,
           nonmammal_replication=args.nonmammal_replication, next_sample=args.next_sample,
-          nonmammal_validation=args.nonmammal_validation)
+          nonmammal_validation=args.nonmammal_validation, confirmation=args.confirmation)
