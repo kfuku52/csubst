@@ -103,11 +103,9 @@ def records(alignment, references):
     return hits
 
 
-def quality_control(tree, protein, rows):
-    mammals, = [node for node in tree.traverse() if len(ete.get_leaf_names(node)) == 62
-                and 'hg38' in ete.get_leaf_names(node)]
+def select_sequences(species_names, protein, rows):
     seqs = {}
-    for species in ete.get_leaf_names(mammals):
+    for species in species_names:
         seq = rows[species][:3 * len(protein)]
         if len(seq) != 3 * len(protein):
             raise ValueError('Inconsistent sequence length.')
@@ -119,6 +117,13 @@ def quality_control(tree, protein, rows):
         if matches < .75 * valid:
             continue
         seqs[species] = ''.join('---' if a == 'X' else seq[3*i:3*i+3] for i, a in enumerate(aa))
+    return seqs
+
+
+def quality_control(tree, protein, rows):
+    mammals, = [node for node in tree.traverse() if len(ete.get_leaf_names(node)) == 62
+                and 'hg38' in ete.get_leaf_names(node)]
+    seqs = select_sequences(ete.get_leaf_names(mammals), protein, rows)
     assert translate(seqs['hg38']) == protein
     return seqs
 

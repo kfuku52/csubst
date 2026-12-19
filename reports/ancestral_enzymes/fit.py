@@ -35,7 +35,7 @@ def fit_one(source, work, model, seed):
     print('Verified', source.name, len(cb), 'pairs', flush=True)
 
 
-def fit(source, work, name, model, resume, jobs):
+def fit(source, work, name, model, resume, jobs, *, first_seed=147101):
     if name:
         selected = [name]
     else:
@@ -45,7 +45,7 @@ def fit(source, work, name, model, resume, jobs):
     work.mkdir(exist_ok=resume)
     queue = []
     for gene in selected:
-        seed = 147101 + genes.index(gene)
+        seed = first_seed + genes.index(gene)
         done = work / gene / 'complete'
         if resume and done.is_file():
             if done.read_text() != f'{model}\t{seed}\n':
