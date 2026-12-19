@@ -81,3 +81,35 @@ only for small pilots to inspect the full CLI and IQ-TREE artifacts. Use
 are kept after fitting. Failed fits retain their work directory for diagnosis.
 The runner checks settings, software versions and a digest of source inputs
 before resuming. IQ-TREE and CSUBST each use a single thread per worker.
+
+## Evaluate the panel
+
+```sh
+python reports/ancestral_transfer/check_score.py
+python reports/ancestral_transfer/panel_score.py "$work/main" "$work/summary"
+```
+
+[panel_score.py](panel_score.py) sums the four counts within each fitted
+distance quartile and over all focal pairs. It computes bias, mean absolute
+error (MAE) and root mean squared error per replicate on the natural log
+scale. The contrast is log ωC in Q1 minus log ωC in Q4. A negative change
+in MAE favors the candidate over N with the second moment. Undefined logs
+are counted, with paired comparisons restricted to blocks where both
+estimates exist. No pseudocounts or minimum-count thresholds are used.
+The generating-distance analysis uses the same fits with different bins.
+
+An intercept multiplies the expected N counts by the pooled ωC on background
+pairs under the unadjusted N second-moment model. It cannot change the
+within-alignment log contrast. The `scaled_` variants apply this same
+intercept to the fitted decay. For `true_endpoints` use realized endpoint
+counts and exact expectations. For `true_expectations` use reconstructed
+counts and exact expectations. Both are simulation diagnostics.
+
+Pooled comparisons sum counts across independent alignments before taking
+ratios. Each of 5,000 bootstrap draws resamples seeds with replacement, with
+identical weights across arms and methods within a protein. The shift is the
+difference of the two pooled log estimates. Level recovery is the ratio
+of the two excesses, (exp(estimated shift) − 1) / (exp(target shift) − 1),
+when there is a positive excess to recover. It is a paired contrast, which
+can look accurate in the presence of a common scale bias. The scripts
+also record all four quartiles and per-replicate slopes and diagnostics.
