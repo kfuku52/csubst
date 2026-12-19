@@ -17,31 +17,37 @@ LOSS = ['abs_log_ratio', 'profile_rms', 'rank_absolute', 'path_absolute', 'rank_
 METRICS = [*LOSS, 'count_gain', 'odds_gain', 'allocation_gain']
 
 
-def describe(original, estimates, panel, gene):
+def profiles(original, label, base, estimates):
     distance = original['dist_bl']
     band = np.searchsorted(np.quantile(distance, [.25, .5, .75]), distance)
     order = axes(distance)
     data = pd.DataFrame({k: original[k] for k in COLUMNS})
+    data[label] = base
+    syn = original['codon_ECS' if label == 'codon' else 'ECSany2spe']
+    for model, (value, allocation) in estimates.items():
+        data[label + ':value'] = value
+        data[label + ':value:allocation'] = allocation
+        stats = score(data, band, label, 'value')
+        stats['model'] = model
+        q = np.array([stats[key] for key in BANDS])
+        stats['profile_rms'] = np.std(np.log(q, where=q > 0., out=np.full_like(q, np.nan)))
+        for axis, x in order.items():
+            result = offset_fit(x, original['OCNany2spe'], original['OCSany2spe'], value, syn)
+            for key in ['status', 'slope', 'absolute', 'gain']:
+                stats[axis + '_' + key] = result[key]
+        yield stats
+
+
+def describe(original, estimates, panel, gene):
     for label in BASES:
-        data[label] = estimates[label][0]
-        syn = original['codon_ECS' if label == 'codon' else 'ECSany2spe']
-        for k, model in enumerate(MODELS):
-            value = estimates[label][k]
-            data[label + ':value'] = value
-            data[label + ':value:allocation'] = estimates[label + '/location'][k]
-            stats = score(data, band, label, 'value')
-            q = np.array([stats[key] for key in BANDS])
-            stats['profile_rms'] = np.std(np.log(q, where=q > 0., out=np.full_like(q, np.nan)))
-            for axis, x in order.items():
-                result = offset_fit(x, original['OCNany2spe'], original['OCSany2spe'], value, syn)
-                for key in ['status', 'slope', 'absolute', 'gain']:
-                    stats[axis + '_' + key] = result[key]
+        values = {name: (estimates[label][i], estimates[label + '/location'][i]) for i, name in enumerate(MODELS)}
+        for k, stats in enumerate(profiles(original, label, estimates[label][0], values)):
             strength, local = estimates[label + '/slopes'][k].T
             ok = strength > 0.
-            fraction = np.mean(local[ok] / strength[ok]) if ok.any() and model in SWAPS else np.nan
+            fraction = np.mean(local[ok] / strength[ok]) if ok.any() and stats['model'] in SWAPS else np.nan
             yield dict(panel=panel, dataset=gene, **stats, folds=len(strength), zero_slope=(~ok).sum(),
                        positive_replacement=(local > 0.).sum(), mean_slope=strength.mean(),
-                       mean_replacement=local.mean(), fraction=fraction) | {'model': model}
+                       mean_replacement=local.mean(), fraction=fraction)
 
 
 def evaluate(panel, table, expected, bands, genes):

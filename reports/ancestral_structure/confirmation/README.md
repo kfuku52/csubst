@@ -82,3 +82,37 @@ python reports/ancestral_taxa/refit_taxa.py "$work/confirmation-panel" \
 python reports/ancestral_enzymes/fit_quality.py "$work/confirmation-fits" \
     "$work/confirmation-safe" --panel confirmation --safe-refit "$work/confirmation-panel"
 ```
+
+## Checks and scoring
+
+The combined predictor reproduced the previous split membership and
+pair means for every method, the class-specific site scores, the raw
+quartile totals and the conditional site scores. This check used
+ALDOA (4,806 pairs), FNTB (4,050) and ACADS (3,818) from three earlier
+panels, with 44 profiles per protein across the two baselines. Run it
+with the [distance](../CONTINUOUS.md) and [class](../CLASSES.md)
+intermediate files under `$work/distance-PANEL` and `$work/classes/PANEL`.
+The new panel itself needs only the audited fits and the weights in
+the repository. All results use the same ancestral states and branch
+splits across comparisons within a protein.
+
+```sh
+d=reports/ancestral_structure
+python "$d/confirm_predictions.py" "$work/enzymes-primary" "$work/check-ALDOA" \
+    --check enzymes ALDOA --previous "$work"
+python "$d/confirm_predictions.py" "$work/replica-fits" "$work/check-FNTB" \
+    --check replication FNTB --previous "$work"
+python "$d/confirm_predictions.py" "$work/validation-fits" "$work/check-ACADS" \
+    --check validation ACADS --previous "$work"
+out="$work/confirmation-results"
+python "$d/confirm_predictions.py" "$work/confirmation-fits" "$out"
+python "$d/evaluate_confirmation.py" "$out" "$out/effects.tsv"
+python "$d/check_additional_tables.py" --confirmation "$out"
+```
+
+`pair` records include the scores of the fitted profiles as well as
+distance summaries. The `site_*` proposals in those records can change
+individual pair totals. The separate `conditional` comparisons hold
+each raw total fixed and change only its distribution over sites.
+Gains in the summary are positive for smaller distance losses or
+higher prediction scores. Undefined comparisons are counted separately.
