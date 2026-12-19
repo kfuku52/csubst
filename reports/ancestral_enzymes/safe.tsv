@@ -1,0 +1,3 @@
+gene	likelihood_delta	length_delta	nonfinite	warning_lines	before_score	max_abs_change_dist_bl	max_abs_change_OCNany2spe	max_abs_change_OCSany2spe	max_abs_change_ECNany2spe	max_abs_change_ECSany2spe	max_abs_change_codon	max_abs_change_codon_ECS
+FBP1	0	0	19604	58	0	0	0	0	0	0	0	0
+SUCLG1	0	0	18338	53	0	0	0	0	0	0	0	0
