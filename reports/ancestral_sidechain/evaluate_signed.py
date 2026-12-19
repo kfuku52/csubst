@@ -10,7 +10,8 @@ from evaluate_transfer import MEASURES, choices, extract, frequencies, reduction
 
 METHODS = ['global', 'positive', *TERMS]
 COMPARISONS = [('centered', 'centered_swap'), ('centered', 'global'), ('centered', 'raw'),
-               ('raw', 'swap'), ('raw', 'global'), ('raw', 'positive'), ('positive', 'global')]
+               ('raw', 'swap'), ('raw', 'global'), ('raw', 'positive'), ('positive', 'global'),
+               ('background', 'global'), ('background', 'background_swap'), ('background', 'raw')]
 
 
 def parameters(method):
@@ -78,7 +79,7 @@ def read(root, genes):
         slopes = pd.read_table(root / (name + '.slopes.tsv'))
         if (set(frame.dataset) != {name} or len(frame) != 2 * len(BASES) * len(SIGNED) * len(TERMS) or
                 frame.duplicated(['subset', 'baseline', 'term', 'gamma']).any() or
-                len(slopes) != 2 * len(BASES) or set(slopes.dataset) != {name}):
+                len(slopes) != len(TERMS) // 2 * len(BASES) or set(slopes.dataset) != {name}):
             raise ValueError(f'Unexpected panel data for {name}')
         for _, group in frame[frame.subset == 'all'].groupby('baseline'):
             np.testing.assert_allclose(group.expected_n, group.expected_n.iloc[0], rtol=1.e-11)

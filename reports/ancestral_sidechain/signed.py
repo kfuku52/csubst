@@ -11,7 +11,7 @@ from scipy.spatial.distance import cdist
 from allocation_bounds import enclosure
 from smooth import BASES, GRID, REPORTS, background, coordinates, curves
 
-TERMS = ('raw', 'swap', 'centered', 'centered_swap')
+TERMS = ('raw', 'swap', 'centered', 'centered_swap', 'background', 'background_swap')
 SIGNED = (0., *[sign * t for t in GRID[1:] for sign in (1., -1.)])
 
 
@@ -32,8 +32,8 @@ def center(z, residual, valid, index, train):
     mean = inverse * (train @ sums(z * valid[:, None]))
     centered = (z - mean[index]) * keep
     masked = residual * keep
-    adjusted = masked - valid[:, None] * (train.T @ (inverse * sums(masked)))[index]
-    return centered, adjusted
+    mean_dual = valid[:, None] * (train.T @ (inverse * sums(masked)))[index]
+    return centered, masked - mean_dual, mean[index] * keep, mean_dual
 
 
 def residuals(predictions, y):
@@ -59,7 +59,7 @@ def oriented(tv, valid, xyz, group, residual, *, retained=None):
     distances = cdist(xyz, xyz)
     divergence, eligible = np.ascontiguousarray(tv.T), np.ascontiguousarray(valid.T)
     result = np.zeros((len(TERMS), tv.shape[1], len(tv)))
-    stats = np.zeros((3, 2 * len(BASES)))
+    stats = np.zeros((3, len(TERMS) // 2 * len(BASES)))
     for i in np.flatnonzero(mapped):
         lag = np.arange(3, min(i + 1, tv.shape[1] - i))
         lag = lag[mapped[i - lag] & mapped[i + lag]]
@@ -75,9 +75,10 @@ def oriented(tv, valid, xyz, group, residual, *, retained=None):
         diff[~ok] = 0.
         z = (diff.T @ np.column_stack([a - b, flips * (a - b)])) / denominator[:, None]
         r = residual[:, :, i].T
-        centered, adjoint = center(z, r, ok.any(axis=0), index, train)
-        result[:, i] = np.column_stack([z, centered]).T
-        contribution = (a - b)[:, None] * (diff @ (np.column_stack([r, adjoint]) / denominator[:, None]))
+        centered, adjoint, mean, mean_dual = center(z, r, ok.any(axis=0), index, train)
+        result[:, i] = np.column_stack([z, centered, mean]).T
+        responses = np.column_stack([r, adjoint, mean_dual])
+        contribution = (a - b)[:, None] * (diff @ (responses / denominator[:, None]))
         stats[0] += contribution.sum(axis=0)
         stats[1] += flips @ contribution
         stats[2] += (contribution**2).sum(axis=0)
@@ -86,7 +87,7 @@ def oriented(tv, valid, xyz, group, residual, *, retained=None):
     stats[2] = np.sqrt(stats[2])
     effects = {k: v.T for k, v in zip(TERMS, result, strict=True)}
     diagnostics = []
-    for j, key in enumerate(['raw', 'centered']):
+    for j, key in enumerate(TERMS[::2]):
         for shift in [0, 1]:
             direct = np.einsum('gpi,pi->g', residual, result[2*j+shift].T)
             np.testing.assert_allclose(direct, stats[shift, j*len(BASES):(j+1)*len(BASES)], atol=1.e-12, rtol=1.e-10)
@@ -118,7 +119,7 @@ def compare(table, previous, diagnostics):
         gains = sample[sample.term == row['term']].set_index('gamma').allocation_gain
         if not np.isfinite(gains).all():
             row.update(slope=np.nan, swapped=np.nan, orientation_sd=np.nan)
-        elif row['term'] == 'raw':
+        elif row['term'] != 'centered':
             bound = enclosure(gains.loc[list(GRID)].to_numpy())
             assert bound['slope_low'] - 1.e-11 <= row['slope'] <= bound['slope_high'] + 1.e-11
 

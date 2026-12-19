@@ -14,15 +14,20 @@ def centering():
     index, train = folds(group)
     z, r = rng.normal(size=(2, len(group), 2))
     for valid in [rng.random(len(group)) > .25, np.zeros(len(group), dtype=bool), group[:, 0] == 0]:
-        observed, dual = center(z, r, valid, index, train)
+        observed, dual, mean, mean_dual = center(z, r, valid, index, train)
         direct = np.zeros((len(group), len(group)))
+        background_map = np.zeros_like(direct)
         for i, job in enumerate(group):
             background = valid & ~np.isin(group, job).any(axis=1)
             if valid[i] and background.any():
                 direct[i, i] = 1.
                 direct[i, background] = -1. / background.sum()
+                background_map[i, background] = 1. / background.sum()
         np.testing.assert_allclose(observed, direct @ z, atol=1.e-14)
         np.testing.assert_allclose(dual, direct.T @ r, atol=1.e-14)
+        np.testing.assert_allclose(mean, background_map @ z, atol=1.e-14)
+        np.testing.assert_allclose(mean_dual, background_map.T @ r, atol=1.e-14)
+        np.testing.assert_allclose(observed + mean, z * np.diag(direct)[:, None], atol=1.e-14)
         constant = center(np.ones_like(z), r, valid, index, train)
         np.testing.assert_allclose(constant[0], 0., atol=1.e-15)
 
@@ -42,7 +47,7 @@ def directions():
         np.testing.assert_allclose(effect[key], uncentered[check], atol=1.e-14)
     # A nine-site alignment gives exactly four independently swappable offsets.
     contributions = np.vstack(saved)
-    assert contributions.shape == (4, 4)
+    assert contributions.shape == (4, 6)
     distribution = np.array(list(product([-1., 1.], repeat=4))) @ contributions
     np.testing.assert_allclose(distribution.mean(axis=0), 0., atol=1.e-14)
     np.testing.assert_allclose(distribution.std(axis=0), [v['orientation_sd'] for v in diag], atol=1.e-14)

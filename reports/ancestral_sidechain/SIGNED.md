@@ -78,3 +78,32 @@ orientation control, and the uncentered predictor. The mean and centered
 predictors sum to the uncentered predictor wherever both have support.
 Only the latter two change with the focal pair's local divergence.
 The background mean can still change between clade holdouts.
+
+The additional background-only derivatives were −0.00517 (PEPC) and
+−0.01167 (PGK) under the ordinary urn and −0.00988 and −0.01121 under
+the codon model. The uncentered and centered derivatives reproduced
+the earlier values exactly. The signs in the development examples are
+consistent with the background component contributing most of the
+negative direction. They do not establish better predictions in other
+proteins or flatter distance profiles.
+
+## Reproduction
+
+Use the [smooth study inputs and software](SMOOTH.md). These commands
+recompute the positive 8 Å curves and compare them with both the earlier
+ordinary prediction and the fixed orientation control. A separate
+calculation verifies the original derivative bounds. The scalar checks
+compare the centering step with a full matrix, verify its transpose,
+enumerate all 16 orientations for a nine-site example and recover
+both a negative (−0.5) and a positive (+0.25) planted coefficient
+from conditional mean allocations.
+
+```sh
+d=reports/ancestral_sidechain
+python "$d/check_signed.py"
+python "$d/signed.py" "$work/controls" "$work/smooth-controls" "$work/signed-controls" \
+  --controls "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz"
+python "$d/signed.py" "$work/fits" "$work/smooth-curves" "$work/signed-curves"
+python "$d/evaluate_signed.py" "$work/signed-curves" "$work/signed-results" \
+  --controls "$work/signed-controls"
+```
