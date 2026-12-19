@@ -102,3 +102,24 @@ quartile ties, common finite supports, and explicit reporting of
 undefined comparisons. Keep these samples separate. There is no
 oracle for real-data ωC. A reduction in the distance contrast alone
 will not establish accuracy or change any CSUBST default.
+
+## Sensitivity to the constraint
+
+The [frozen primary weights](varying_weights.tsv) at 40045b2 give
+θ = (1, 0, 0) to within 5 × 10⁻¹⁶ for every VAP and VAS fit on the
+37 genes and every deletion of a gene. VA uses the same solution.
+Thus the primary comparison cannot distinguish the two predictors
+in a new protein. Retain this result and test the effect of using a
+constraint with a smooth boundary. Record this follow-up after the
+training fits and the ALDOA implementation check, before assessing
+the panel-wide outcomes or fitting the additional 35 proteins.
+
+Replace the L1 constraint with ||θ||₂ ≤ 1/√3 for the **shared**
+VA, VAP and VAS comparisons. The same radius is used in each case.
+With at most three predictors this still implies the L1 constraint,
+so all slope bounds and site normalizations remain valid. Use exactly
+the same gradient, curvature, ridge term, splits and comparisons as
+before, including comparison with the shuffled control. Keep separate
+the results for the prespecified estimators and this sensitivity
+analysis. This check addresses selection of just one predictor at
+a vertex. It also changes the largest possible single coefficient.
