@@ -96,12 +96,12 @@ def verify(frame, sites, panel, genes):
     return bands[bands.panel == panel].groupby(INDEX)[fields].min().min(axis=1)
 
 
-def compare(frame, genes, tests, metrics):
+def compare(frame, genes, tests, metrics, *, losses=LOSSES):
     weights = frequencies(len(genes), np.random.default_rng(91183), 10000)
     series = {m: group.set_index('dataset').loc[genes, metrics].to_numpy() for m, group in frame.groupby('model')}
     for model, control in tests:
         a, b = series[model], series[control]
-        diff = (a - b) * np.array([-1. if k in LOSSES else 1. for k in metrics])
+        diff = (a - b) * np.array([-1. if k in losses else 1. for k in metrics])
         estimates = weighted_mean(weights, diff)
         for j, metric in enumerate(metrics):
             good = np.isfinite(diff[:, j])
