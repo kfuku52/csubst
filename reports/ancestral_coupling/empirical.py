@@ -19,7 +19,7 @@ REGULAR = ('N_moment', 'codon')
 TERMINAL = ('N_terminal', 'N_internal')
 
 
-def estimate(root):
+def estimate(root, joint=False):
     cb, y, codon, g, data, n, folds = projections(root, by_destination=True)
     pairs = cb[KEY].to_numpy()
     group = cb[['fold_a', 'fold_b']].to_numpy()
@@ -27,7 +27,11 @@ def estimate(root):
     tips = leaf_ids(g['tree'])
     terminal = cb.terminal.to_numpy()
     edges = pd.read_table(root / 'contacts.tsv')
-    maps = agreement(features(data.aa_parent[data.aa_rows], pairs, edges))
+    if joint:
+        from joint_context import conditional_agreement
+        maps = conditional_agreement(g, data, pairs, edges)
+    else:
+        maps = agreement(features(data.aa_parent[data.aa_rows], pairs, edges))
     cb['support'] = maps['constant'].mean(axis=1)
     records, controls, coefficients = [], [], []
     for job in np.unique(group, axis=0):
@@ -73,14 +77,15 @@ def estimate(root):
             pd.concat([output.loc[terminal], stricter], axis=1), pd.DataFrame(coefficients))
 
 
-def run(root, out, reference):
+def run(root, out, reference, joint=False):
     if not (root / 'complete').is_file():
         raise ValueError(f'Incomplete fit in {root}')
     if not reference.is_dir():
         original(root, reference)
-    with TemporaryDirectory(dir=root) as tmp, chdir(tmp), (root / 'coupled.log').open('w') as log, \
+    logfile = root / ('coupled_joint.log' if joint else 'coupled.log')
+    with TemporaryDirectory(dir=root) as tmp, chdir(tmp), logfile.open('w') as log, \
             redirect_stdout(log), redirect_stderr(log):
-        results, control, slopes = estimate(root)
+        results, control, slopes = estimate(root, joint=joint)
     expected = pd.read_table(reference / 'heldout.tsv.gz')
     np.testing.assert_array_equal(results[KEY], expected[KEY])
     common = ['OCNany2spe', 'OCSany2spe', 'ECSany2spe', 'codon_ECS', 'codon', 'N_moment', 'support']
@@ -88,6 +93,7 @@ def run(root, out, reference):
     out.mkdir()
     for file, frame in [('regular', results), ('strict', control)]:
         frame.to_csv(out / f'{file}.tsv.gz', sep='\t', index=False, na_rep='NA', compression='gzip')
+    slopes['context'] = 'joint' if joint else 'overlap'
     slopes.to_csv(out / 'coefficients.tsv', sep='\t', index=False)
     print(root.name, len(results), 'paired rows and', len(control), 'terminal controls', flush=True)
 
@@ -98,6 +104,7 @@ def main():
     parser.add_argument('reference', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--controls', action='store_true', help='Use the check_replay.py fits on PEPC and PGK.')
+    parser.add_argument('--joint-context', action='store_true', help='Infer ancestral agreement on the tree.')
     parser.add_argument('--available', action='store_true', help='Evaluate completed fits, skipping already scored genes.')
     args = parser.parse_args()
     source = pd.read_table(HERE.parent / 'ancestral_enzymes' / 'manifest.tsv')
@@ -107,9 +114,16 @@ def main():
     for gene in names:
         fit = args.fits.resolve() / gene
         dest = args.out.resolve() / gene
-        if (dest / 'coefficients.tsv').is_file() or (args.available and not (fit / 'complete').is_file()):
+        if (dest / 'coefficients.tsv').is_file():
+            done = pd.read_table(dest / 'coefficients.tsv', nrows=1)
+            previous = 'context' in done and done.context.iloc[0] == 'joint'
+            if previous != args.joint_context:
+                raise ValueError('Use separate output directories for the two context estimators.')
             continue
-        run(fit, dest, args.reference.resolve() / (gene + '-pred' if args.controls else gene))
+        if args.available and not (fit / 'complete').is_file():
+            continue
+        reference = args.reference.resolve() / (gene + '-pred' if args.controls else gene)
+        run(fit, dest, reference, joint=args.joint_context)
 
 
 if __name__ == '__main__':

@@ -119,3 +119,47 @@ and four-rate fits, one thread per IQ-TREE and CSUBST process. Use
 ```sh
 python reports/ancestral_coupling/reconstruct.py "$work/four-rates" --jobs 3
 ```
+
+## Holding the total expected N count fixed
+
+For each prespecified set of scored pairs, multiply its corrected N
+expectations by the ratio of the original sum to the corrected sum.
+[rescale.py](rescale.py) does this separately for each holdout. This keeps
+the four-count pooled ωC fixed. It uses the scored expectations only, which
+already condition on branch event totals. It can change the pooled near/far
+contrast across holdouts while preserving every within-fold contrast. With
+just one fitted background it cannot change the near/far ratio relative to
+the same correction without rescaling.
+
+On the N second-moment baseline, [this exploratory version](development_preserved.tsv)
+moved the PEPC ratio from 1.667 to 1.608 and PGK from 1.546 to 1.501.
+The closest linear neighbors gave 1.611 and 1.517. In PGK the allocation
+score remained lower for 3D than for linear or global neighbors. With the
+codon model the changes in the ratio were less than 0.002 in magnitude.
+
+## Using the posterior probability of ancestral agreement
+
+[joint_context.py](joint_context.py) replaces the overlap of marginal
+distributions by exact equality under the fitted codon tree. Conditional
+on both state and rate class at the common ancestor, the two descendant
+labels can be propagated along the two paths independently. For a node
+that is itself the common ancestor its label is given by the codon-to-AA
+membership matrix. Sum over the shared ancestor's joint state and rate
+posterior once. This changes only the divergence feature. The observed
+N and S counts remain the ordinary separate-edge estimates.
+
+[Exhaustive enumeration](check_joint.py) verifies a three-state model,
+both one-to-one and many-to-one labels, zero length, ambiguous observations,
+missingness, three rate classes and varying block sizes. On supported
+branch-pair sites the mean mismatch was 0.13695 by TV and 0.13745 by
+joint probability in PEPC, 0.09031 and 0.09052 in PGK. Although individual
+differences reached 0.508 and 0.424, the largest change of the [near/far
+ratios](development_joint.tsv) in the development comparison was 0.00087
+or less. The extra integration made little difference to this comparison.
+
+```sh
+python reports/ancestral_coupling/rescale.py "$work/gene-controls" "$work/preserved" --controls
+python reports/ancestral_coupling/check_joint.py
+python reports/ancestral_coupling/empirical.py "$work/controls" "$work/controls" "$work/tree-joint" --controls --joint-context
+python reports/ancestral_coupling/empirical_scores.py "$work/tree-joint" "$work/joint-summary" --controls
+```
