@@ -3,10 +3,13 @@ from dataclasses import dataclass
 from itertools import product
 
 import numpy as np
+from scipy.optimize import brentq
 
 NAMES = 'VAPS'
 MODELS = ['VA', 'VAP', 'VAS', 'P', 'S']
+SMOOTH = ['VA', 'VAP', 'VAS']
 PENALTY = .0001
+RADIUS = 1. / np.sqrt(3.)
 
 
 def constrained_step(u, h):
@@ -38,13 +41,28 @@ def constrained_step(u, h):
     return best
 
 
-def coefficients(u, h, model):
+def smooth_step(u, h):
+    """Solve the quadratic on a Euclidean ball by its nonnegative dual multiplier."""
+    def step(t):
+        return np.linalg.solve(h + t * np.eye(len(u)), u)
+
+    def excess(t):
+        return np.linalg.norm(step(t)) - RADIUS
+
+    if excess(0.) <= 0.:
+        return step(0.)
+    # For positive definite h, ||(h + t I)^(-1) u|| <= ||u|| / t at positive t.
+    return step(brentq(excess, 0., np.linalg.norm(u) / RADIUS, xtol=1.e-16))
+
+
+def coefficients(u, h, model, *, smooth=False):
     if model not in MODELS:
         raise ValueError('Unsupported varying-slope model.')
     use = [NAMES.index(term) for term in model]
     matrix = h[np.ix_(use, use)] + PENALTY * np.eye(len(use))
     theta = np.zeros(len(NAMES))
-    theta[use] = constrained_step(u[use], matrix)
+    step = smooth_step if smooth else constrained_step
+    theta[use] = step(u[use], matrix)
     return theta
 
 

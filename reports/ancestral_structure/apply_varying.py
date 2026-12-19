@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 
-from fit_varying import (BASES, COMP, MODELS, NAMES, PANELS, SLOPES, coefficients, fingerprint,
+from fit_varying import (BASES, COMP, MODELS, NAMES, PANELS, SLOPES, SMOOTH, SMOOTH_SLOPES, coefficients, fingerprint,
                          fit, inputs, load_weights, partitions, sample, signature)
 from bands import totals
 from all_sites import calibrate, features
@@ -20,15 +20,15 @@ from predict_shrinkage import weights_for
 from scores import score
 from slopes import LIMIT, fixed_sum
 
-RULES = ['common', 'local']
-VARIABLE = [kind + '_' + model for kind in RULES for model in MODELS]
+RULES = {'common': MODELS, 'local': MODELS, 'smooth': SMOOTH}
+VARIABLE = [kind + '_' + model for kind, models in RULES.items() for model in models]
 CONTACT = ['contact', 'matched', 'combined', 'capped', 'twice']
 MAIN = ['none', 'global', *VARIABLE]
 ADDITIONAL = [*METHODS, *CONTACT]
 
 
 def version():
-    paths = [Path(__file__), SLOPES, COMP / 'all_weights.tsv', COMP / 'position_controls.py',
+    paths = [Path(__file__), SLOPES, SMOOTH_SLOPES, COMP / 'all_weights.tsv', COMP / 'position_controls.py',
              COMP / 'predict_all_sites.py', COMP.parent / 'ancestral_enzymes' / 'slopes.py']
     return hashlib.sha256((signature() + fingerprint(paths)).encode()).hexdigest()
 
@@ -49,7 +49,8 @@ def contact_controls(y, b, maps, train, ids):
 
 def predict(cb, y, primary, parent, tv, valid, g, mapping, root, panel, *, repeat=False):
     gene = root.name
-    slopes = load_weights(gene if panel in ['enzymes', 'taxa'] else 'none')
+    omit = gene if panel in ['enzymes', 'taxa'] else 'none'
+    shared = {'common': load_weights(omit), 'smooth': load_weights(omit, SMOOTH_SLOPES, smooth=True)}
     weights = weights_for(gene, panel)
     more = panel == 'validation' or repeat
     columns = MAIN + (ADDITIONAL if more else [])
@@ -78,9 +79,9 @@ def predict(cb, y, primary, parent, tv, valid, g, mapping, root, panel, *, repea
             zero = bg.predict(np.zeros(len(NAMES)), initial, g[ids])
             np.testing.assert_allclose(zero, global_site, rtol=1.e-12, atol=1.e-14)
             by_method = {'global': global_site}
-            for kind in RULES:
-                for model in MODELS:
-                    theta = slopes[label][model] if kind == 'common' else coefficients(u, h, model)
+            for kind, models in RULES.items():
+                for model in models:
+                    theta = coefficients(u, h, model) if kind == 'local' else shared[kind][label][model]
                     key = kind + '_' + model
                     result = bg.predict(theta, initial, g[ids]) if bg.s else global_site
                     by_method[key] = result

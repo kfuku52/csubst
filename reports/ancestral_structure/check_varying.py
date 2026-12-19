@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import LinearConstraint, minimize
 
-from varying import MODELS, NAMES, PENALTY, Background, coefficients
+from varying import MODELS, NAMES, PENALTY, RADIUS, SMOOTH, Background, coefficients
 from fit_varying import BASES, FIELDS, combine, fit
 from all_sites import unmasked_fold
 
@@ -30,6 +30,19 @@ def check_step(u, h):
         # The first-order condition over a polytope holds at every extreme point.
         grad = x - a @ theta[use]
         assert np.max(np.abs(grad)) - grad @ theta[use] < 1.e-10
+        if model in SMOOTH:
+            rounded = coefficients(u, h, model, smooth=True)
+            point = rounded[use]
+            assert np.linalg.norm(point) <= RADIUS + 1.e-11
+            assert np.abs(rounded).sum() <= 1. + 1.e-11
+            residual = x - a @ point
+            assert RADIUS * np.linalg.norm(residual) - residual @ point < 1.e-10
+            # A second independent solution using the original nonlinear constraint.
+            circle = dict(type='ineq', fun=lambda t: RADIUS**2 - t @ t, jac=lambda t: -2. * t)
+            other = minimize(loss, np.zeros(len(use)), jac=lambda t: (a @ t - x) / scale, method='SLSQP',
+                             constraints=circle, options={'ftol': 1.e-12})
+            assert other.success
+            np.testing.assert_allclose(loss(point), other.fun, rtol=0., atol=1.e-10)
 
 
 def check_moments(rng, s):
@@ -118,7 +131,7 @@ def check():
         a = rng.normal(size=(4, 6))
         check_step(rng.normal(size=4), a @ a.T)
     check_holdout(rng)
-    print('Verified 20 derivative pairs, 200 constrained fits, fixed site sums and two holdout levels.')
+    print('Verified 20 derivative pairs, 320 constrained fits, fixed site sums and two holdout levels.')
 
 
 if __name__ == '__main__':

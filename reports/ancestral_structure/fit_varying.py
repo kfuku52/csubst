@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 
-from varying import MODELS, NAMES, Background, coefficients
+from varying import MODELS, NAMES, SMOOTH, Background, coefficients
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ancestral_composition'))
 from all_sites import BASES, KEY, calibrate, coordinates, counts, divergence, parent_distance, structural, unmasked_fold
@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 COMP = HERE.parent / 'ancestral_composition'
 PANELS = [*SAMPLES, 'validation']
 SLOPES = HERE / 'varying_weights.tsv'
+SMOOTH_SLOPES = HERE / 'smooth_weights.tsv'
 FIELDS = ['s', *['u_' + i for i in NAMES], *['h_' + i + j for i in NAMES for j in NAMES]]
 
 
@@ -77,7 +78,7 @@ def fold_rows(root, coords):
                        train=train.sum(), test=len(f.ids), **dict(zip(FIELDS, [bg.s, *u, *h.ravel()], strict=True)))
 
 
-def combine(data, genes):
+def combine(data, genes, *, smooth=False):
     blocks = data.groupby(['dataset', 'baseline'])[FIELDS].mean()
     if (set(blocks.index) != set(pd.MultiIndex.from_product([genes, BASES]))
             or data.duplicated(['dataset', 'baseline', 'fold_a', 'fold_b']).any()
@@ -91,18 +92,18 @@ def combine(data, genes):
             n = len(NAMES)
             u, h = values[1:n+1], values[n+1:].reshape(n, n)
             np.testing.assert_allclose(h, h.T, rtol=1.e-12, atol=1.e-14)
-            for model in MODELS:
-                theta = coefficients(u, h, model)
+            for model in (SMOOTH if smooth else MODELS):
+                theta = coefficients(u, h, model, smooth=smooth)
                 yield dict(baseline=label, heldout=omit, model=model, genes=len(kept),
                            **dict(zip(NAMES, theta, strict=True)))
 
 
-def load_weights(omit, path=SLOPES):
+def load_weights(omit, path=SLOPES, *, smooth=False):
     frame = pd.read_table(path, converters={k: float for k in NAMES})
     result = {}
     for label in BASES:
         subset = frame[(frame.heldout == omit) & (frame.baseline == label)]
-        if sorted(subset.model) != sorted(MODELS):
+        if sorted(subset.model) != sorted(SMOOTH if smooth else MODELS):
             raise ValueError('Missing varying-slope fit.')
         result[label] = {}
         for row in subset.itertuples():
@@ -139,12 +140,13 @@ def train(options):
         frames.append(rows)
         print(gene, 'ready', flush=True)
     data = pd.concat(frames, ignore_index=True)
-    fits = pd.DataFrame(combine(data, genes))
-    weights = out / SLOPES.name
-    fits.to_csv(weights, sep='\t', index=False, float_format='%.17g')
-    for name in ['none', *genes]:
-        load_weights(name, weights)
-    print(len(data), 'backgrounds,', len(fits), 'coefficient vectors')
+    for smooth, output in [(False, SLOPES), (True, SMOOTH_SLOPES)]:
+        fits = pd.DataFrame(combine(data, genes, smooth=smooth))
+        weights = out / output.name
+        fits.to_csv(weights, sep='\t', index=False, float_format='%.17g')
+        for name in ['none', *genes]:
+            load_weights(name, weights, smooth=smooth)
+        print(len(data), 'backgrounds,', len(fits), 'coefficient vectors in', output.name)
 
 
 if __name__ == '__main__':

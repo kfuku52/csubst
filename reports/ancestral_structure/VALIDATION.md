@@ -123,3 +123,65 @@ before, including comparison with the shuffled control. Keep separate
 the results for the prespecified estimators and this sensitivity
 analysis. This check addresses selection of just one predictor at
 a vertex. It also changes the largest possible single coefficient.
+
+## Implementation and verification
+
+[The implementation](varying.py) solves the primary quadratic by
+checking each face of the unit L1 ball, including its vertices.
+The smooth version solves a one-dimensional equation for the Lagrange
+multiplier. The two methods share the same background moments.
+[Training](fit_varying.py) used 1,110 combinations of baseline,
+protein and fold. Refitting the two constraints together reproduced
+the original 380 coefficient vectors byte for byte. The [228 smooth
+fits](smooth_weights.tsv) include the following vectors trained on
+all enzymes for use on other proteins.
+
+| Baseline | Model | V | A | P | S |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Urn | VA | 0.5646 | 0.1205 | 0 | 0 |
+| Urn | VAP | 0.5146 | 0.1049 | 0.2399 | 0 |
+| Urn | VAS | 0.5589 | 0.1193 | 0 | −0.0821 |
+| Codon | VA | 0.5763 | 0.0352 | 0 | 0 |
+| Codon | VAP | 0.5319 | 0.0279 | 0.2227 | 0 |
+| Codon | VAS | 0.5746 | 0.0350 | 0 | −0.0442 |
+
+Positive P here places a steeper decay on loosely packed sites. The
+coefficient describes the fit on background pairs. Its usefulness
+depends on the separate test predictions.
+
+[Independent checks](check_varying.py) cover 20 problems with numerical
+gradients and Hessians, 320 constrained solutions compared with SLSQP
+and the first-order optimality conditions, empty support, conservation
+of the mean slope and site totals, and perturbations of withheld
+branches and genes. Repeating the earlier controls on ALDOA reproduced
+156 archived count, score and profile values to tabulation precision.
+After adding the smooth option the preceding ALDOA run retained the
+same 46 estimate records, 300 background rows, eight band summaries
+and repeated position controls.
+
+## Reproduction
+
+Use the [four original studies](../ancestral_composition/SHRINKAGE.md#reproduction)
+and [additional 35 proteins](validation/README.md#reproduction). The
+scripts read the frozen weights and quality tables from this report.
+The optional `--repeat` on an earlier panel also recomputes contact
+and position controls for a separate diagnostic run. Omit it for the
+combined evaluation below.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_structure
+python "$d/check_varying.py"
+python "$d/fit_varying.py" "$work/fits" "$work/varied-training"
+python "$d/apply_varying.py" enzymes "$work/fits" "$work/varied-enzymes"
+python "$d/apply_varying.py" taxa "$work/other-fits" "$work/varied-taxa"
+python "$d/apply_varying.py" replication "$work/replica-fits" "$work/varied-replication"
+python "$d/apply_varying.py" outside "$work/outside-fits" "$work/varied-outside"
+python "$d/apply_varying.py" validation "$work/validation-fits" "$work/varied-validation"
+python "$d/evaluate_varying.py" "$work" "$work/varied-summary"
+```
+
+The [application](apply_varying.py) preserves fold membership and
+recalculates the unrounded N and S references. The [evaluation](evaluate_varying.py)
+checks the original raw and global profiles, branch counts in all
+bands, and the constraints for every fitted fold.
