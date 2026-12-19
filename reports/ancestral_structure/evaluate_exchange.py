@@ -36,12 +36,16 @@ def estimates(data, label, group, weights):
 
 def empirical(root, panel, gene):
     data = inputs(root, panel, gene)
-    group = data['group']
     weights = load(gene if panel in ['enzymes', 'taxa'] else None)
+    yield from empirical_scores(data, panel, gene, weights, estimates)
+
+
+def empirical_scores(data, panel, gene, weights, projector):
+    group = data['group']
     band = np.searchsorted(np.quantile(data['dist_bl'], [.25, .5, .75]), data['dist_bl'])
     y = data['OCNany2spe']
     for label in BASES:
-        b, x, output, rules, error = estimates(data, label, group, weights[label])
+        b, x, output, rules, error = projector(data, label, group, weights[label])
         unique, index = np.unique(np.stack(list(rules.values())), axis=0, return_inverse=True)
         n, mass, _, _, change = statistics(data['pairs'], group, y, b, x, unique.T)
         base = {col: data[col] for col in ['OCNany2spe', 'OCSany2spe', 'ECSany2spe', 'codon_ECS']}

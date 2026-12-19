@@ -8,12 +8,12 @@ import pandas as pd
 from scipy.optimize import brentq
 from scipy.special import expit
 
-from exchanges import LIMITS, PENALTY, comparisons, design
+from exchanges import LIMITS, NAMES, PENALTY, comparisons, design
 from fit_exchange import BASES, HERE, inputs, load, sample
 
 
 def records(pairs, group, y, b, x):
-    """Build weighted alternatives for G and C, keeping only informative rows."""
+    """Build weighted alternatives for G and a second term, keeping only informative rows."""
     if x.shape != (len(pairs), 2) or np.any((b == 0.) & (y > 0.)):
         raise ValueError('Expected two predictors and compatible supports.')
     count, parts = 0, []
@@ -50,7 +50,7 @@ def derivatives(block, g, c, *, curvature=False):
     return u, np.array([w @ (x * x), w @ (z * z)])
 
 
-def panel_gradient(blocks):
+def panel_gradient(blocks, penalty=PENALTY):
     """Cache results at shared parameter values, before omitting a gene."""
     genes = sorted(gene for gene in blocks if blocks[gene] is not None)
     if not genes:
@@ -68,7 +68,7 @@ def panel_gradient(blocks):
             rows = rows[[gene != omit for gene in genes]]
         if not len(rows):
             raise ValueError('No remaining training exchange mass.')
-        return rows.mean(axis=0) - PENALTY * (g + c)
+        return rows.mean(axis=0) - penalty * (g + c)
     return gradient
 
 
@@ -108,23 +108,29 @@ def optimum(gradient, omit, limit):
     return dict(single=single, gradient_G=dg, gradient_C=dc, feasible_C=initial, G=g, C=c, gap=gap)
 
 
-def train(root, baseline, audit, genes):
+def prepare(root, baseline, audit, genes, term='C'):
     blocks = {}
     for gene in genes:
         data = inputs(root, 'enzymes', gene)
         b, x = design(data, baseline)
-        n, mass, block = records(data['pairs'], data['group'], data['OCNany2spe'], b, x[:, :2])
+        active = x[:, [0, NAMES.index(term)]]
+        n, mass, block = records(data['pairs'], data['group'], data['OCNany2spe'], b, active)
         old = audit.loc[gene]
         if n != old.supported:
             raise ValueError('Changed number of comparisons.')
         np.testing.assert_allclose(mass, old.mass, rtol=1.e-12)
         if block is not None:
             u, h = derivatives(block, 0., 0., curvature=True)
-            np.testing.assert_allclose(u, [old.gradient_G, old.gradient_C], rtol=1.e-11, atol=1.e-14)
-            np.testing.assert_allclose(h, [old.curvature_G, old.curvature_C], rtol=1.e-11, atol=1.e-14)
+            np.testing.assert_allclose(u, [old.gradient_G, old['gradient_' + term]], rtol=1.e-11, atol=1.e-14)
+            np.testing.assert_allclose(h, [old.curvature_G, old['curvature_' + term]], rtol=1.e-11, atol=1.e-14)
         blocks[gene] = block
     print(baseline, 'checked', sum(v.shape[1] for v in blocks.values() if v is not None),
           'positive comparisons', flush=True)
+    return blocks
+
+
+def train(root, baseline, audit, genes):
+    blocks = prepare(root, baseline, audit, genes)
     gradient = panel_gradient(blocks)
     for omit in [None, *genes]:
         reference = load(omit)[baseline]

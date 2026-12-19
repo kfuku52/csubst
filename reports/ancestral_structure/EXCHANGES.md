@@ -241,3 +241,7 @@ C = 0. The least negative feasible C derivative was −0.00004147.
 The largest linear optimality gap was below 9 × 10⁻¹⁹. The zero
 estimate is therefore robust to the quadratic approximation at the
 specified penalties and scale.
+
+In the [scale sensitivity analysis](EXCHANGE_SCALE.md), equalizing
+curvature or removing the penalty often gave C positive weight,
+with no reproducible decrease in the held-out distance contrast.

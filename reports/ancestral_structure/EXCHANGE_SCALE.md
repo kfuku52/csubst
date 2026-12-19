@@ -33,3 +33,71 @@ log near/far contrast and N score. Examine the four-band, N/S and
 exchange scores as secondary diagnostics. Do not choose the scale,
 limit or penalty from the results. Any promising setting would also
 need independent testing for preservation of true contrasts.
+
+## Results
+
+Scale mattered for **selection**. At limit four with the original
+penalty, scaling C by 2.5724 in the urn and 2.3138 in codon made
+the derivative toward C positive for 37 of 38 training sets in
+each case, including the full panel. At limit one this happened
+in just one urn fit and 36 codon fits. The [derivatives](scale_omissions.tsv)
+apply the chain rule at the exact optimum of G with C fixed at zero.
+In the G-only fit the slope and its penalty stay the same under
+rescaling C. At the boundary the feasible derivative accounts for
+the amount of G that would have to be removed.
+
+| Baseline | Scaled G, C | Unpenalized G, C | Both changes G, C |
+| --- | ---: | ---: | ---: |
+| Urn | 2.1260, 1.1993 | 2.8228, 1.1772 | 2.7471, 2.5697 |
+| Codon | 1.8990, 2.3494 | 2.8291, 1.1709 | 2.4634, 3.5553 |
+
+These are [full-panel weights](scale_weights.tsv) for GC in original
+units. Limit four constrains the sum in **transformed** units. Linear
+and random neighborhoods also received positive coefficients in these
+fits. In the scaled and penalized comparison the mean change in absolute
+log contrast relative to G alone favored G in every sample and baseline.
+Positive values would favor GC. Intervals are 95% paired gene bootstrap
+intervals as in the original study.
+
+| Test proteins | Baseline | Contrast reduction | N log score change |
+| --- | --- | ---: | ---: |
+| 30 | Urn | −0.000740 [−0.001764, 0.000277] | 0.000057 [−0.000090, 0.000217] |
+| 35 | Urn | −0.000009 [−0.000832, 0.000780] | 0.000132 [−0.000052, 0.000318] |
+| 30 | Codon | −0.003519 [−0.005557, −0.001609] | 0.000084 [−0.000242, 0.000453] |
+| 35 | Codon | −0.001404 [−0.003100, 0.000265] | 0.000392 [−0.000036, 0.000830] |
+
+The four-band results also favored G in all four cases. All four
+exchange-score intervals for GC versus G included zero. Against
+the random control the scaled codon N score increased by 0.000581
+on the 35 proteins but decreased by 0.000414 on the 30. Across the
+three settings, two limits, two panels and two baselines, only one
+of 24 GC vs G distance comparisons had a positive mean reduction.
+That estimate, 0.000990 [−0.000511, 0.002604], applied to the
+35-protein urn comparison with both changes and limit four.
+The sign differed on the other 30 proteins. These correlated
+comparisons test sensitivity. We found no reproducible advantage
+of adding contacts for distance stability at fixed branch totals.
+
+[Per-protein predictions](scale_genes.tsv) · [All comparisons and sensitivities](scale_effects.tsv)
+
+## Reproduction and checks
+
+Start with the [exchange inputs and environment](EXCHANGES.md#reproduction).
+The [full optimization](scale_exchange.py) checks each predictor's
+score and curvature at zero, the original optimum for G, the boundary
+derivatives, the first-order gap and exact reloading of every fitted
+coefficient. [Independent fits](check_exact_exchange.py) now cover
+320 gradients and 640 optima including the earlier unscaled checks.
+The [test predictions](evaluate_scale.py) reproduce the raw and unit G
+reference and retain the branch totals to relative error below 2 × 10⁻¹³.
+After sharing the calculation between studies, the 152 previous
+exact optima, 5,334 predictions and 4,200 effects reproduced byte
+for byte.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_structure
+python "$d/check_exact_exchange.py"
+python "$d/scale_exchange.py" "$work" "$work/scale-fit"
+python "$d/evaluate_scale.py" "$work" "$work/scale-fit/scale_weights.tsv" "$work/scale-summary"
+```

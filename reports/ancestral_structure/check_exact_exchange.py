@@ -7,6 +7,7 @@ from scipy.special import log_expit
 
 from check_exchanges import brute
 from exact_exchange import LIMITS, PENALTY, optimum, panel_gradient, records
+from scale_exchange import CASES, transformed
 
 
 def example(rng, theta, size):
@@ -32,13 +33,14 @@ def example(rng, theta, size):
     return block, score
 
 
-def check(rng, theta):
+def check(rng, theta, scale, penalty):
     entries = [example(rng, theta, n) for n in [6, 7, 8]]
-    gradient = panel_gradient({k: v[0] for k, v in enumerate(entries)})
+    base = panel_gradient({k: v[0] for k, v in enumerate(entries)}, penalty=0.)
+    gradient = transformed(base, scale, penalty)
     for omit in [None, 0, 1, 2]:
         def loss(beta):
-            scores = [f(beta) for i, (_, f) in enumerate(entries) if i != omit]
-            return PENALTY * beta.sum()**2 / 2. - np.mean(scores)
+            scores = [f(beta * [1., scale]) for i, (_, f) in enumerate(entries) if i != omit]
+            return penalty * beta.sum()**2 / 2. - np.mean(scores)
 
         at = rng.random(2)
         eps = 1.e-5
@@ -58,14 +60,15 @@ def check(rng, theta):
 
 
 def main():
-    rng = np.random.default_rng(143950)
     settings = [[-1., -2.], [3., -2.], [-1., 4.], [1., .8], [4., 4.]]
-    for theta in settings:
-        for _ in range(4):
-            check(rng, theta)
+    for scaled, penalty in [(False, PENALTY), *CASES.values()]:
+        rng = np.random.default_rng(143950)
+        for theta in settings:
+            for _ in range(4):
+                check(rng, theta, 2.5 if scaled else 1., penalty)
     graph = np.array(list(combinations(range(4), 2)))
     assert records(graph, np.zeros(6), np.zeros(6), np.ones(6), np.ones((6, 2))) == (3, 0., None)
-    print('80 finite-difference gradients and 160 exact fits verified including gene omissions.')
+    print('320 finite-difference gradients and 640 exact fits verified including gene omissions.')
 
 
 if __name__ == '__main__':
