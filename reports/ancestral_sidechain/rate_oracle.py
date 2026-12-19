@@ -132,7 +132,7 @@ def trial(sc, seed, table, graphs, mapped, linear, check=None):
                 yield dict(seed=seed, scenario=SCENARIOS[j], rates=label, term=term, **result)
 
 
-def run(tmp, name, structure, start, n):
+def scaffold(tmp, name, structure):
     build_inputs(tmp, name)
     sc = prepare(tmp, name)
     ref = pd.read_table(Path(__file__).with_name('development_geometry.tsv')).set_index('gene')
@@ -143,9 +143,14 @@ def run(tmp, name, structure, start, n):
     np.testing.assert_allclose(edges, sc.edges, rtol=0., atol=5.01e-9)
     coords = np.full((length, 3), np.nan)
     coords[sites] = xyz
+    return sc, coords
+
+
+def run(tmp, name, structure, start, n):
+    sc, coords = scaffold(tmp, name, structure)
     linear = orientation(coords)
     table = kernels(sc)
-    graphs = neighborhood_maps(length, sc.edges)
+    graphs = neighborhood_maps(len(coords), sc.edges)
     mapped = np.unique(sc.edges[['site_a', 'site_b']].to_numpy()) - 1
     for i in range(n):
         check = coords if i == 0 else None
