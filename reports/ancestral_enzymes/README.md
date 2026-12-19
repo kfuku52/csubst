@@ -52,3 +52,41 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 work=$(mktemp -d)
 python reports/ancestral_enzymes/sources.py "$work/raw" "$work/panel"
 ```
+
+## Fit and validate
+
+Use IQ-TREE 3.1.4 on PATH. The [fitting script](fit.py) uses fixed topology,
+ECMK07+F+R4 and a separate seed for each enzyme. The [prediction script](holdouts.py)
+processes the 15 combinations of five clade folds. Within each combination it
+estimates N site and route rates using branches outside the two held-out
+folds. No focal pairs enter the site-conditioned decay fit. The codon
+expectations, joint edge posteriors, branch totals and pooled S channel use
+the full data. Pair counts use the default product of two edge projections.
+Both the observed N counts and the codon and empirical_all N expectations
+must match CSUBST searches before any adjustment is evaluated.
+
+```sh
+python reports/ancestral_enzymes/check_replay.py "$work/controls"
+python reports/ancestral_enzymes/check_scores.py "$work/controls"
+python reports/ancestral_enzymes/fit.py "$work/panel" "$work/fits"
+python reports/ancestral_enzymes/holdouts.py "$work/fits" "$work/predictions"
+python reports/ancestral_enzymes/scores.py "$work/predictions" "$work/summary"
+```
+
+The first command repeats the development-gene evaluation from the bundled
+IQ-TREE fits. For PEPC and PGK it reproduced 108 earlier summary rows,
+including quartiles, near/far ratios and three score changes for all and
+terminal pairs. The second command checks how [scores.py](scores.py)
+handles zeros, score changes and gene-level resampling. Report any zero
+expectation at the precision used for scoring. Keep the unrounded N
+projections for both baseline and correction. S is taken from the shared
+17-digit CLI table. Zero observed counts contribute zero to a weighted log
+term. A positive observed count with a zero mean makes the relevant log
+score undefined. Distance bins include all pairs irrespective of counts.
+
+Gene summaries use the [development study's score definitions](../ancestral_neighborhood/README.md).
+The paired comparisons give the candidate's gain over the control per
+observed N match. For the absolute log ratio, a positive difference
+means a smaller magnitude after adjustment. Each gene contributes once.
+Percentile intervals use 10,000 draws of whole genes with replacement
+(seed 91183), retaining the paired estimates for each gene in every draw.
