@@ -59,3 +59,68 @@ on the amount of distance correction. A difference in the derivative
 can explain a sign reversal in this experiment. It cannot identify its
 cause in the empirical data. The experiment has neither ancestral
 reconstruction error nor terminal sampling noise.
+
+## Results with the original site classes
+
+The direction can reverse. With a spatial driver and correct rates, the
+uncentered predictor selected a positive coefficient in all 64 draws per
+protein. When the rates were omitted, it selected a negative coefficient
+in **every** draw, including under independence. Here negative means
+more N matches where the closer neighbor has more disagreement. This
+orientation can arise in the absence of a dependence between outcomes
+at different sites.
+
+Results below use the uncentered predictor. Allocation is the change in
+natural log score per expected N match, multiplied by 1,000. Reduction
+is the decrease in absolute log near/far error, in natural log units.
+The intervals describe paired differences from a correctly predicted
+independent or random-driver model with zero gain in every replicate.
+
+| Protein | True model | Rates in prediction | Initial slope | Allocation × 1,000 | Reduction [95% interval] |
+| --- | --- | --- | ---: | ---: | ---: |
+| PEPC | Independent | Omitted | −0.00763 | +14.42 | +0.0432 [0.0403, 0.0459] |
+| PGK | Independent | Omitted | −0.01096 | +30.37 | +0.0313 [0.0273, 0.0351] |
+| PEPC | Spatial | Known | +0.00084 | +0.159 | −0.0033 [−0.0037, −0.0029] |
+| PGK | Spatial | Known | +0.00089 | +0.238 | −0.0007 [−0.0013, −0.00009] |
+
+When the rates were omitted under independence, subtracting the mean
+at each site reduced the initial slopes to +0.00044 in PEPC and
+−0.00008 in PGK. The corresponding changes in distance error became
+unfavorable (reductions −0.0039 and −0.0043). The mean alone improved
+allocation more than the full predictor but barely reduced distance
+error (+0.0021 for both proteins). The fitted coefficient for the mean
+alone reached −4, the grid boundary, in all those draws. Treat this as
+evidence about direction only. The allocation, count and distance
+criteria measure different properties.
+
+This check is conditional on known parental codons. Even the omitted-rate
+model is given exact S means and information about the type of coupling.
+True rates depend on solvent exposure in PEPC and contact number in PGK.
+An omitted fixed rate profile is one *possible* source of apparent
+structural effects. These results cannot quantify its contribution to
+the observed trends on reconstructed branches.
+
+## Reproduction
+
+Use the structures, environment and working directory in the
+[side-chain study](README.md#reproduction). The known-state experiments
+require no IQ-TREE refit. Use a new output directory for each run.
+
+```sh
+scripts=reports/ancestral_sidechain
+python "$scripts/check_rates.py"
+python "$scripts/rate_oracle.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" "$work/rate-full.tsv"
+python "$scripts/evaluate_rates.py" "$work/rate-full.tsv" "$work/rate-summary"
+cmp "$scripts/rate_means.tsv" "$work/rate-summary/means.tsv"
+cmp "$scripts/rate_contrasts.tsv" "$work/rate-summary/contrasts.tsv"
+```
+
+[The implementation check](check_rates.py) tests 18 known tilts including
+zero, negative and positive effects. It uses direct normalized probabilities,
+a finite-difference slope, Poisson count scores and the two N/S ratios.
+For each protein the first simulated draw also checks the matched predictor
+against the original implementation and the allocation gains against a
+separate scorer. All 4,608 rows went into the [means](rate_means.tsv) and
+[paired contrasts](rate_contrasts.tsv). The two exact-reference settings
+have zero improvement, and the slope identity (raw equals centered plus
+background) holds for every draw and both orientations.
