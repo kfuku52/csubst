@@ -113,6 +113,63 @@ only if the denominator is positive. This is a fraction of the
 proposed change in the expected counts, independent of the change
 in the distance contrast.
 
+## Empirical results
+
+Preserving the expected total on each branch left little of the
+contact-related reduction in the near/far contrast in mammals.
+The table gives the decrease in mean absolute log contrast relative
+to unadjusted counts for the empirical_all urn. All estimates use
+identical branches and observations within each panel.
+
+| Panel | Contact | Contact, fold total fixed | Contact, branch totals fixed | Global, branch totals fixed |
+| --- | ---: | ---: | ---: | ---: |
+| 37 mammalian enzymes | 0.03039 | 0.01834 | 0.00121 | 0.00648 |
+| 30 other mammalian proteins | 0.03411 | 0.01865 | 0.00148 | 0.00816 |
+| 35 additional mammalian proteins | 0.03511 | 0.02468 | 0.00161 | 0.00676 |
+| 17 nonmammalian enzymes | 0.09721 | 0.06504 | 0.01887 | 0.04257 |
+| 8 other nonmammalian proteins | 0.06933 | 0.05345 | 0.02957 | 0.06538 |
+
+For the 35 additional mammalian genes the residual effect of contacts
+on the contrast was small but consistent. It was positive in 30 genes
+for the urn, with a mean of 0.00161 [0.00091, 0.00242], and in 25
+genes for codon, with a mean of 0.00176 [0.00088, 0.00277]. The
+corresponding count gains were 0.00012 [−0.00005, 0.00029] and
+0.00018 [0.00007, 0.00030]. Relative to the proposal rescaled to
+the raw fold total, balancing retained a median 8.19% of the contact
+divergence for the urn (34 positive denominators) and 7.88% for
+codon (33). Some of the signal removed by the constraint could be
+biological. This diagnostic identifies a dependence on the changing
+totals without assigning a cause.
+
+**Adding packing at fixed global margins did not improve both
+primary outcomes.** Positive values favor VAP over VA. Intervals
+are paired 95% gene bootstrap intervals.
+
+| Additional 35 genes | Contrast reduction | Count score change per N |
+| --- | ---: | ---: |
+| Urn | 0.000627 [−0.000446, 0.001765] | −0.000079 [−0.000192, 0.000036] |
+| Codon | 0.000607 [0.000118, 0.001147] | −0.000032 [−0.000130, 0.000074] |
+
+With HPRT1 excluded, the contrast reductions were 0.000533 and
+0.000653. With the count floor of one they were 0.000161 (26 genes)
+and 0.000647 (31 genes). Real packing also gave no clear improvement
+in counts over VAS, with changes of −0.000090 and −0.000035.
+The [numerical audit](margin_audit.tsv) covers 30,480 constrained
+predictions over focal blocks, baselines and models, including those
+with no proposed change. The largest relative margin residual was
+below 2 × 10⁻¹³ and the maximum number of iterations was 13.
+
+At **fixed raw pair totals** the increase in the location score
+from VAP over VA was 0.01205 in the nearest and 0.00114 in the farthest
+quartile for the urn. Their paired difference was 0.01091 [−0.00412,
+0.02717]. For codon the gains were 0.01634 and 0.00294, with a
+difference of 0.01340 [−0.00328, 0.03117]. In the earlier 30 genes
+the differences were −0.00547 and −0.00255. These samples do not
+support a consistent distance dependence of the allocation gain.
+
+[Per-gene results](margin_genes.tsv) · [Conditional location scores](margin_sites.tsv) ·
+[All effects and sensitivity subsets](margin_effects.tsv) · [Learning from four branches](EXCHANGES.md)
+
 ## Reproduction
 
 Use the same software, five sets of fitted inputs, and summary
