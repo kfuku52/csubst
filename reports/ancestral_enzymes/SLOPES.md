@@ -80,6 +80,48 @@ all four comparisons to the original global fit.
 | PEPC | Codon | 0.4135 | 0.4135 | 0.3994 | 0.3994 | 0.4054 |
 | PGK | Codon | 0.4220 | 0.4220 | 0.4492 | 0.4492 | 0.4234 |
 
+## Matched comparison on 37 enzymes
+
+The incremental flattening from adding contacts did **not** survive
+matching the total coefficient limit. Giving the global term twice
+the range produced a larger average reduction than adding contacts,
+while also worsening the prediction of the sites of matching changes.
+This is evidence against interpreting a flatter distance profile alone
+as a more accurate estimate.
+
+[Slope summaries](slopes_binding.tsv) · [Gene scores](slopes_genes.tsv) ·
+[Paired comparisons](slopes_contrasts.tsv)
+
+The single global coefficient hit C on 358/555 empirical_all and 310/555
+codon fits. Adding contacts gave a sum above C on 231 and 194 fits.
+The duplicate global coefficient sum hit 2C on 231 and 199 fits.
+Each gene contributed 15 fits, which share data. The intervals below
+resample genes, with the ordinary global fit as the reference. Positive
+values mean improvement. The first two numerical columns are decreases
+in the absolute log near/far ratio and the centered four-quartile log
+RMS. The last two are score gains per observed N match.
+
+| Model | Change | Near/far (95% interval) | RMS | Count | Allocation |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Urn | Add contacts | +0.01714 [0.00998, 0.02482] | +0.00400 | +0.00161 | −0.00455 |
+| Urn | Global up to 2C | +0.06122 [0.03144, 0.09155] | +0.01630 | +0.00383 | −0.00294 |
+| Urn | Contacts, common limit | −0.00369 [−0.00748, −0.00014] | −0.00053 | +0.00012 | −0.00206 |
+| Urn | Contacts, fixed sum | −0.00578 [−0.00952, −0.00239] | −0.00125 | −0.00016 | −0.00183 |
+| Codon | Add contacts | +0.00883 [−0.00043, 0.01766] | +0.00195 | +0.00060 | −0.00412 |
+| Codon | Global up to 2C | +0.03500 [0.00694, 0.06302] | +0.00658 | −0.00088 | −0.00076 |
+| Codon | Contacts, common limit | −0.00071 [−0.00420, 0.00294] | +0.00026 | −0.00014 | −0.00253 |
+| Codon | Contacts, fixed sum | −0.00220 [−0.00488, 0.00044] | −0.00019 | −0.00014 | −0.00199 |
+
+Against the duplicate global control, the original contact addition
+lost 0.04409 [0.01655, 0.07228] in the urn and 0.02617 [0.00332,
+0.04973] in the codon comparison on the near/far measure. None of
+the three contact variants showed a clear advantage over both matched
+linear and shuffled controls. The intervals for count and conditional
+odds gains over global included zero for all eight rows. On terminal
+pairs the near/far effects of doubling the limit were +0.02564
+[−0.00965, 0.06012] and −0.00941 [−0.04385, 0.02655] respectively.
+There is no basis here for increasing the coefficient limits by default.
+
 ## Reproduction
 
 Use the [same data, environment and controls](STANDARD.md#reproduction)
