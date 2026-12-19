@@ -117,8 +117,22 @@ and four-rate fits, one thread per IQ-TREE and CSUBST process. Use
 `--resume` with matching settings to continue a partial panel.
 
 ```sh
+python reports/ancestral_coupling/check_simulation_scores.py
 python reports/ancestral_coupling/reconstruct.py "$work/four-rates" --jobs 3
+python reports/ancestral_coupling/simulation_scores.py "$work/four-rates" "$work/four-summary"
 ```
+
+[simulation_scores.py](simulation_scores.py) uses the same whole-seed
+resampling as the single-rate study. In `errors.tsv`, negative paired
+changes favor the contact model for that baseline. In `scores.tsv` a
+positive change favors contacts. Count scores include predicted N mass.
+Normalized scores condition on the total N matches in the focal set.
+Allocation scores condition on each pair's total and evaluate the
+distribution over sites. The latter two remove different amounts of
+information. All three report natural log gains per reconstructed N
+match, summing over valid seeds before division. None of these scores
+uses the generating means as observations. The distinct error analysis
+uses generating means to define the target.
 
 ## Holding the total expected N count fixed
 

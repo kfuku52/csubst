@@ -64,6 +64,9 @@ def summarize_one(raw, generating_bands=False):
     syn = raw['ecs'][test]
     background = np.array([raw[k][~test].sum() for k in ['obs_n', 'obs_s', 'N_moment', 'ecs']])
     scale = np.exp(log_omega(background))
+    if background[0] == 0 and (background[1:] > 0).all():
+        # The multiplicative control is exactly zero and its log is undefined.
+        scale = 0.
     direct_n, direct_s = raw['actual'].T
     counts = {
         'target': totals(gen_n, null_s, null_n, null_s),
@@ -80,17 +83,17 @@ def summarize_one(raw, generating_bands=False):
     return np.stack([counts[k] for k in METHODS]), np.bincount(band, minlength=4), scale
 
 
-def accuracy(cube, weights):
+def accuracy(cube, weights, *, methods=METHODS):
     """Observed per-replicate errors and paired changes in mean absolute error."""
     per_rep = measures(cube)
-    target = per_rep[:, INDEX['target']]
+    target = per_rep[:, methods.index('target')]
     errors = per_rep - target[:, None]
-    baseline = errors[:, INDEX['N_moment']]
+    baseline = errors[:, methods.index('N_moment')]
     summed = (weights @ cube.reshape(len(cube), -1)).reshape(-1, *cube.shape[1:])
     pooled = measures(summed)
     pooled_estimate = pooled[0]
     aggregated = []
-    for k, name in enumerate(METHODS):
+    for k, name in enumerate(methods):
         signed = errors[:, k]
         paired = np.abs(signed) - np.abs(baseline)
         boot = weighted_mean(weights, paired)
@@ -105,21 +108,21 @@ def accuracy(cube, weights):
                                    undefined=len(cube) - len(valid), paired_n=np.isfinite(paired[:, j]).sum(),
                                    bias=mean, mae=mae, rmse=rmse, delta_mae=boot[0, j], low=low, high=high,
                                    pooled_log=pooled_estimate[k, j], pooled_lo=plow, pooled_hi=phigh,
-                                   target_log=pooled_estimate[0, j]))
+                                   target_log=pooled_estimate[methods.index('target'), j]))
     return aggregated, pooled[:, :, :2].copy()
 
 
-def paired_shifts(pooled):
+def paired_shifts(pooled, *, methods=METHODS):
     """Compute changes in pooled log level and log contrast using the same bootstrap samples."""
     rows = []
     for alternative, reference in PAIRS:
         if alternative not in pooled or reference not in pooled:
             continue
         delta = pooled[alternative] - pooled[reference]
-        for k, method in enumerate(METHODS):
+        for k, method in enumerate(methods):
             for j, metric in enumerate(METRICS[:2]):
                 change = delta[:, k, j]
-                target = delta[:, 0, j]
+                target = delta[:, methods.index('target'), j]
                 lo, hi = bounds(change)
                 # Recovery is defined for a positive excess on the level scale.
                 recovery = np.full_like(change, np.nan)
