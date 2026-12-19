@@ -206,3 +206,66 @@ python reports/ancestral_transfer/driver.py "$work/main" "$work/driver"
 python reports/ancestral_enzymes/check_distance_profile.py
 python reports/ancestral_enzymes/distance_profile.py simulation "$work/main" "$work/profiles.tsv"
 ```
+
+## Four-category reconstruction on new seeds
+
+The [additional experiment](../ancestral_coupling/PROTOCOL.md#four-category-panel-size)
+uses different random streams from the 96-seed sample. It tests
+ECMK07+F+R4 in 32 complete blocks of six arms on each scaffold
+(384 fitted alignments). Comparisons within a row are paired.
+Differences from the older table reflect sampling as well as the
+fitted rate model. See the [separate matched tests](../ancestral_pair_traits/REFITS.md)
+for comparisons using the same tips.
+
+Mean absolute log near/far error against the generating value is
+shown for fitted-distance bands. The final three columns are
+site-conditioned decay on the second-moment N-only urn (N2).
+The standard urn column uses empirical_all. Smaller values are better.
+
+| Scaffold | Scenario | Codon | Urn | N2 | Contacts | Global | Both |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PEPC | Rates | 0.2877 | 0.2769 | 0.2683 | 0.2744 | 0.2732 | 0.2771 |
+| PEPC | Contact | 0.3736 | 0.3834 | 0.3559 | 0.3077 | 0.2887 | 0.2819 |
+| PEPC | Random | 0.3715 | 0.3698 | 0.3447 | 0.3253 | 0.2815 | 0.2770 |
+| PEPC | Drift | 0.5004 | 0.4992 | 0.4565 | 0.4206 | 0.3318 | 0.3313 |
+| PEPC | Signal | 0.3203 | 0.2991 | 0.2860 | 0.2897 | 0.2831 | 0.2854 |
+| PEPC | Contact + signal | 0.3902 | 0.3867 | 0.3539 | 0.2979 | 0.2837 | 0.2745 |
+| PGK | Rates | 1.9933 | 1.9249 | 1.9261 | 1.9171 | 1.9371 | 1.9318 |
+| PGK | Contact | 1.1361 | 1.1067 | 1.0944 | 1.0634 | 1.0469 | 1.0292 |
+| PGK | Random | 1.2829 | 1.2719 | 1.2615 | 1.2486 | 1.2200 | 1.2119 |
+| PGK | Drift | 1.6575 | 1.5905 | 1.5806 | 1.5404 | 1.5479 | 1.5248 |
+| PGK | Signal | 1.5554 | 1.5031 | 1.5022 | 1.4818 | 1.4982 | 1.4896 |
+| PGK | Contact + signal | 0.9916 | 0.9302 | 0.9235 | 0.8976 | 0.9226 | 0.9087 |
+
+When contacts generated dependence, contact decay reduced error
+over N2 by 0.04814 [0.01700, 0.07683] on PEPC and 0.03105
+[0.00379, 0.05958] on PGK. Against global decay, adding contacts
+gave 0.00682 [−0.00813, 0.02300] and 0.01765 [−0.00049, 0.03778].
+The contact-minus-random interactions for the additional term
+were 0.00232 [−0.00803, 0.01182] and 0.00952 [−0.00631, 0.02843].
+The corresponding reductions in centered four-band RMS in the
+contact scenario were 0.00182 [−0.00265, 0.00675] and 0.00302
+[−0.00126, 0.00769]. Neither scaffold establishes a consistent
+benefit over global decay. When only rates varied, both global
+and combined decay increased error on both scaffolds.
+
+All reconstructed bands had positive observed N and S. The minimum
+N was below one in 74 of 192 PGK alignments and no PEPC alignment.
+Twenty PGK contrasts using realized true endpoints were undefined.
+Even using exact expectations with reconstructed counts, the PGK
+contact-arm error was 1.0810. These simulations show why estimates
+at low support need special care.
+
+[Paired differences](four_driver_changes.tsv) ·
+[Count diagnostics](four_support.tsv) · [Four bands](four_profiles.tsv) ·
+[Accuracy](../ancestral_coupling/four_rate/accuracy.tsv) ·
+[Generating-distance sensitivity](../ancestral_coupling/four_rate/generating.tsv) ·
+[Recovery with the same focal sequences](../ancestral_coupling/README.md#recovery-after-four-category-reconstruction)
+
+After the [four-category reconstruction](../ancestral_coupling/README.md)
+run the following in the same environment.
+
+```sh
+python reports/ancestral_transfer/driver.py "$work/four-rates" "$work/four-driver"
+python reports/ancestral_enzymes/distance_profile.py simulation "$work/four-rates" "$work/four-profiles.tsv"
+```

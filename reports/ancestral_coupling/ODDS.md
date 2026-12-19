@@ -87,9 +87,9 @@ python "$c/check_odds.py"
 python "$d/check_standard.py"
 python "$d/standard.py" "$work/fits" "$work/predictions" "$work/coupled" \
   "$work/standard-odds" --profile-odds
-python "$c/check_simulation_odds.py" "$work/single" "$work/four"
-python "$c/simulation_odds.py" "$work/single" "$work/single-odds"
-python "$c/simulation_odds.py" "$work/four" "$work/four-odds"
+python "$c/check_simulation_odds.py" "$work/main" "$work/four-rates"
+python "$c/simulation_odds.py" "$work/main" "$work/single-odds"
+python "$c/simulation_odds.py" "$work/four-rates" "$work/four-odds"
 ```
 
 The [focal comparison command](USAGE.md) exposes this method as
@@ -119,3 +119,53 @@ and constant scaling and agreed with joint optimization to 1e−6 in
 the predicted counts. The comparison command with all optional count
 models and these two families of adjustments retained the original
 PGK branch-pair predictions exactly.
+
+## Held-out N/S odds
+
+In the [37 mammalian enzymes](../ancestral_enzymes/standard_odds_contrasts.tsv)
+after excluding sister pairs, adding contact decay to the calibrated
+global prediction changed the N/S log score per observed N by 0.000311
+[−0.000317, 0.001069] under empirical_all and −0.000012 [−0.000522,
+0.000417] under codon. Reductions in absolute log near/far contrast
+were −0.00289 [−0.00757, 0.00100] and 0.00151 [−0.00033, 0.00334].
+The bounded proposals yielded odds changes of 0.000125 and −0.000007
+and contrast reductions of 0.000394 and 0.000049. All four intervals
+for those changes included zero.
+
+The next table uses the contact background in each reconstructed
+simulation panel. It compares the incremental contact step against
+the calibrated global predictor. N2 uses the N-only urn with second
+moment. Both columns favor the additional contact step when positive.
+The contrast uses absolute log error against the generating value.
+The two reconstruction panels have different seed streams.
+
+| Fit and proposal | Scaffold | Odds gain per N | Near/far error reduction |
+| --- | --- | ---: | ---: |
+| Single rate, N2 decay | PEPC | 0.000250 [0.000053, 0.000458] | 0.00219 [−0.00360, 0.00818] |
+| Single rate, N2 decay | PGK | 0.000197 [−0.000376, 0.000844] | 0.00516 [−0.00233, 0.01341] |
+| Four rates, N2 decay | PEPC | 0.000056 [−0.000342, 0.000451] | 0.00034 [−0.01057, 0.01009] |
+| Four rates, N2 decay | PGK | 0.000543 [0.000023, 0.001163] | 0.00293 [−0.00336, 0.00939] |
+| Four rates, bounded N2 | PEPC | 0.000169 [−0.000008, 0.000357] | 0.00299 [0.00016, 0.00587] |
+| Four rates, bounded N2 | PGK | −0.000135 [−0.000535, 0.000208] | 0.00014 [−0.00264, 0.00274] |
+| Four rates, bounded codon | PEPC | 0.000053 [−0.000098, 0.000240] | 0.00006 [−0.00125, 0.00186] |
+| Four rates, bounded codon | PGK | −0.000062 [−0.000377, 0.000253] | 0.00105 [−0.00013, 0.00268] |
+
+The four-rate N2 result on PEPC for the bounded contact step gave
+a contrast reduction of −0.00085 [−0.00290, 0.00131] against the
+analogous sequence step. For PGK the difference was −0.00351
+[−0.00767, 0.00063]. In the comparison of signal to drift, the
+incremental N2 decay recovered 7.0% and 6.8% of the pooled excess
+in the single-rate study, and 6.7% and 9.5% for four rates. The
+bounded incremental N2 step recovered 7.4% and 9.6% after odds
+calibration. The shape calibration discards changes of scale that
+can be informative for this task. No consistent improvement over
+both the global and linear controls emerged.
+
+The full tables include all nine scenarios in each of 96 single-rate
+blocks per scaffold and six scenarios in each of 32 four-rate blocks.
+They use the source and software in the [reconstruction study](README.md#recovery-after-four-category-reconstruction).
+
+| Fitted model | Changes | Recovery | Fitted strengths |
+| --- | --- | --- | --- |
+| Single rate | [Contrasts](single_odds_effects.tsv) | [Shifts](single_odds_shifts.tsv) | [Weights](single_odds_weights.tsv) |
+| Four categories | [Contrasts](four_rate/odds_effects.tsv) | [Shifts](four_rate/odds_shifts.tsv) | [Weights](four_rate/odds_weights.tsv) |

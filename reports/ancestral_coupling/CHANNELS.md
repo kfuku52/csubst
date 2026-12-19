@@ -123,3 +123,32 @@ difference. Fourteen of the 96 seeds had lower C error and higher N
 error with contacts than without the correction. In PGK this happened
 in nine seeds. PGK mean N error increased by 0.01210 with contacts,
 even as mean C error fell by 0.00234.
+
+## Four-category simulations
+
+[Component errors](four_rate/channels.tsv) · [Paired reductions](four_rate/reductions.tsv)
+
+There are 32 complete seeds per scaffold in the [independent
+four-category comparison](README.md#recovery-after-four-category-reconstruction).
+For the contact arm and fitted distances, the table shows mean absolute
+log near/far errors. All three methods start from the second-moment
+N-only urn. The S component remains fixed within each scaffold.
+
+| Scaffold | N adjustment | N | S | C |
+| --- | --- | ---: | ---: | ---: |
+| PEPC | None | 0.27358 | 0.15082 | 0.35588 |
+| PEPC | Contact decay | 0.24390 | 0.15082 | 0.30773 |
+| PEPC | Global decay | 0.21957 | 0.15082 | 0.28870 |
+| PGK | None | 0.95067 | 0.38131 | 1.09441 |
+| PGK | Contact decay | 0.93232 | 0.38131 | 1.06337 |
+| PGK | Global decay | 0.91820 | 0.38131 | 1.04688 |
+
+Relative to no adjustment, both N and C errors decreased under contact
+decay in 20 PEPC and 13 PGK seeds. C improved while N got worse in
+four and five seeds respectively. Relative to global decay, the mean
+reductions in N were −0.02432 [−0.05949, 0.01119] and −0.01412
+[−0.06165, 0.03162]. For C they were −0.01903 [−0.05274, 0.01302]
+and −0.01648 [−0.06643, 0.03147]. A benefit over the unadjusted
+expectation does not establish a spatial explanation. The intervals
+here use the channel analysis resampling stream. Small differences
+from the driver analysis reflect separate bootstrap draws.
