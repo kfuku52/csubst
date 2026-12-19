@@ -5,6 +5,7 @@ from contextlib import chdir, redirect_stderr, redirect_stdout
 import hashlib
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
 from zipfile import ZipFile
@@ -12,7 +13,8 @@ from zipfile import ZipFile
 import numpy as np
 import pandas as pd
 
-from strength_grid import ALL, estimates
+from strength_grid import ALL as FIXED
+from strength_grid import estimates
 from all_sites import divergence, parent_distance, structural, unmasked_fold
 from compose import HERE
 from fit_all_sites import load_weights
@@ -22,10 +24,18 @@ from refit_sites import study_inputs
 from evaluate_refits import metrics
 from scores import log_change
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ancestral_structure'))
+from apply_varying import VARIABLE, version
+from recovery import augment
+
+ALL = [*FIXED, *VARIABLE]
+
 
 def signature(matched):
     code = hashlib.sha256(matched['source'].encode())
-    for file in [Path(__file__), HERE / 'all_weights.tsv', *[HERE / (k + '.py') for k in
+    code.update(version().encode())
+    for file in [Path(__file__), HERE.parent / 'ancestral_structure/recovery.py', HERE / 'all_weights.tsv',
+                 *[HERE / (k + '.py') for k in
                  ('strength_grid', 'all_sites', 'fit_all_sites', 'predict_all_sites', 'predict_shrinkage',
                   'shrinkage', 'evaluate_refits')]]:
         code.update(hashlib.sha256(file.read_bytes()).digest())
@@ -65,6 +75,9 @@ def score(reference, y, parent, profiles, pairs, test, mapping):
         syn = reference['codon_ecs' if label == 'codon' else 'ecs']
         totals, gains, params = estimates(y, profiles[label], g, valid, ~test, fold, weights[label])
         np.testing.assert_allclose(totals['raw'], reference[label], rtol=1.e-9, atol=1.e-12)
+        augment(label, y, profiles[label], g, ~test, fold, totals, gains, params)
+        if set(totals) != set(ALL) or set(gains) != set(ALL):
+            raise ValueError('Unexpected set of estimators.')
         for model in ALL:
             e = totals[model]
             count = log_change(n, e, reference[label]) - (e - reference[label]).sum()

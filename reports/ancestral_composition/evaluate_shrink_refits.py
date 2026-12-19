@@ -6,7 +6,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from shrink_refits import ALL, ARMS, BASES, FIRST, FITS, N, settings, signature, validate
+from shrink_refits import ALL, ARMS, BASES, FIRST, FITS, FIXED, N, VARIABLE, settings, signature, validate
+from evaluate_varying import PRIMARY
 from evaluate_matched import ERRORS, SCORES, summarize
 from evaluate_refits import metrics, shifts
 from distance_profile import QUARTILES, bounds, dispersion, frequencies, log_omega
@@ -25,6 +26,9 @@ for key in ['pair_VA', 'pair_VAP']:
     for a, b in [('local_', ''), ('slope_', ''), ('damped_', 'slope_'), ('damped_', 'local_')]:
         TESTS.append((a + key, b + key))
 TESTS.extend([(p + 'pair_VAP', p + 'pair_VA') for p in ['slope_', 'local_']])
+# The empirical profiles label the unadjusted counts "none".
+DECAY = [(k, 'raw' if other == 'none' else other) for k, other in PRIMARY]
+DECAY.extend([('common_VA', 'raw'), ('smooth_VAP', 'raw'), ('local_VAP', 'raw')])
 
 
 def verify_group(group, raw, base, order):
@@ -47,6 +51,9 @@ def verify_group(group, raw, base, order):
     np.testing.assert_allclose(frame.contrast, logs[:, 0] - logs[:, -1], atol=1.e-12)
     for key in ['level', 'contrast']:
         np.testing.assert_allclose(frame[key + '_error'], np.abs(frame[key] - frame['target_' + key]), atol=1.e-12)
+    for key in ['common_VAP', 'common_VAS']:
+        np.testing.assert_array_equal(frame.loc[key, [*ERRORS, *SCORES, *QUARTILES]].to_numpy(float),
+                                      frame.loc['common_VA', [*ERRORS, *SCORES, *QUARTILES]].to_numpy(float))
     for prefix, cross in [('', 'local_'), ('damped_', 'slope_')]:
         ref = prefix + 'global'
         same = [k for k in ALL if k.startswith((prefix + 'site_', prefix + 'pair_', cross + 'pair_'))]
@@ -109,7 +116,7 @@ def records(root, matched, *, available=False):
 def paired(group, weights, tests=TESTS):
     blocks = {key: row.set_index('seed').sort_index() for key, row in group.groupby(['fit', 'model'])}
     seeds = next(iter(blocks.values())).index
-    if len(seeds) != weights.shape[1] or any(not v.index.equals(seeds) for v in blocks.values()):
+    if not seeds.is_unique or len(seeds) != weights.shape[1] or any(not v.index.equals(seeds) for v in blocks.values()):
         raise ValueError('Seed mismatch.')
     for model, control in tests:
         for field in ERRORS + (SCORES if group.distance.iloc[0] == 'inferred' else []):
@@ -155,6 +162,12 @@ def evaluate(data, out, *, tests=TESTS, params=PARAMS):
         print(title, len(table), 'rows', flush=True)
 
 
+def summaries(data, out):
+    evaluate(data[data.model.isin(FIXED)], out)
+    decay = data[data.model.isin(['raw', 'global', *VARIABLE])]
+    evaluate(decay, out / 'varying', tests=DECAY, params=['raw_slope'])
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ['root', 'matched']:
@@ -166,4 +179,4 @@ if __name__ == '__main__':
     data = pd.concat(records(args.root, args.matched, available=args.audit_available), ignore_index=True)
     print(len(data), 'predictions verified', flush=True)
     if args.out:
-        evaluate(data, args.out)
+        summaries(data, args.out)

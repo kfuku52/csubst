@@ -80,3 +80,9 @@ rate fits. Count and allocation scores use the summed observed N
 within each resample as denominator. A seed with zero mass is
 undefined for these scores. Distance errors give each defined seed
 equal weight. Positive effects always favor the candidate.
+
+The same run also evaluates [varying slopes](../ancestral_structure/RECOVERY.md)
+in a separate `varying` subdirectory. The input files and the 19
+fixed and attenuated profiles per baseline are shared. The joint
+replay checks all model names, alignment identities and fold counts
+before resampling.

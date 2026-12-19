@@ -1,8 +1,12 @@
 """Check paired reconstruction score intervals against explicit seed resampling."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import numpy as np
 import pandas as pd
 
-from evaluate_shrink_refits import ERRORS, FITS, SCORES, frequencies, paired
+from evaluate_shrink_refits import (ALL, DECAY, ERRORS, FITS, FIXED, PARAMS, SCORES, TESTS, VARIABLE,
+                                    frequencies, paired, summaries)
 
 
 def test():
@@ -43,5 +47,35 @@ def test():
     print('Reproduced 15 paired estimates and intervals with zero mass and unequal missing seeds.')
 
 
+def pipeline(out):
+    """Run both summary paths with all model names and known signal shifts."""
+    rows = []
+    for fit in FITS:
+        for k in range(3):
+            for arm in ['signal', 'drift']:
+                for i, model in enumerate(ALL):
+                    shift = float(arm == 'signal')
+                    info = {name: float(i) for name in [*ERRORS, *SCORES, *PARAMS]}
+                    rows.append(dict(dataset='test', arm=arm, seed=k, fit=fit, distance='inferred', model=model,
+                                     baseline='codon', mass=1., contrast=k + .25*shift, target_contrast=.5*shift,
+                                     level=k + shift, target_level=shift, **info))
+    assert len(ALL) == len(set(ALL))
+    summaries(pd.DataFrame(rows), out)
+    for folder, models, tests in [(out, FIXED, TESTS), (out / 'varying', ['raw', 'global', *VARIABLE], DECAY)]:
+        assert len(tests) == len(set(tests))
+        effects, shifts, means = [pd.read_table(folder / (key + '.tsv')) for key in ['effects', 'shifts', 'means']]
+        assert set(means.model) == set(shifts.model) == set(models)
+        assert set(zip(effects.model, effects.control)) == set(tests)
+        assert len(effects) == len(tests) * 2 * 3 * (len(ERRORS) + len(SCORES))
+        assert set(shifts[shifts.metric == 'contrast'].bias) == {-.25}
+        assert set(shifts[shifts.metric == 'level'].bias) == {0.}
+        contrast = effects[(effects.model == 'global') & (effects.control == 'raw') & (effects.fit == 'four')]
+        assert set(contrast[contrast.metric.isin(ERRORS)].gain) == {-1.}
+        assert set(contrast[contrast.metric.isin(SCORES)].gain) == {1.}
+    print('Verified all fixed and varying-slope comparisons and both signal shift summaries.')
+
+
 if __name__ == '__main__':
     test()
+    with TemporaryDirectory() as tmp:
+        pipeline(Path(tmp) / 'results')

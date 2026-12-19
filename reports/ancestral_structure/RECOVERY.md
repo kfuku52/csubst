@@ -34,3 +34,25 @@ the comparisons before calculating the new simulation predictions.
   replicates. The original simulation has a contact effect in one arm
   but no explicit packing-dependent global slope. This exercise checks
   sensitivity to misspecification and the loss of genuine signals.
+
+## Reproduction
+
+Follow the [attenuation replay](../ancestral_composition/SHRINK_REFITS.md#reproduction)
+from this revision, with the same software and the same two scaffold
+inputs. It computes both analyses from each projection. The
+[additional predictors](recovery.py) first reconstruct the common
+global estimate from the per-site normalization, checking every
+focal N total and allocation score. They then apply the common,
+local and smooth coefficients from the [held-out test](VALIDATION.md).
+The global slope, clade split and parental distributions are fixed.
+For each count baseline the estimates of the common VA, VAP and VAS
+must agree exactly. No arm label, target or inferred distance enters
+the prediction.
+
+The [evaluator](../ancestral_composition/evaluate_shrink_refits.py)
+uses the label `raw` for the unadjusted estimator called `none`
+in the empirical profiles. The subdirectory `replayed-summary/varying`
+contains `effects.tsv`, `means.tsv` and `shifts.tsv`. The
+[numerical check](../ancestral_composition/check_replay_scores.py)
+also runs all contrasts and both shift summaries against a test
+input with known changes, including the unadjusted comparison.
