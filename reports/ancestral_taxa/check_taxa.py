@@ -1,8 +1,13 @@
 """Independent checks for the two-panel comparison and transfer of static site weights."""
+import argparse
+from contextlib import chdir, redirect_stderr, redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import numpy as np
 
 from evaluate_taxa import METRICS, PANELS, effects, frequencies
-from predict import adjusted, oriented, site_average
+from predict import KEY, adjusted, oriented, parent_distance, projections, site_average
 
 
 def check_paired():
@@ -75,7 +80,28 @@ def check_static():
     np.testing.assert_allclose(gain, np.sum(obs * np.log(updated / prior), axis=1), atol=1.e-14)
 
 
+def check_missing(fits):
+    """Confirm that two fully masked nonmammalian codon columns do not enter the contrasts."""
+    for gene, position in [('GAPDH', 2), ('PKM', 126)]:
+        root = fits.resolve() / gene
+        seq = [s for s in (root / 'tips.fa').read_text().splitlines() if not s.startswith('>')]
+        missing = np.all([[s[i:i+3] == '---' for i in range(0, len(s), 3)] for s in seq], axis=0)
+        np.testing.assert_array_equal(np.flatnonzero(missing) + 1, [position])
+        with TemporaryDirectory() as tmp, chdir(tmp), Path('projection.log').open('w') as log, \
+                redirect_stdout(log), redirect_stderr(log):
+            frame, y, codon, _, info, n, _ = projections(root)
+            _, valid = parent_distance(info.aa_parent[info.aa_rows], frame[KEY].to_numpy())
+        for values in [y, codon, n, valid]:
+            assert not np.any(values[:, missing])
+        print(gene, position, 'has zero event mass and no parental comparisons.')
+
+
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--fits', type=Path)
+    args = parser.parse_args()
     check_paired()
     check_static()
+    if args.fits:
+        check_missing(args.fits)
     print('Paired gene draws, static transfer and site scores verified.')

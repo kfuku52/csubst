@@ -114,6 +114,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--quality', type=Path, help='Also repeat after excluding problematic nonmammalian fits')
     args = parser.parse_args()
     panel = pd.read_table(HERE / 'manifest.tsv')
     genes = sorted(panel.loc[panel.status == 'included', 'gene'])
@@ -121,8 +122,20 @@ def main():
     audit = pd.read_table(args.root / 'diagnostics.tsv')
     validate(data, audit, genes)
     contrasts = pd.DataFrame(compare(data, genes))
+    tables = dict(genes=data, diagnostics=audit, contrasts=contrasts)
+    if args.quality:
+        quality = pd.read_table(args.quality)
+        if sorted(quality.gene) != genes:
+            raise ValueError('Unexpected set of quality checks.')
+        use = quality[['warning_lines', 'nonfinite']].eq(0).all(axis=1)
+        keep = sorted(quality.loc[use, 'gene'])
+        if not keep:
+            raise ValueError('No unaffected fits for sensitivity check.')
+        reduced = data[data.dataset.isin(keep)]
+        subset = pd.DataFrame(compare(reduced, keep))
+        tables['sensitivity'] = subset[subset.panel == 'other']
     args.out.mkdir()
-    for name, frame in [('genes', data), ('diagnostics', audit), ('contrasts', contrasts)]:
+    for name, frame in tables.items():
         frame.to_csv(args.out / (name + '.tsv'), sep='\t', na_rep='NA', index=False, float_format='%.10g')
         print(name, len(frame), 'rows')
 
