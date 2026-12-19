@@ -13,7 +13,7 @@ from predict_shrinkage import BASES, HERE, KEY, load_weights, predictions
 from all_sites import NAMES, divergence, parent_distance, structural, unmasked_fold
 import conditional_sites
 import estimate as common
-from reference import map_structure, read_alignment
+from reference import map_structure, read_alignment, validate
 from scores import score
 from unrounded import checked_reference, codon_projections, projections
 
@@ -29,6 +29,8 @@ def parser():
     cli.add_argument('--omit_gene', help='Exclude one of the 37 training genes from the frozen coefficients.')
     cli.add_argument('--site_predictions', action='store_true',
                      help='Also allocate raw N expectations over sites without changing any pair total or omegaC.')
+    cli.add_argument('--distance_diagnostics', action='store_true',
+                     help='Compare quartiles and distance slopes. With a structure, include matched 8 Å controls.')
     cli.add_argument('--seed', type=int, default=892)
     # The branch partition here has no N-only urn. Use the background
     # group for validation and discard the corresponding extra column.
@@ -36,7 +38,7 @@ def parser():
     return cli
 
 
-def prepare(args):
+def prepare(args, *, include_edges=False):
     if args.outdir.exists() or args.outdir.is_symlink():
         raise FileExistsError(f'Choose a new output directory: {args.outdir}')
     if args.labels == 'branch_id' and args.background is None:
@@ -60,19 +62,23 @@ def prepare(args):
     fit = common.validate_prefit(args, sources) if args.iqtree_prefix else None
     records, sites = read_alignment(args.alignment_file)
     info = dict(sites=sites, warnings=[], coordinates=args.structure_file is not None)
-    xyz, mapped = None, None
+    xyz, mapped, edges = None, None, None
     if args.structure_file is not None:
         args.chain = 'A' if args.chain is None else args.chain
-        _, mapped = map_structure(args, records, info, include_coordinates=True)
+        edges, mapped = map_structure(args, records, info, include_coordinates=True)
+        if args.distance_diagnostics:
+            edges = validate(edges, sites)
+            info['nonlocal_contacts'] = int((edges.site_b - edges.site_a > 2).sum())
         xyz = np.full((sites, 3), np.nan)
         xyz[mapped.site.to_numpy() - 1] = mapped[['ca_x', 'ca_y', 'ca_z']].to_numpy()
     args.focal = args.focal.resolve()
     if args.background:
         args.background = args.background.resolve()
-    return sources, inputs, weights, fit, info, mapped, structural(xyz)
+    prepared = sources, inputs, weights, fit, info, mapped, structural(xyz)
+    return (*prepared, edges) if include_edges else prepared
 
 
-def focal_estimates(root, args, options, weights, mapping):
+def focal_estimates(root, args, options, weights, mapping, *, edges=None):
     projection = [*options, '--max_arity', '3']
     codon = codon_projections(projection)
     g, info, rates, n = common.load(projection)
@@ -83,6 +89,11 @@ def focal_estimates(root, args, options, weights, mapping):
     ref, recovered = checked_reference(common.counts(root, pairs), projected)
     tv, valid = parent_distance(info.aa_parent[info.aa_rows], pairs)
     wide = divergence(tv, valid)
+    matched, maps = [], None
+    if args.distance_diagnostics:
+        import focal_distance as distance
+        if edges is not None:
+            maps = distance.matched_features(info.aa_parent[info.aa_rows], pairs, edges, wide)
     fold = unmasked_fold(tv, valid, ~test, test, mapping)
     sites = pd.DataFrame(fold.x[:, :len(NAMES)], columns=['rank_' + k for k in NAMES])
     sites.insert(0, 'site', np.arange(1, len(sites) + 1))
@@ -107,6 +118,8 @@ def focal_estimates(root, args, options, weights, mapping):
         totals, allocation, params = predictions(b, y, wide, valid, ~test, fold, weights[label])
         strengths.append(dict(baseline=label, **params))
         syn = ref['codon_ecs' if label == 'codon' else 'ecs'][test]
+        if maps is not None:
+            matched.extend(distance.matched(out, label, b, y, syn, maps, test, g['float_tol']))
         data = out.assign(**{label: ref[label][test], 'codon_ECS' if label == 'codon' else 'ECSany2spe': syn})
         for name, e in [('none', ref[label][test]), *totals.items()]:
             result = out.assign(baseline=label, adjustment=name, ECNany2spe=e, ECSany2spe=syn)
@@ -130,6 +143,11 @@ def focal_estimates(root, args, options, weights, mapping):
               'calibration.tsv': pd.DataFrame(strengths), 'scores.tsv': pd.DataFrame(predictive), 'sites.tsv': sites}
     warnings = common.cautions(summary)
     analysis = {}
+    if args.distance_diagnostics:
+        diagnostics, cautions = distance.diagnostics(pairs_out, edges, matched)
+        tables.update(diagnostics)
+        warnings.extend(cautions)
+        analysis['distance_diagnostics'] = distance.METHOD
     if conditional:
         placements, scores = zip(*conditional, strict=True)
         tables[conditional_sites.PREDICTIONS] = pd.concat(placements, ignore_index=True)
@@ -150,7 +168,7 @@ def focal_estimates(root, args, options, weights, mapping):
 
 
 def run(args):
-    sources, inputs, weights, fit, info, mapped, mapping = prepare(args)
+    sources, inputs, weights, fit, info, mapped, mapping, edges = prepare(args, include_edges=True)
     with TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         options = common.search_checked(root, args, sources)
@@ -160,7 +178,7 @@ def run(args):
         (root / 'projection').mkdir()
         with chdir(root / 'projection'), (root / 'projection.log').open('w') as log, \
                 redirect_stdout(log), redirect_stderr(log):
-            tables, analysis = focal_estimates(root, args, options, weights, mapping)
+            tables, analysis = focal_estimates(root, args, options, weights, mapping, edges=edges)
         if inputs != {k: common.digest(path) for k, path in sources.items()}:
             raise ValueError('An input changed during estimation.')
         if len(tables['sites.tsv']) != info['sites']:

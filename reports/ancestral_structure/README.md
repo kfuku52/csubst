@@ -88,8 +88,10 @@ Codon で0.00349［−0.00170, 0.00889］だった。詰まり具合に応じて
 ## 手元のデータで試す
 
 * [配列のみ、立体構造あり、部位予測を比較する日本語の実行例](../ancestral_composition/FOCAL.md)
-  では、`focal.py --site_predictions` で枝対の未補正ωCを変えずに
-  部位ごとの期待Nと予測スコアを出力できる。
+  では、`focal.py --distance_diagnostics` で4距離帯のωC、距離の傾き、
+  NとN/Sの予測スコアを比較できる。構造を指定すると、接触補正と同じ部位を
+  使う対照も出力する。`--site_predictions` を加えると、枝対の未補正ωCを
+  変えずに部位ごとの期待Nと予測スコアも出力できる。
 * [8 Åの接触情報に基づく補正の実行例](../ancestral_coupling/USAGE.md)では、
   背景枝、評価枝、構造、配列を指定できる。丸め前の解析には
   [精度の確認](../ancestral_enzymes/QUALITY.md)も参照。

@@ -11,6 +11,7 @@ import pandas as pd
 
 import check_conditional_sites as placement
 from focal import BASES, KEY, NAMES, WEIGHTS, common, load_weights, parser, prepare, run
+import check_focal_distance as distance
 from audit_output import COUNTS, audit_counts, indexed, rows
 from all_sites import counts, divergence, parent_distance, structural, unmasked_fold
 from check_estimate import PDB, REPO, invalid
@@ -30,6 +31,8 @@ def audit(root):
         required.update([placement.PREDICTIONS, placement.SCORES])
     elif 'site_predictions' in info:
         raise ValueError('Unknown site prediction method.')
+    if 'distance_diagnostics' in info:
+        required.update(distance.files(info))
     if info['status'] != 'complete' or not info['unrounded_counts'] or set(info['outputs']) != required:
         raise ValueError('Unexpected result files or manifest.')
     for name in required:
@@ -91,6 +94,8 @@ def audit(root):
     result = audit_counts(root, info, focal, pooled.copy(), curve, {})
     if conditional:
         placement.audit(root, weights, pooled, sites.observed_n)
+    if 'distance_diagnostics' in info:
+        distance.audit(root, info, expected)
     return result
 
 
@@ -106,6 +111,11 @@ def compare(sequence, structure):
         raise ValueError('Supply the same site prediction option in each run.')
     if has_sites:
         files.extend([placement.PREDICTIONS, placement.SCORES])
+    has_distance = (sequence / distance.SUMMARY).exists()
+    if has_distance != (structure / distance.SUMMARY).exists():
+        raise ValueError('Supply the same distance option in each run.')
+    if has_distance:
+        files.extend([distance.SUMMARY, distance.EFFECTS])
     for file in files:
         # Check the exported decimal strings. In the sequence-only
         # coefficient file P and S contain only literal zeros.
@@ -130,6 +140,17 @@ def compare(sequence, structure):
         edited['outputs'][path.name] = common.digest(path)
         meta.write_text(json.dumps(edited))
         invalid(lambda: audit(copied), 'Inconsistent OCNany2spe')
+        if has_distance:
+            shutil.copyfile(sequence / path.name, path)
+            edited['outputs'][path.name] = common.digest(path)
+            path = copied / distance.SUMMARY
+            data = pd.read_table(path, dtype=str, keep_default_na=False)
+            data.loc[0, 'rank_slope'] = '9999999'
+            data.to_csv(path, sep='\t', index=False)
+            edited['outputs'][path.name] = common.digest(path)
+            meta.write_text(json.dumps(edited))
+            invalid(lambda: audit(copied), 'Incorrect distance slope' if data.loc[0, 'rank_status'] == 'ok'
+                    else 'Inconsistent rank_slope')
         if has_sites:
             shutil.copyfile(sequence / path.name, path)
             edited['outputs'][path.name] = common.digest(path)
@@ -145,6 +166,15 @@ def compare(sequence, structure):
 
 def checks(tmp):
     placement.checks(invalid)
+    pair = np.array([[1, 2]])
+    for model in ['urn', 'codon']:
+        directory = tmp / model
+        directory.mkdir()
+        table = directory / 'csubst_cb_2.tsv'
+        repeated = pd.DataFrame(np.repeat(pair, 2, axis=0), columns=KEY)
+        repeated.to_csv(table, sep='\t', index=False)
+        invalid(lambda: common.counts(tmp, pair), 'Duplicate branch pair in the ' + model)
+        repeated.iloc[:1].to_csv(table, sep='\t', index=False)
     focal = tmp / 'tips'
     focal.write_text('a\nb\n')
     aln = tmp / 'tips.fa'
@@ -187,7 +217,7 @@ def single_pair(tmp):
     dest = tmp / 'single'
     args = parser().parse_args(['--alignment_file', str(aln), '--rooted_tree_file', str(tree),
                                 '--focal', str(path), '--outdir', str(dest), '--iqtree_model', 'ECMK07+F',
-                                '--site_predictions'])
+                                '--site_predictions', '--distance_diagnostics'])
     before = {k: common.digest(p) for k, p in common.filenames(args).items()}
     result = run(args)
     assert before == {k: common.digest(p) for k, p in common.filenames(args).items()}
@@ -197,6 +227,8 @@ def single_pair(tmp):
     _, site_scores = placement.read(dest)
     assert site_scores.allocation_gain[site_scores.pairs == 0].isna().sum() == 12
     assert pd.read_table(dest / 'contrast.tsv').near_over_far.isna().all()
+    diagnostic = pd.read_table(dest / distance.SUMMARY)
+    assert (diagnostic.bands == 1).all() and diagnostic[['rank_slope', 'path_slope']].isna().all().all()
     invalid(lambda: run(args), 'new output', FileExistsError)
     print('Verified a new fit, unmodified inputs and a single focal pair with no far band.')
 
@@ -224,7 +256,7 @@ def clade(fits, models, panel, gene, out):
                                 '--seed', (root / 'complete').read_text().split()[1], '--labels', 'branch_id',
                                 '--focal', str(out / 'focal.txt'), '--background', str(out / 'background.txt'),
                                 '--structure_file', str(cif), '--chain', coords.loc[gene, 'chain'],
-                                '--reference_tip', 'hg38', '--site_predictions', *omission])
+                                '--reference_tip', 'hg38', '--site_predictions', '--distance_diagnostics', *omission])
     info = run(args)
     assert info['iqtree']['provenance_checked'] and info['training_pairs'] == train.sum()
     assert audit(dest) == (test.sum(), 30)
@@ -267,6 +299,7 @@ def clade(fits, models, panel, gene, out):
         worst = max(worst, np.max(np.abs(rows_now.ECNany2spe - e)))
     site_error = placement.independent(dest, primary, test, y, fold, ranks, coefs,
                                        rows_now.quartile.to_numpy(), NAMES)
+    distance.independent(root, dest, cb, primary, y, parent, train, test)
     print(gene, int(test.sum()), int(train.sum()), 'pairs, 30 profiles, largest N difference', worst,
           'largest site difference', site_error)
 

@@ -51,7 +51,9 @@ def fit_effects(obs, e, features, test):
 def counts(root, pairs):
     frames = []
     for model in ('urn', 'codon'):
-        cb = pd.read_table(root / model / 'csubst_cb_2.tsv').set_index(KEY, verify_integrity=True)
+        cb = pd.read_table(root / model / 'csubst_cb_2.tsv').set_index(KEY)
+        if not cb.index.is_unique:
+            raise ValueError(f'Duplicate branch pair in the {model} table.')
         frames.append(cb.loc[pd.MultiIndex.from_arrays(pairs.T, names=KEY)])
     urn_cb, codon_cb = frames
     common = ['dist_bl', 'OCNany2spe', 'OCSany2spe']
