@@ -182,3 +182,50 @@ python reports/ancestral_coupling/check_joint.py
 python reports/ancestral_coupling/empirical.py "$work/controls" "$work/controls" "$work/tree-joint" --controls --joint-context
 python reports/ancestral_coupling/empirical_scores.py "$work/tree-joint" "$work/joint-summary" --controls
 ```
+
+## Bounded agreement on the 37 mammalian enzymes
+
+[Per-gene predictions](enzyme_genes.tsv) · [Coefficients](enzyme_coefficients.tsv) ·
+[Paired comparisons](enzyme_contrasts.tsv) · [Within-fold profiles](enzyme_stratified.tsv) ·
+[Fixed-mass predictions](enzyme_preserved.tsv) · [Fixed-mass comparisons](enzyme_preserved_contrasts.tsv)
+
+Of 555 background fits per model, the contact coefficient was at its
+lower limit in 430 codon and one N second-moment fit. The rest were
+interior. On the 144,039 clade holdouts the N second-moment model showed
+a benefit from local variation in agreement relative to a constant.
+It did not distinguish contacts from the same number of linear neighbors.
+The table gives mean **gains from contacts** over each reference. Count
+scores are per observed N match. The near/far column reports decreases
+in absolute log ratio. Intervals resample 37 genes 10,000 times.
+
+| Baseline | Reference | Count gain (95% interval) | Near/far gain (95% interval) |
+| --- | --- | ---: | ---: |
+| N second moment | Constant | +0.00245 [0.00149, 0.00356] | +0.02072 [0.01341, 0.02770] |
+| N second moment | Global | +0.00052 [−0.00001, 0.00111] | +0.00531 [0.00133, 0.00943] |
+| N second moment | Linear | −0.00010 [−0.00082, 0.00070] | +0.00010 [−0.00399, 0.00434] |
+| N second moment | Shuffled | +0.00096 [0.00028, 0.00176] | +0.00823 [0.00398, 0.01281] |
+| Codon | Constant | +0.00008 [−0.00002, 0.00020] | +0.00265 [0.00029, 0.00542] |
+| Codon | Global | −0.00002 [−0.00008, 0.00002] | +0.00004 [−0.00075, 0.00084] |
+| Codon | Linear | −0.00001 [−0.00004, 0.00003] | +0.00006 [−0.00044, 0.00059] |
+
+Allocation gain over global was −0.00012 [−0.00149, 0.00119] for the N
+second moment. Its odds score was defined for 34 genes because three
+rounded S expectations were zero at positive S observations. See the
+[precision check](../ancestral_enzymes/QUALITY.md) for this issue. Using
+only internal branches to estimate rates and terminal background pairs
+to fit the coefficient gave a count gain of +0.00027 over global and
++0.00014 over linear. The corresponding near/far gains were −0.00004
+and −0.00092.
+
+With the N second moment and the original mass restored separately
+for each test fold, the near/far gain was +0.00381 over global and
++0.00031 [−0.00235, 0.00305] over linear. Within-fold comparison was
+possible in 414/555 folds covering 59,610 of 72,031 near or far pairs.
+The mean absolute log contrast was 0.41053 before correction, 0.41819
+for global, 0.41365 for contacts and 0.41364 for linear neighbors.
+Conditioning on fold membership changed the comparison with the
+original expectations and again left contact and linear nearly tied.
+
+```sh
+python reports/ancestral_coupling/rescale.py "$work/coupled" "$work/preserved-enzymes"
+```
