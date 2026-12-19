@@ -48,6 +48,53 @@ by −0.00048 and −0.00113. The bounded contact adjustment changed each
 uncorrected contrast by less than 0.006. The additional agreement in
 this model is nonnegative and can reach its lower boundary.
 
+## Replication across 37 mammalian enzymes
+
+[Gene scores](genes.tsv) · [Signed changes](trends.tsv) ·
+[Contact comparisons](contrasts.tsv) · [Prediction changes by gene](expectation_genes.tsv) ·
+[Mean prediction changes](expectation.tsv)
+
+All three analyses used the same 144,039 clade pairs. Both unadjusted
+expectations were positive throughout. Averages give each gene equal
+weight. The table uses signed log near/far contrasts without the extra
+structural calibration. Sharing the ancestor and category increased
+both component contrasts, leaving their difference relatively stable.
+
+| Pairs | Shared for | N | S | ωC |
+| --- | --- | ---: | ---: | ---: |
+| All | Neither | +0.4186 | +0.1140 | +0.3046 |
+| All | Observations | +0.4876 | +0.2013 | +0.2863 |
+| All | Both | +0.4867 | +0.1943 | +0.2924 |
+| Terminal | Neither | +0.2638 | +0.1283 | +0.1355 |
+| Terminal | Observations | +0.3320 | +0.2021 | +0.1299 |
+| Terminal | Both | +0.3325 | +0.1979 | +0.1345 |
+
+With joint observations fixed, integrating the expectations changed
+the unadjusted count scores by +0.02688 [0.01739, 0.03510] per N
+and +0.04298 [0.04038, 0.04564] per S. At the same time the odds and
+allocation scores fell by 0.01374 [0.00792, 0.02093] and 0.01378
+[0.01054, 0.01705] per N. Intervals here and below are percentile
+intervals from 10,000 draws of complete genes.
+
+Under full integration, adding contact decay to the global fit reduced
+the absolute log near/far contrast by 0.00801 [−0.00084, 0.01661].
+The count gain was +0.00055 [−0.00063, 0.00187], the odds gain
++0.00073 [−0.00087, 0.00246] and the allocation gain −0.00394
+[−0.00654, −0.00158]. The bounded contact model gave a small reduction
+over constant agreement (+0.00248) and little over global agreement
+(+0.00001). On 46,414 terminal pairs the incremental decay term improved
+the odds score (+0.00206 [0.00041, 0.00420]) while allocation got worse
+(−0.00662) and the near/far reduction was +0.00025.
+
+Removing sisters **only when scoring** left 142,440 pairs. With joint
+observations and predictions the absolute log contrast changed from
+0.36595 to 0.34755 with contacts alone, 0.28169 with whole-sequence
+decay and 0.27389 with both. The last increment was +0.00780
+[−0.00086, 0.01614]. Contact decay alone also had no clear advantage
+over either linear or shuffled neighbors. These controls use the same
+parental context as the separate analysis. Changing how ancestors
+enter the counts did not isolate an additional structural benefit.
+
 ## Implementation checks
 
 [messages.py](messages.py) traverses the tree once per block of sites,
