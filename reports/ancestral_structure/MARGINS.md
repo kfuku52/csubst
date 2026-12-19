@@ -219,3 +219,42 @@ totals. The comparisons use the [same paired resampling](../ancestral_compositio
 python reports/ancestral_structure/margin_recovery.py "$work/paired" "$work/sites-main" \
     --out "$work/margin-recovery"
 ```
+
+### Recovery with known targets
+
+The 256 fitted inputs gave 16,384 profiles. The largest branch
+margin error was below 1.89 × 10⁻¹³. A common multiplier over the
+single focal fold preserved near/far contrasts. Retaining the
+individual branch margins generally changed the contrasts.
+In the table, each entry is the reduction in absolute log near/far
+error on adding P to VA for the +R4 urn with inferred distances.
+The original VAP and VA use the contact-matched global fit.
+
+| Scaffold | Arm | Original | Global margins | Raw margins |
+| --- | --- | ---: | ---: | ---: |
+| PEPC | Rates | −0.00553 | −0.00642 | −0.00655 |
+| PEPC | Contact | 0.01237 | 0.00948 | 0.01382 |
+| PGK | Rates | 0.00006 | 0.00008 | 0.00220 |
+| PGK | Contact | 0.00829 | 0.00501 | 0.00512 |
+
+The PEPC contact comparison with raw margins gave an interval
+of [0.00058, 0.02614]. With generating distances it gave 0.00520
+[−0.00963, 0.01944]. The codon and PGK intervals for this comparison
+included zero under both distance orders. At raw margins the PGK
+contact N score declined by 0.00204 [0.00050, 0.00356] per observed N
+under the urn and by 0.00241 [0.00073, 0.00420] under codon.
+
+Preserving the raw margins reduced recovery of the background shift.
+With inferred distances, the PEPC target was 0.350. Matched global
+decay recovered 0.284 for the urn, and enforcing raw margins lowered
+this to 0.210. Direct VAP with raw margins yielded 0.222. With
+global margins it gave 0.291, close to 0.291 for VA. In PGK the
+same five estimates were 0.116, 0.076, 0.078, 0.118 and 0.117
+against a target of 0.312. Branch-specific changes can therefore
+carry part of the information about the background. This is a
+reason to treat the constraint as a diagnostic.
+
+[Mean errors](margin_recovery_means.tsv) · [Paired differences](margin_recovery_effects.tsv) ·
+[Signal shifts](margin_recovery_shifts.tsv). The files have the
+prefix `margin_recovery_` here. [Partner exchange](EXCHANGES.md)
+adds the contact and other neighborhood controls to this check.

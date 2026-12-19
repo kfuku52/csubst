@@ -56,3 +56,43 @@ contains `effects.tsv`, `means.tsv` and `shifts.tsv`. The
 [numerical check](../ancestral_composition/check_replay_scores.py)
 also runs all contrasts and both shift summaries against a test
 input with known changes, including the unadjusted comparison.
+
+## Results
+
+All 32,768 prediction rows in the joint replay passed the original
+count, identity and score checks. The common L1 predictions for VA,
+VAP and VAS were identical throughout. For +R4, the change in
+absolute log near/far error for smooth VAP relative to smooth VA
+was at most 0.000104 in magnitude in the rates and contact arms.
+The table gives error reductions multiplied by **1,000**, with
+paired 95% seed bootstrap intervals, using inferred distances.
+
+| Scaffold | Baseline | Rates | Contact |
+| --- | --- | ---: | ---: |
+| PEPC | Urn | −0.005 [−0.019, 0.005] | 0.008 [−0.014, 0.033] |
+| PEPC | Codon | −0.006 [−0.013, −0.001] | 0.001 [−0.017, 0.020] |
+| PGK | Urn | 0.035 [−0.054, 0.168] | −0.015 [−0.139, 0.133] |
+| PGK | Codon | 0.103 [0.004, 0.265] | 0.048 [−0.124, 0.242] |
+
+The two intervals that excluded zero favored opposite models.
+With generating distances all eight intervals included zero.
+All corresponding intervals for the four-band error against
+smooth VA and VAS included zero. Adding P also yielded small
+decreases in N score for the PEPC contact arm (−0.000008 per
+observed N under each baseline). The common VA fit differed from
+constant global decay by less than 0.0004 in mean absolute contrast
+error in all eight settings.
+
+In the paired signal-minus-drift comparison, smooth VAP changed
+the recovered log shift by less than 0.00012 relative to smooth
+VA for both scaffolds and baselines. The recovered shifts for
+smooth VAP were 0.313 and 0.301 against 0.350 in PEPC and 0.136
+and 0.154 against 0.312 in PGK (urn and codon respectively).
+The corresponding all-position global estimates were 0.314,
+0.303, 0.137 and 0.155. These data offer little support for
+allowing the slope to vary with packing.
+
+The archived files are [means](varying_recovery_means.tsv),
+[differences](varying_recovery_effects.tsv) and
+[shift recovery](varying_recovery_shifts.tsv) with the
+prefix `varying_recovery_`. Values in the files are unscaled.
