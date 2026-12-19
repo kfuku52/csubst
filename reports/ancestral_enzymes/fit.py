@@ -35,13 +35,16 @@ def fit_one(source, work, model, seed):
     print('Verified', source.name, len(cb), 'pairs', flush=True)
 
 
-def fit(source, work, name, model, resume, jobs, *, first_seed=147101):
+def fit(source, work, name, model, resume, jobs, *, first_seed=147101, seed_order=None):
     if name:
         selected = [name]
     else:
         table = pd.read_table(source / 'manifest.tsv')
         selected = table[table.status == 'included'].gene.to_list()
-    genes = pd.read_table(Path(__file__).with_name('enzymes.tsv')).gene.to_list()
+    genes = (pd.read_table(Path(__file__).with_name('enzymes.tsv')).gene.to_list()
+             if seed_order is None else list(seed_order))
+    if len(set(genes)) != len(genes) or not set(selected).issubset(genes):
+        raise ValueError('Missing or duplicated genes in the seed order.')
     work.mkdir(exist_ok=resume)
     queue = []
     for gene in selected:

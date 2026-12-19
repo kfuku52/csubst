@@ -101,7 +101,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fits', type=Path)
     parser.add_argument('out', type=Path)
-    parser.add_argument('--panel', choices=['enzymes', 'taxa'], default='enzymes')
+    parser.add_argument('--panel', choices=['enzymes', 'taxa', 'replication'], default='enzymes')
     parser.add_argument('--safe-refit', type=Path, metavar='SOURCE', help='Original panel folders for safe refits.')
     args = parser.parse_args()
     out = args.out.resolve()

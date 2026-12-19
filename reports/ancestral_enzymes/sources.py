@@ -138,17 +138,18 @@ def save_alignment(out, tree, seqs):
     (out / 'alignment.fa').write_text(''.join(f'>{name}\n{seq}\n' for name, seq in seqs.items()))
 
 
-def candidates(raw, accession):
+def candidates(raw, accession, *, xray_only=False):
     path = fetch('https://www.ebi.ac.uk/pdbe/api/mappings/best_structures/' + accession,
                  raw / 'mappings' / (accession + '.json'), allow_missing=True)
     response = json.loads(path.read_text())
     if accession not in response and response.get('message') != 'Requested endpoint does not contain any data':
         raise ValueError(f'Unexpected PDBe mapping result for {accession}.')
     options = set()
+    methods = ('x-ray diffraction',) if xray_only else ('x-ray diffraction', 'electron microscopy')
     for row in response.get(accession, []):
         if row['tax_id'] != 9606 or float(row['coverage']) < .8:
             continue
-        if row['experimental_method'].lower() not in ('x-ray diffraction', 'electron microscopy'):
+        if row['experimental_method'].lower() not in methods:
             continue
         if not row['resolution'] or float(row['resolution']) > 3.5:
             continue
@@ -177,13 +178,13 @@ def chain_coordinates(path, chain, protein):
     return i, np.stack([residues[k]['CA'].coord for k in j]), matches / len(i)
 
 
-def map_structure(out, raw, accession, protein, locked):
+def map_structure(out, raw, accession, protein, locked, *, xray_only=False):
     if locked is not None:
         if locked['status'] == 'no_structure':
             return None
         options = [(0., float(locked['resolution']), locked['pdb'], locked['chain'])]
     else:
-        options = candidates(raw, accession)
+        options = candidates(raw, accession, xray_only=xray_only)
     for _, resolution, pdb, chain in options:
         url = f'https://files.rcsb.org/download/{pdb}.cif.gz'
         path = fetch(url, raw / 'models' / f'{pdb}.cif.gz')
