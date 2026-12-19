@@ -80,3 +80,58 @@ four bands. The paired difference in predictions between drift and
 signal is compared to the corresponding difference in targets on the
 same draws. Only the distances inferred from the two alignments can
 place a focal pair in different bands.
+
+## Results
+
+The 288 reconstructions gave 12,672 sets of metrics, covering two
+baselines, 11 estimators and two distance definitions. All paired
+contrasts were defined. The table gives the decrease in mean absolute
+error of the near/far log contrast from adding packing P to the
+sequence model VA. Both predictors use separate adaptive strengths
+for sites and pair totals. Intervals use the 24 paired seeds per row.
+
+| Scaffold | Baseline | Contact background | Focal signal |
+| --- | --- | ---: | ---: |
+| PEPC | Urn | −0.0002 [−0.0056, 0.0048] | −0.0057 [−0.0113, −0.0008] |
+| PEPC | Codon | 0.0016 [−0.0041, 0.0071] | −0.0021 [−0.0070, 0.0033] |
+| PGK | Urn | 0.0018 [−0.0008, 0.0044] | 0.0005 [−0.0060, 0.0058] |
+| PGK | Codon | 0.0040 [−0.0014, 0.0109] | −0.0003 [−0.0033, 0.0027] |
+
+On the inferred distances, 22 of 24 intervals for this contrast include
+zero. The positive exception is flat PEPC under codon, with a decrease
+of 0.0018. The negative exception is in the table. Two of the 24
+four-band intervals were positive and one negative. In contrast,
+the conditional site score improved against both VA and VAS in all
+20 settings with rate variation. All four flat-rate intervals for
+the comparison against VA include zero. Rate classes are spatially
+ordered by construction, even in the random-neighbor and rates-only
+arms. Improved site allocation in this experiment cannot by itself
+detect the mechanism coupling destinations.
+
+### Recovery of the same focal signal under different backgrounds
+
+The paired signal-minus-drift shift in the log contrast used the same
+focal tips in each arm. All entries are means over seeds. Global uses
+only the sequence-wide decay. The last column is the paired interval
+for the estimated shift under split VAP minus the generating shift.
+
+| Scaffold | Baseline | Target | Raw | Global | Split VAP | Bias interval |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PEPC | Urn | 0.350 | 0.005 | 0.270 | 0.299 | [−0.100, 0.001] |
+| PEPC | Codon | 0.350 | 0.002 | 0.258 | 0.284 | [−0.113, −0.017] |
+| PGK | Urn | 0.313 | 0.008 | 0.089 | 0.094 | [−0.297, −0.126] |
+| PGK | Codon | 0.313 | 0.017 | 0.098 | 0.103 | [−0.295, −0.107] |
+
+Using the generating distances instead yielded 0.307 and 0.293 for
+PEPC against 0.351, and 0.142 and 0.147 for PGK against 0.318. In
+both cases the first estimate is for the urn. For the pooled log ωC,
+split VAP preserved exactly the level under global decay. Its shift
+under the urn was only 0.012 of a target 0.195 for PEPC and 0.030
+of 0.364 for PGK. These partial gains in contrast therefore leave an
+important error in absolute scale. The two small scaffolds and omitted
+rate classes limit generalization. A [matched rate-model test](../ancestral_pair_traits/REFITS.md)
+uses a subset of the same seeds.
+
+[Mean losses and strength estimates](refit_means.tsv) ·
+[All paired comparisons](refit_effects.tsv) ·
+[Signal recovery](refit_shifts.tsv)
