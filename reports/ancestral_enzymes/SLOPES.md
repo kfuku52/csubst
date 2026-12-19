@@ -47,3 +47,50 @@ distance trend. The primary diagnostics are specificity over both local
 controls and preservation of the incremental benefit under the common
 limit. This is a model comparison on the development panel and cannot
 establish a biological target.
+
+## Implementation and development cases
+
+[slopes.py](slopes.py) fits the existing nonnegative model and solves
+the one-dimensional constrained problems by bracketing the derivative
+of the conditional loss. For fixed total t and local slope b, the exponent
+is −t G − b (X − G), where G denotes global divergence and X local
+divergence. The loss curvature in b is a sum of within-site variances
+of X − G weighted by observed site totals, hence is nonnegative.
+When the unconstrained optimizer exceeds the common limit, an optimum
+under that limit lies on its boundary. Use the original site normalization
+in each case. Out-of-support cells retain the original prediction.
+
+The [independent checks](check_slopes.py) compared 352 fits with direct
+SLSQP minimization of negative log probabilities, including missing
+support, uninformative sites and duplicated features. The common limit
+was active on 58 of 96 trials. For each fitted background the objective
+with a duplicate global feature also agrees with direct optimization
+over [0, 2C]. The real-data code checks the two original models and
+the unadjusted reference against the existing sister-filtered count
+and distance scores, for all pairs and the terminal subset.
+
+[Development values](slopes_development.tsv) below are absolute log
+near/far ratios. No single version of the added contact term improved
+all four comparisons to the original global fit.
+
+| Gene | Baseline | Global | Duplicate global | Free contact | Common limit | Fixed sum |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PEPC | empirical_all | 0.0426 | 0.0388 | 0.0489 | 0.0515 | 0.0456 |
+| PGK | empirical_all | 0.2779 | 0.2657 | 0.3017 | 0.3073 | 0.2773 |
+| PEPC | Codon | 0.4135 | 0.4135 | 0.3994 | 0.3994 | 0.4054 |
+| PGK | Codon | 0.4220 | 0.4220 | 0.4492 | 0.4492 | 0.4234 |
+
+## Reproduction
+
+Use the [same data, environment and controls](STANDARD.md#reproduction)
+as the standard comparison. A partial fit can be continued with
+`--resume` under the same conditions.
+
+```sh
+d=reports/ancestral_enzymes
+python "$d/check_slopes.py"
+python "$d/slopes.py" "$work/controls" "$work/standard-development" "$work/slopes-controls" --controls
+python "$d/evaluate_slopes.py" "$work/slopes-controls" "$work/slopes-controls-summary" --controls
+python "$d/slopes.py" "$work/fits" "$work/standard-odds" "$work/slopes"
+python "$d/evaluate_slopes.py" "$work/slopes" "$work/slopes-summary"
+```
