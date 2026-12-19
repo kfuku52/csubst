@@ -114,3 +114,52 @@ python "$d/check_marginals.py" "$work/fits" --gene FBP1 --panel "$work/four-rate
 python "$d/quality_effects.py" "$work/quality/quality.tsv" "$work/summary" \
   "$work/standard-odds" "$work/quality/warnings.tsv"
 ```
+
+## Unrounded counts and short edges
+
+The [unformatted calculations](precision.py) recovered positive S
+expectations on all three affected pairs. The absolute difference from
+the recorded tables was at most 3.2×10⁻¹⁴ for any of the six count
+columns on 144,039 pairs. There were 1,834 observed N values, 179 observed S
+values, 928 expected urn N values and 54 expected urn S values that
+appeared as zero in fixed-point output. Only three pairs had both a
+positive printed S observation and a zero printed S expectation.
+No such conflicts remained in the unrounded tables.
+
+| Gene | Branch IDs | S observation | S expectation |
+| --- | --- | ---: | ---: |
+| GLUL | 29, 56 | 7.68×10⁻¹⁸ | 9.51×10⁻²⁰ |
+| IDH1 | 31, 71 | 2.35×10⁻¹⁶ | 8.44×10⁻¹⁹ |
+| RPE | 63, 106 | 1.25×10⁻¹⁷ | 1.89×10⁻¹⁸ |
+
+The IDH1 pair consists of sisters. Using unrounded values in the
+sister-excluded analysis gave 37 defined urn odds scores. The incremental
+gain from adding contact divergence to global decay was +0.00153
+[−0.00049, +0.00376] per N match. The primary N-only re-score uses the
+same fitted predictions with unrounded observations and S expectations.
+The two ordinary estimators are recalibrated from the unrounded inputs.
+
+Requiring at least 1/L on both edges retained 124,731 of 142,440 non-sister
+pairs. This had little effect on the additional reduction in absolute
+log ratio from adding contacts to global decay. For the ordinary urn
+the reduction was +0.01683 [0.00983, 0.02423] after filtering versus
++0.01714 [0.00998, 0.02482] before. For the codon model it was +0.00876
+[−0.00050, +0.01763] versus +0.00883 [−0.00043, +0.01766]. All four
+increments in held-out count and odds scores had intervals covering zero.
+
+[Count diagnostics](precision.tsv) · [Per-gene scores](precision_genes.tsv) ·
+[All paired checks](quality_contrasts.tsv)
+
+```sh
+python "$d/precision.py" "$work/fits" "$work/predictions" "$work/precision"
+python "$d/quality_effects.py" "$work/quality/quality.tsv" "$work/summary" \
+  "$work/standard-odds" "$work/quality/sensitivities.tsv" --precision "$work/precision"
+python reports/ancestral_coupling/check_estimate.py --tiny-counts "$work/fits"
+```
+
+The [research command](../ancestral_coupling/USAGE.md) accepts
+`--unrounded_counts` to use these projections in a specified focal
+comparison. The last command recovers all three positive values for all
+24 urn adjustments and independently audits the outputs. A separate
+replay of all three gene-level comparisons with the shared projection
+code reproduced both the per-gene scores and the diagnostics byte for byte.
