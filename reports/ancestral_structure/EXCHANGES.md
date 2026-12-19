@@ -176,6 +176,42 @@ one in every raw band count. Under codon the primary direct variants
 all reduced to G. None of these comparisons supports a general
 structure-specific correction.
 
+## Recovery of known contrasts
+
+The 256 [paired fits](../ancestral_pair_traits/REFITS.md) gave 21,504
+profiles across predictors, baselines and distance orderings. Each
+branch total was preserved to relative error below 2 × 10⁻¹³. The raw
+and unit G controls reproduced all 128 means and 64 shift rows from
+the [margin analysis](MARGINS.md). Every one of the 672 paired GC
+versus G comparisons at the two limits had exactly zero difference.
+The training step had assigned zero weight to C.
+
+The table gives the decrease in absolute error of the log near/far
+contrast relative to raw at limit four. These comparisons use
+inferred quartiles and four fitted rates, with 95% intervals from
+5,000 joint resamples of 16 seeds on each scaffold.
+
+| Scaffold | Estimator | Rate variation | Contact variation |
+| --- | --- | ---: | ---: |
+| PEPC | Urn | −0.04166 [−0.11819, 0.02384] | 0.10854 [0.00161, 0.20988] |
+| PEPC | Codon | −0.04396 [−0.13506, 0.03081] | 0.10775 [0.00262, 0.20677] |
+| PGK | Urn | −0.01896 [−0.14366, 0.09655] | 0.08726 [−0.09432, 0.26778] |
+| PGK | Codon | −0.01609 [−0.12199, 0.08521] | 0.10856 [−0.07703, 0.29369] |
+
+The apparent improvements on the PEPC contact arm came entirely
+from G. With generating distances, all eight intervals included
+zero. In the paired signal-minus-drift contrast PEPC had a target
+shift of 0.350 and the fitted G gave 0.487 for urn and 0.500 for
+codon. For PGK the target was 0.312 and the estimates were 0.158
+and 0.212. Limiting G to one instead gave 0.210 and 0.200 for PEPC
+and 0.076 and 0.096 for PGK. Preserving branch totals alone leaves
+room for both overestimation and attenuation of a real change.
+
+[Mean errors](exchange_recovery_means.tsv) ·
+[Paired comparisons](exchange_recovery_effects.tsv) ·
+[Signal recovery](exchange_recovery_shifts.tsv) ·
+[Nonzero contact coefficients](EXCHANGE_SCALE.md#check-on-known-contrasts)
+
 ## Reproduction
 
 Start with the [five fitted panels and margin inputs](MARGINS.md#reproduction)

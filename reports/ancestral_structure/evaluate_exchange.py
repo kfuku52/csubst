@@ -112,14 +112,14 @@ def real(args):
         print(title, len(table), 'rows')
 
 
-def simulate(data, weights):
+def simulate(data, weights, *, projector=estimates):
     n, s, target = data['obs_n'], data['obs_s'], data['truth']
     group = np.zeros(len(n), dtype=int)
     for label in BASES:
         syn = data['codon_ecs' if label == 'codon' else 'ecs']
         for key in ['VA', 'VAP', 'VAS']:
             data[label + '/' + key] = data[label + '/pair_' + key]
-        b, _, output, _, error = estimates(data, label, group, weights[label])
+        b, _, output, _, error = projector(data, label, group, weights[label])
         for order, distance in [('inferred', data['distance']), ('true', target[:, 0])]:
             band = np.searchsorted(np.quantile(distance, [.25, .5, .75]), distance)
             original = metrics(n, s, b, syn, target, band)
@@ -130,8 +130,10 @@ def simulate(data, weights):
                            count_gain=log_change(n, e, b) - (e - b).sum(), **result)
 
 
-def replays(args):
-    config, source, weights = settings(), signature(), load()
+def replays(args, *, projector=estimates, weights=None):
+    config, source = settings(), signature()
+    if weights is None:
+        weights = load()
     if json.loads((args.matched / 'panel.json').read_text()) != config:
         raise ValueError('Incompatible simulation settings.')
     for name, first in FIRST.items():
@@ -154,10 +156,35 @@ def replays(args):
                             np.testing.assert_array_equal(previous[key], data[key])
                     previous = data
                     focal[arm] = str(data['focal'])
-                    for row in simulate(data, weights):
+                    for row in simulate(data, weights, projector=projector):
                         yield dict(dataset=name, seed=seed, fit=fit, arm=arm, **row)
             if 'signal' in focal and 'drift' in focal and focal['drift'] != focal['signal']:
                 raise ValueError('Inconsistent focal tips.')
+
+
+def trial_options(parser):
+    parser.add_argument('matched', type=Path)
+    parser.add_argument('extra', type=Path)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--audit-available', action='store_true')
+    action.add_argument('--out', type=Path)
+
+
+def evaluate_replays(args, *, projector=estimates, weights=None, tests=TESTS):
+    table = pd.DataFrame(replays(args, projector=projector, weights=weights))
+    if not len(table):
+        raise ValueError('No exchange replays found.')
+    columns = ['dataset', 'seed', 'fit', 'arm', 'baseline', 'distance', 'model']
+    models = {name for pair in tests for name in pair}
+    if table.duplicated(columns).any() or not models.issubset(table.model.unique()):
+        raise ValueError('Repeated or missing exchange models.')
+    expected = len(BASES) * 2 * table.model.nunique()
+    sizes = table.groupby(columns[:4]).size()
+    if not (sizes == expected).all() or (args.out and len(sizes) != len(FIRST) * N * len(FITS) * len(ARMS)):
+        raise ValueError('Incomplete exchange replays.')
+    print(len(table), 'profiles checked, largest margin error', table.max_residual.max(), flush=True)
+    if args.out:
+        evaluate(table, args.out, tests=tests, params=[], scores=['count_gain'])
 
 
 if __name__ == '__main__':
@@ -167,17 +194,9 @@ if __name__ == '__main__':
     study.add_argument('root', type=Path)
     study.add_argument('out', type=Path)
     study.add_argument('--panels', choices=PANELS, nargs='+', default=PANELS)
-    trial = commands.add_parser('simulated')
-    trial.add_argument('matched', type=Path)
-    trial.add_argument('extra', type=Path)
-    action = trial.add_mutually_exclusive_group(required=True)
-    action.add_argument('--audit-available', action='store_true')
-    action.add_argument('--out', type=Path)
+    trial_options(commands.add_parser('simulated'))
     args = parser.parse_args()
     if args.mode == 'empirical':
         real(args)
     else:
-        table = pd.DataFrame(replays(args))
-        print(len(table), 'profiles checked, largest margin error', table.max_residual.max(), flush=True)
-        if args.out:
-            evaluate(table, args.out, tests=TESTS, params=[], scores=['count_gain'])
+        evaluate_replays(args)

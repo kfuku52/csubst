@@ -94,6 +94,37 @@ limits, true-distance ordering and single-rate fits as checks. Report
 the paired seed intervals. The empirical results and the earlier
 global and packing simulations are known at this stage.
 
+The [replay](scale_recovery.py) checked 25,600 profiles. Relative
+branch-total errors were below 2 × 10⁻¹³. Both shared predictors
+reproduced the previous 128 mean and 64 shift records. The table
+shows reductions in absolute log near/far error for scaled GC
+relative to scaled G at limit four with the penalty, for four fitted
+rates and inferred distances. Each 95% interval resamples 16 seeds.
+
+| Scaffold | Estimator | Rate variation | Contact variation |
+| --- | --- | ---: | ---: |
+| PEPC | Urn | 0.01083 [0.00105, 0.02265] | 0.01316 [−0.01554, 0.04029] |
+| PEPC | Codon | 0.02546 [0.00273, 0.05286] | −0.00006 [−0.05235, 0.05025] |
+| PGK | Urn | 0.01223 [−0.01416, 0.04085] | 0.00244 [−0.02641, 0.03313] |
+| PGK | Codon | 0.01774 [−0.03297, 0.07321] | −0.00492 [−0.05963, 0.05284] |
+
+Across both limits and all three versions, the 24 GC versus G
+intervals for the contact arm included zero. For the setting in
+the table, all 16 comparisons with GL and GR also included zero
+across the two arms. Thus even the two apparent gains for PEPC in
+the rate arm do not establish a benefit specific to 3D contacts.
+
+In the paired signal-minus-drift test, adding C reduced the estimated
+shift in both scaffolds. For PEPC the estimates moved toward the
+target 0.350, from 0.509 to 0.465 for urn and 0.525 to 0.416 for
+codon. For PGK they moved further from 0.312, from 0.164 to 0.145
+and 0.222 to 0.167 respectively. This test uses two generating
+backgrounds. It cannot show how often a real structure will help.
+
+[Mean errors](scale_recovery_means.tsv) ·
+[Paired comparisons](scale_recovery_effects.tsv) ·
+[Signal recovery](scale_recovery_shifts.tsv)
+
 ## Reproduction and checks
 
 Start with the [exchange inputs and environment](EXCHANGES.md#reproduction).
@@ -114,4 +145,6 @@ d=reports/ancestral_structure
 python "$d/check_exact_exchange.py"
 python "$d/scale_exchange.py" "$work" "$work/scale-fit"
 python "$d/evaluate_scale.py" "$work" "$work/scale-fit/scale_weights.tsv" "$work/scale-summary"
+python "$d/scale_recovery.py" "$work/paired" "$work/switch-replays" \
+    --reference "$work/exchange-recovery" --out "$work/scale-recovery"
 ```
