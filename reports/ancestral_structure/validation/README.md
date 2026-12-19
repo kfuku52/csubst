@@ -41,8 +41,44 @@ python "$d/select_proteins.py" "$work/raw" "$work/replica-raw" "$work/validation
 python "$d/check_selection.py" "$work/validation-panel" --next-sample
 python reports/ancestral_taxa/refit_taxa.py "$work/validation-panel" \
     "$work/validation-fits" --next-sample --jobs 2
+python reports/ancestral_enzymes/fit_quality.py "$work/validation-fits" \
+    "$work/validation-safe" --panel validation --safe-refit "$work/validation-panel"
+python reports/ancestral_enzymes/check_marginals.py "$work/validation-fits" --gene HPRT1
 ```
 
 Calculations use CSUBST 1.19.14 at b058daa with the current report
 scripts on macOS arm64, Python 3.12.15, Biopython 1.89, ETE 4.4.0,
 NumPy 2.5.5, SciPy 1.18.1, pandas 3.1.2 and IQ-TREE 3.1.4.
+
+## Fit checks
+
+All 35 [reconstruction checks](quality.tsv) passed. Of 162,019
+branch pairs, 3,547 had an expected root-adjacent mask. The same
+142,013 non-sister pairs passed the original clade and branch
+filters for both baselines. The reported four-category weighted
+mean rates ranged from 0.999845 to 1.000133. Every tree had at
+least one near-zero internal edge. A near-zero edge can reduce
+information about substitutions.
+
+HPRT1 had 55 numerical underflow warnings, all after the best tree
+score, and nonfinite entries in all 11,990 rows of the text file of
+marginal states. Replacing the marginal states and then, separately,
+the site rates in isolated copies left both CSUBST output tables
+unchanged for all 5,410 pairs and reproduced the four projected
+arrays exactly. The joint analyses recompute internal posteriors.
+An independent [IQ-TREE safe refit](safe.tsv) had the same log
+likelihood, tree length, pair distances and counts. It retained the
+same warnings and nonfinite marginal rows. These files remain
+unsuitable for analyses that require the text marginals. The
+[main evaluation](../VALIDATION.md) includes an analysis excluding
+the entire gene.
+
+CNOT9 had finite marginals but exceptionally little information about
+N matches. In the [nearest quartile](../varying_bands.tsv) the sum of
+observed N was 6.74 × 10⁻⁷ over 1,256 pairs. The farthest quartile had
+1.00051 over 1,254 pairs. The corresponding absolute natural log
+ratios were 7.03 for the urn and 14.78 for codon. Both cases remain
+in the primary analysis. Requiring a minimum of one in all 16 raw
+band totals retained 26 genes for the urn and 31 for codon. A
+minimum of five retained 22 and 26 respectively. Overlap among
+branches makes these counts different from effective sample sizes.
