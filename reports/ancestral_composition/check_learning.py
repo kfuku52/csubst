@@ -1,9 +1,13 @@
 """Validate sufficient statistics, derivatives and fitted coefficients from raw cell probabilities."""
 import numpy as np
+import pandas as pd
 from scipy.optimize import minimize
 
-from compose import COLUMNS, MODELS, Fold, compress, percentile, site_features
+from compose import BASES, COLUMNS, MODELS, Fold, compress, percentile, site_features
+from evaluate_composition import COMPARISONS, contrast, validate
 from learn import LIMIT, PENALTY, Sample, indices, optimize
+from predict_composition import proposed, selections
+from scores import paired
 
 
 def sample(seed, theta=None):
@@ -99,7 +103,72 @@ def check_features():
     assert all(len(set(indices(m))) == len(indices(m)) for m in MODELS)
 
 
+def check_scoring():
+    y, b, folds = sample(338)
+    rng = np.random.default_rng(209)
+    beta = rng.normal(size=len(COLUMNS))
+    pairs, allocation, value = proposed(b, y, folds, beta)
+    count_change = y.sum(axis=1) @ np.log(pairs / b.sum(axis=1))
+    np.testing.assert_allclose(count_change + allocation.sum(), value, atol=1.e-12)
+    np.testing.assert_allclose(value / y.sum(), -direct(beta, [(y, b, folds)], list(range(len(beta))),
+                                                       -1, penalty=0.), atol=1.e-12)
+    for f in folds:
+        np.testing.assert_allclose(pairs[f.ids].sum(), b[f.ids].sum(), rtol=1.e-12)
+    table = []
+    for gene, sign in [('one', -1.), ('none', 1.)]:
+        for model in MODELS:
+            coefficients = {k: sign if j in indices(model) else 0. for j, k in enumerate(COLUMNS)}
+            table.append(dict(heldout=gene, baseline='codon', model=model, **coefficients))
+    for panel in ['taxa', 'enzymes', 'replication']:
+        expected = 1. if panel == 'replication' else -1.
+        settings = dict(selections(pd.DataFrame(table), panel, 'one', 'codon'))
+        np.testing.assert_array_equal(settings['fixed'], [0., 0., 0., 0., -1., 0.])
+        np.testing.assert_array_equal(settings['VAP'], [expected, expected, expected, 0., 0., 0.])
+
+
+def check_contrasts():
+    rng = np.random.default_rng(393)
+    genes = list('ABCDE')
+    rows = []
+    for i, gene in enumerate(genes):
+        for base in BASES:
+            for model in ['none', 'fixed', *MODELS]:
+                q = rng.exponential(size=4)
+                if i == 0 and model == 'VAP':
+                    q[0] = 0.
+                count, allocation, odds = rng.normal(size=3) if model != 'none' else np.zeros(3)
+                if i == 2:
+                    odds = np.nan
+                rows.append(dict(panel='enzymes', subset='all', dataset=gene, baseline=base, model=model,
+                                 count_gain=count, allocation_gain=allocation, odds_gain=odds,
+                                 joint_gain=count + allocation, observed_n=i+1., expected_n=i+2.,
+                                 observed_s=i+3., expected_s=i+4., pairs=10*i+1,
+                                 q1=q[0], q2=q[1], q3=q[2], q4=q[3],
+                                 abs_log_ratio=abs(np.log(q[0]/q[3])) if q[0] else np.nan))
+    # Permuting the input order must not alter paired bootstrap draws.
+    frame = validate(pd.DataFrame(rows).sample(frac=1., random_state=730), 'enzymes', genes)
+    logs = np.log(frame[['q1', 'q2', 'q3', 'q4']].replace(0., np.nan))
+    np.testing.assert_allclose(frame.profile_rms, logs.std(axis=1, ddof=0, skipna=False), equal_nan=True)
+    direct = pd.DataFrame(paired(frame, contrasts=COMPARISONS, baselines=BASES))
+    vector = pd.DataFrame(contrast(frame, genes))
+    for row in direct.itertuples():
+        use = ((vector.baseline == row.baseline) & (vector.model == row.candidate)
+               & (vector.control == row.control) & (vector.metric == row.metric))
+        item, = vector[use].itertuples()
+        assert (item.valid, item.undefined, item.wins) == (row.genes, row.undefined, row.wins)
+        np.testing.assert_allclose([item.gain, item.low, item.high, item.median],
+                                   [row.mean, row.low, row.high, row.median], atol=1.e-13)
+    for invalid in [frame.iloc[:-1], pd.concat([frame, frame.iloc[[-1]]])]:
+        try:
+            validate(invalid, 'enzymes', genes)
+        except ValueError:
+            continue
+        raise AssertionError('Incomplete or repeated rows must fail.')
+
+
 if __name__ == '__main__':
     check_features()
     check_fit()
-    print('Checked compressed likelihood, scalar gradients, SLSQP, unseen proteins and planted coefficients.')
+    check_scoring()
+    check_contrasts()
+    print('Verified likelihood, derivatives, optima, exclusions, score identities and paired intervals.')
