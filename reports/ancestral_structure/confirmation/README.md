@@ -1,0 +1,54 @@
+# A further test of contact divergence and site packing
+
+This plan precedes selection of the third set of mammalian proteins
+and inspection of their alignments, structures and predictions. The
+other mammalian and nonmammalian results are known. Computation of
+the [reduced-alphabet contrasts](../CLASSES.md) on earlier samples has
+started. No further selection or adjustment of the predictors will
+use outcomes from this sample.
+
+## Sampling
+
+Use the next 48 low-redundancy candidates, numbers 193–240 in the
+frozen [protein screen](../validation/README.md). Repeat both previous
+screens and keep every earlier eligible sequence in the identity
+filter, including those lacking suitable coordinates. Apply the same
+exact transcript, at least 35 usable mammalian tips, <40% identity,
+X-ray quality, chain mapping and Cα contact requirements. Report all
+decisions. Use every qualifying protein. Do not replace a gene if
+its counts are sparse or a fit has numerical warnings.
+
+Use ECMK07+F+R4, seed 747101 plus the zero-based candidate index,
+and the two ordinary joint searches. Recheck flagged likelihood
+calculations with the safe option. Apply the same five clades, 15
+blocks, exclusion of sisters and root-adjacent pairs, pre-rounding
+counts, background normalization and full 37-enzyme coefficients.
+Check the implementation against earlier genes before scoring the
+new sample. The proteins share human reference coordinates as the
+mapping strategy, taxa and inference software with the earlier panels.
+
+## Comparisons to retain
+
+* Primary distance comparison: the 8 Å contact term alongside the
+  global predictor under their common slope limit versus the matched
+  global predictor alone. Compare contact alone against raw, and the
+  two separately bounded predictors against duplicated global as
+  controls. Check both the near/far log contrast and the midrank
+  [slope](../CONTINUOUS.md).
+* Reduced alphabet: the [six-class replacement](../CLASSES.md) versus
+  global alone, twenty-state replacement, the other six-class terms
+  and scrambled letters. Keep all the single and combined controls.
+* Packing: VAP against VA and VAS in both the direct pair predictor
+  and the [conditional site prediction](../../ancestral_composition/FOCAL.md)
+  with raw totals fixed. Use the all-position coefficients and no
+  site-rate attenuation. Report changes of score per observed N.
+
+Use the ordinary urn first and codon alongside it. Average genes
+equally with paired whole-protein bootstrap intervals (seed 91183,
+10,000 draws). Report all eligible genes, counts for each band,
+the minimum-one sensitivity analysis and exclusions based on
+numerical warnings, if any. Treat distance reduction as useful only
+with supporting N prediction, improvement over the sequence controls
+and preservation of known signals. Site allocation answers a separate
+question and cannot support changing pair totals by itself. Report
+this panel separately from earlier results, irrespective of direction.
