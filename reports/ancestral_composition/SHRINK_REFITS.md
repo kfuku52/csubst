@@ -48,3 +48,35 @@ change at a time tests dependence on the global step. It introduces
 no new fitted coefficients. Assess all four bands and N and N/S scores
 in the empirical panels. Use the same resampling as in each parent
 study. Avoid selecting the best combination per gene.
+
+## Reproduction
+
+Use the [matched reconstruction study](../ancestral_pair_traits/REFITS.md#reproduction)
+including the `paired` folder from the two-model comparison, the
+original PDB and mmCIF inputs, and the same software and versions.
+The [replay](shrink_refits.py) supports fresh refits and reuse of
+intermediate files. The procedure below requires no saved fit caches.
+The [evaluator](evaluate_shrink_refits.py) checks every input against
+its earlier unrounded values and recovers the raw scores, distance
+bands, generating targets, N totals and the invariance of conditional
+allocation for all direct adjustments. During a partial run use
+`--audit-available` in place of `--out` to check finished fits without
+estimating effects.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_composition
+python "$d/check_replay_scores.py"
+python "$d/shrink_refits.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" \
+  "$work/paired" "$work/replayed" --jobs 2
+python "$d/evaluate_shrink_refits.py" "$work/replayed" "$work/paired" \
+  --out "$work/replayed-summary"
+```
+
+The [resampling check](check_replay_scores.py) verifies all three
+summaries for each of five metrics against direct indexing of 5,000
+seed samples. The interaction compares common defined seeds across
+rate fits. Count and allocation scores use the summed observed N
+within each resample as denominator. A seed with zero mass is
+undefined for these scores. Distance errors give each defined seed
+equal weight. Positive effects always favor the candidate.
