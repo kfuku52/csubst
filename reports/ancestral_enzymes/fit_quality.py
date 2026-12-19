@@ -101,12 +101,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fits', type=Path)
     parser.add_argument('out', type=Path)
-    parser.add_argument('--panel', choices=['enzymes', 'taxa', 'replication'], default='enzymes')
+    parser.add_argument('--panel', choices=['enzymes', 'taxa', 'replication', 'outside'], default='enzymes',
+                        help='Use outside for the nonmammalian subset of the replication panel.')
     parser.add_argument('--safe-refit', type=Path, metavar='SOURCE', help='Original panel folders for safe refits.')
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir()
-    panel = pd.read_table(HERE.parent / ('ancestral_' + args.panel) / 'manifest.tsv')
+    directory = 'ancestral_replication/nonmammals' if args.panel == 'outside' else 'ancestral_' + args.panel
+    panel = pd.read_table(HERE.parent / directory / 'manifest.tsv')
     records = [quality(args.fits / row.gene, row) for row in panel[panel.status == 'included'].itertuples()]
     df = pd.DataFrame(records)
     df.to_csv(out / 'quality.tsv', sep='\t', index=False, float_format='%.10g')
