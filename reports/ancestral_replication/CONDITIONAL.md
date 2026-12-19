@@ -70,3 +70,32 @@ groups with zero mass contribute zero. No pseudocounts are used.
   coarse strata can still be due to finer rate differences. Conversely
   a loss of gain can be due to the restricted support or overconditioning.
   This comparison cannot establish an effect of a particular mutation.
+
+## Reproduction
+
+Use the [same source environment](README.md) and directories as above,
+the [original clade fits and signed curves](../ancestral_sidechain/SIGNED.md)
+and the [taxon refits and predictions](../ancestral_taxa/README.md). The
+raw N site projections are checked against the existing clade predictions.
+For this additional diagnostic the S expectations are from the printed
+count files. The conditional site score uses N only. The pair odds score
+is undefined for the few genes with positive S at printed zero expectation.
+See the [precision controls](../ancestral_enzymes/QUALITY.md).
+
+```sh
+d=reports/ancestral_replication
+python "$d/check_conditional.py"
+python "$d/conditional.py" enzymes "$work/fits" "$work/c-enzymes"
+python "$d/conditional.py" taxa "$work/other-fits" "$work/c-taxa"
+python "$d/conditional.py" replication "$work/replica-fits" "$work/c-replication"
+python "$d/evaluate_conditional.py" enzymes "$work/c-enzymes" "$work/signed-curves" "$work/results-enzymes"
+python "$d/evaluate_conditional.py" taxa "$work/c-taxa" "$work/taxa-predictions" "$work/results-taxa"
+python "$d/evaluate_conditional.py" replication "$work/c-replication" "$work/replica-scores" "$work/results-replication"
+```
+
+The [scalar check](check_conditional.py) computes the normalized probability
+of each supported site explicitly. It agrees with the grouped computation
+for 48 examples including missing cells, zero mass and strata containing
+one site. Perturbing all focal divergences leaves the partitions unchanged.
+The independent earlier predictor also recovers the effects with each
+type of normalization.
