@@ -68,3 +68,89 @@ When model expectations are already accurate, adding a fixed effect
 can only harm expected log score. Lower loss there is useful only if
 the procedure retains a meaningful gain in the misspecified model.
 Absolute level, distance stability and prediction are separate criteria.
+
+## Reproduction
+
+Use the [same reference fits](ALL_SITES.md#reproduction), the
+[nonmammalian replication fits](../ancestral_replication/nonmammals/README.md),
+and the [PEPC and PGK coordinates](ORACLE.md#reproduction) with CSUBST
+1.19.14 at b058daa. Computations used Python 3.12.15, NumPy 2.5.5,
+pandas 3.1.2 and SciPy 1.18.1 on macOS arm64.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_composition
+python "$d/check_shrinkage.py"
+python "$d/shrink_simulation.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" "$work/shrink-main.tsv"
+python "$d/evaluate_shrink_simulation.py" "$work/shrink-main.tsv" "$work/shrink-main-summary"
+for panel in enzymes taxa replication outside
+do
+  case "$panel" in
+    enzymes) root="$work/fits" ;;
+    taxa) root="$work/other-fits" ;;
+    replication) root="$work/replica-fits" ;;
+    outside) root="$work/outside-fits" ;;
+  esac
+  python "$d/predict_shrinkage.py" "$panel" "$root" "$work/shrink-$panel"
+done
+python "$d/evaluate_shrinkage.py" "$work" "$work/all-summary" "$work/outside-summary" "$work/shrink-summary"
+```
+
+[Numerical checks](check_shrinkage.py) compare the derivative fit to
+direct optimization on 60 small examples, compute each score explicitly
+and check the zero-evidence cases. The [simulation](shrink_simulation.py)
+retains the change in predicted total under global decay. Changes in
+count and joint log score must equal the differences in Poisson
+divergence including this term. Under the correct rates with exact
+training means, all attenuated predictions must equal the true means.
+The [empirical calculations](predict_shrinkage.py) repeat the six
+original fixed methods within each holdout. Their [comparison](evaluate_shrinkage.py)
+checks the original totals, four quartiles and predictive scores before
+summing the paired differences. Strengths are averaged over folds within
+each gene. The proportion of zero strengths refers to calibration folds.
+
+## Simulation results
+
+The 128 new seeds yielded 11,520 comparisons including controls. The
+mean number of sampled background matches was 209.7 in PEPC and 24.6
+in PGK. With known rates and exact training means the global and
+transferred effects were both exactly zero. In the global score we
+subtract the site-conditional fitted mean before computing each
+contribution. This is algebraically equivalent to the equation above.
+It avoids spurious nonzero reliability diagnostics from cancellation
+when y equals B. A replay of all seeds changed no predicted loss by
+more than 6 × 10⁻¹⁴.
+
+The table shows mean absolute log near/far error against known conditional
+means, using sampled matches for calibration. The last column is the
+paired decrease in error from attenuating direct VAP, relative to fixed
+direct VAP including its ordinary global coefficient.
+
+| Scaffold | Rate classes in B | Raw | Global | Fixed VAP | Damped VA | Damped VAP | Gain [95%] |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PEPC | Known | 0 | 0.0522 | 0.2486 | 0.0074 | 0.0075 | 0.2410 [0.2241, 0.2578] |
+| PEPC | Partial | 0.0360 | 0.0589 | 0.2495 | 0.0186 | 0.0207 | 0.2288 [0.2114, 0.2462] |
+| PEPC | Omitted | 0.1148 | 0.0921 | 0.1586 | 0.0193 | 0.0256 | 0.1330 [0.1169, 0.1495] |
+| PGK | Known | 0 | 0.1059 | 0.2741 | 0.0217 | 0.0220 | 0.2521 [0.2215, 0.2847] |
+| PGK | Partial | 0.0215 | 0.1127 | 0.2636 | 0.0317 | 0.0325 | 0.2311 [0.1994, 0.2658] |
+| PGK | Omitted | 0.0696 | 0.1300 | 0.1866 | 0.0428 | 0.0388 | 0.1478 [0.1122, 0.1865] |
+
+The rule suppressed much of the artificial trend introduced by fixed
+weights. With known rates h was zero for 57 of 64 PEPC and 52 of 64
+PGK seeds. With omitted rates its mean increased to 0.584 and 0.279.
+Under omitted rates the damped VAP adjustment lowered four-band RMS
+from 0.0422 to 0.0104 for PEPC and from 0.0266 to 0.0162 for PGK
+relative to raw. The improvement from **packing** over damped VA in
+the near/far contrast went in opposite directions, −0.0063 in PEPC
+and 0.0040 in PGK. The site model gained 0.0419 and 0.0380 in
+conditional allocation score from packing under omitted rates.
+
+Even the damped adjustments harm a correct reference, and in PGK with
+partially specified rates the damped direct model still increased
+error over raw. The improvement under omitted rates left the pooled
+log errors near 0.40 and 0.47. This known-parent test is a check on
+finite calibration and rate misspecification. It cannot validate
+reconstruction, a novel selective signal or the empirical urn.
+
+[Population losses](shrink_sim_means.tsv) · [Calibration summaries](shrink_sim_strengths.tsv) ·
+[Paired differences](shrink_sim_effects.tsv)
