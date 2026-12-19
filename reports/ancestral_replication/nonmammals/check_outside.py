@@ -19,15 +19,16 @@ def tips(path):
     return entries
 
 
-def check(tree, parent, selected):
+def check(tree, parent, selected, *, validation=False):
     original = Phylo.read(tree, 'newick')
     whole = {n.name for n in original.get_terminals()}
     clades = [{n.name for n in c.get_terminals()} for c in original.get_nonterminals()]
     mammals, = [c for c in clades if 'hg38' in c and len(c) == 62]
-    old = pd.read_table(HERE.parent / 'manifest.tsv').set_index('gene')
+    registry = HERE.parents[1] / 'ancestral_structure' / 'validation' if validation else HERE.parent
+    old = pd.read_table(registry / 'manifest.tsv').set_index('gene')
     accepted = old[old.status == 'included']
-    study = pd.read_table(HERE / 'manifest.tsv').set_index('gene')
-    taxa = pd.read_table(HERE / 'taxa.tsv').set_index('gene')
+    study = pd.read_table(registry / 'nonmammals/manifest.tsv').set_index('gene')
+    taxa = pd.read_table(registry / 'nonmammals/taxa.tsv').set_index('gene')
     assert set(taxa.columns) == whole - mammals and len(taxa.columns) == 38
     assert accepted.index.equals(study.index) and accepted.index.equals(taxa.index)
     assert (taxa.sum(axis=1) == study.taxa).all()
@@ -69,5 +70,6 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     for key in ['tree', 'parent', 'selected']:
         cli.add_argument(key, type=Path)
+    cli.add_argument('--validation', action='store_true', help='Verify the 35-protein validation selection.')
     args = cli.parse_args()
-    check(args.tree, args.parent, args.selected)
+    check(args.tree, args.parent, args.selected, validation=args.validation)

@@ -17,9 +17,13 @@ HERE = Path(__file__).resolve().parent
 ENZYMES = HERE.parent / 'ancestral_enzymes'
 
 
-def choose(raw, source, out, *, replication=False):
+def choose(raw, source, out, *, replication=False, validation=False):
+    if replication and validation:
+        raise ValueError('Select one input panel.')
     origin = HERE.parent / 'ancestral_replication' if replication else ENZYMES
-    reference_dir = origin / 'nonmammals' if replication else HERE
+    if validation:
+        origin = HERE.parent / 'ancestral_structure' / 'validation'
+    reference_dir = origin / 'nonmammals' if replication or validation else HERE
     tree = ete.PhyloNode(fetch(UCSC + 'hg38.100way.nh', raw / 'hg38.100way.nh', digest=TREE_SHA), format=1)
     original = pd.read_table(origin / 'manifest.tsv', dtype=str, keep_default_na=False)
     known = original[original.status == 'included'].set_index('gene')
@@ -36,7 +40,7 @@ def choose(raw, source, out, *, replication=False):
         transcript, protein, rows = hits[gene]
         assert transcript == reference.transcript and len(protein) == int(reference.sites)
         old = source / gene
-        if replication:
+        if replication or validation:
             for path in ['tree.nwk', 'alignment.fa', 'contacts.tsv']:
                 if hashlib.sha256((old / path).read_bytes()).hexdigest() != reference[path.split('.')[0] + '_sha256']:
                     raise ValueError(f'Changed {path} for {gene}.')
@@ -80,6 +84,8 @@ if __name__ == '__main__':
     parser.add_argument('raw', type=Path)
     parser.add_argument('source', type=Path)
     parser.add_argument('out', type=Path)
-    parser.add_argument('--replication', action='store_true', help='Select from the 30 additional proteins.')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--replication', action='store_true', help='Select from the 30 additional proteins.')
+    group.add_argument('--validation', action='store_true', help='Select from the 35 validation proteins.')
     args = parser.parse_args()
-    choose(args.raw, args.source, args.out, replication=args.replication)
+    choose(args.raw, args.source, args.out, replication=args.replication, validation=args.validation)
