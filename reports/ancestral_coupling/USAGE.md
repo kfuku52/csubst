@@ -32,6 +32,7 @@ Run the independent input and numerical checks with the following command.
 ```sh
 python reports/ancestral_coupling/check_estimate.py --full
 python reports/ancestral_coupling/check_estimate.py --extended
+python reports/ancestral_coupling/check_site_background.py
 python reports/ancestral_coupling/check_odds.py
 ```
 
@@ -110,6 +111,56 @@ The extended check also verifies the optional estimators below.
 * Choose an absent output directory. Inputs are copied to private work
   space when running CSUBST. The caller's input files are never used as
   output paths. Verify `run.json` before consuming a result.
+
+## Fixed structural background
+
+To compare the persistent site effect against global decay, add
+`--site_background --exclude_sister_pair yes` to the PDB example
+above and choose a fresh output path. This enables both
+`--include_decay` and `--unrounded_counts`. It needs a structure
+with coordinates. The truncated contact table omits distances used in
+the Gaussian weights. The study used `--context overlap`. The optional
+joint context uses the corresponding posterior mismatch probabilities.
+
+At each mapped site i, consider positions i − k and i + k for k ≥ 3.
+For a pair with an observed center and both neighbors let a and b
+be their Gaussian weights exp(−distance² / 128) in Å. Let L and R
+denote the corresponding divergence of the parental amino-acid
+distributions. Form the contrast
+
+    z = sum((a − b) (R − L)) / (1 + sum(a + b)).
+
+Average z across eligible **background** pairs separately at each
+site. The fixed multiplier is exp(−4 times this mean). A negative
+contrast increases the relative weight where the closer neighbor
+is usually more divergent. Apply the tilt only to supported focal
+cells. Then rescale all focal N expectations by one factor to recover
+the global fit's pooled expected N. This keeps its pooled ωC unchanged.
+Pair predictions, allocations within pairs and near/far ratios can move.
+All unsupported sites get unit tilt before this common rescaling.
+
+* Compare `site_background` and `site_background_swap` to
+  `decay_global` in `contrast.tsv`. The swap uses one random orientation
+  per site and offset, shared across branch pairs with seed 73129.
+  Both methods use the same coefficient and kernel. The overall
+  `abs_log_reduction` column retains the unadjusted baseline convention.
+* `sites.tsv` contains one row per baseline and alignment position,
+  including the number of supported training and test pairs, the
+  two means, observed N and expected N under all three predictions.
+  The focal support counts require training support too.
+  `mapping.tsv` includes Cα coordinates for this option.
+* On the two fixed rows of `coefficients.tsv`, `scale` is the final
+  multiplier. `count_gain_global` and `allocation_gain_global` compare
+  Poisson pair totals and conditional site allocations to global decay
+  per observed N match. A positive value indicates improved score.
+  A zero total of observations or unsupported positive observations
+  can make a score undefined.
+
+The [taxon check](../ancestral_taxa/README.md) used the ordinary urn
+and codon models. It detected larger changes in allocation than in
+the near/far contrast. The [conditional analysis](../ancestral_replication/CONDITIONAL.md)
+checks what remains within similar sites. The coefficient and width
+are experimental, especially for the other baseline and context options.
 
 ## Interpretation
 

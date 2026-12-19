@@ -153,6 +153,8 @@ def pgk(tmp, full, extended):
     invalid(lambda: run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'tmp', '--background', 'focal.txt'])),
             'overlap')
     invalid(lambda: run(cli.parse_args([*fixed, *labels, *direct[:2], '--outdir', 'tmp'])), '--reference_tip')
+    invalid(lambda: run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'tmp', '--site_background'])),
+            '--structure_file')
     invalid(lambda: run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'tmp', '--labels', 'branch_id'])),
             '--background')
     assert not Path('tmp').exists()
@@ -255,6 +257,30 @@ def pgk(tmp, full, extended):
                                       ref[[*counts, *expected, 'dist_bl']], check_exact=True)
         cut = ref.dist_bl.quantile([.25, .5, .75])
         np.testing.assert_array_equal(1 + np.searchsorted(cut, ref.dist_bl), observed.quartile)
+
+    spatial = run(cli.parse_args([*fixed, *labels, *direct, '--exclude_sister_pair', 'yes', '--site_background',
+                                  '--outdir', 'spatial']))
+    assert spatial['site_background']['supported_cells'] > 0
+    assert audit(Path('spatial')) == (len(target), 48)
+    raw_sites = pd.read_table('spatial/sites.tsv')
+    assert len(raw_sites) == spatial['structure']['sites'] * 3
+    configs = pd.read_table('spatial/coefficients.tsv')
+    selected_sites = configs[configs.model.str.startswith('site_background')]
+    assert len(selected_sites) == 6 and selected_sites.coefficient.eq(-4.).all()
+    assert np.isfinite(selected_sites[['count_gain_global', 'allocation_gain_global']]).all().all()
+    assert not np.array_equal(raw_sites.site_background, raw_sites.site_background_swap)
+    # Check an independently combined route using joint ancestral distances,
+    # a separate coding model, and the odds and site comparisons at once.
+    run(cli.parse_args([*fixed, *labels, *direct, '--site_background', '--joint_codon', '--context', 'joint',
+                        '--profile_odds', '--outdir', 'joint_sites']))
+    assert audit(Path('joint_sites')) == (66, 130)
+    # An edited site sum must be caught even if the digest has been replaced.
+    file = Path('spatial/sites.tsv')
+    raw_sites.loc[0, 'site_background'] += 1.
+    raw_sites.to_csv(file, sep='\t', index=False)
+    spatial['outputs'][file.name] = digest(file)
+    Path('spatial/run.json').write_text(json.dumps(spatial))
+    invalid(lambda: audit(Path('spatial')), 'Inconsistent ECNany2spe')
 
 
 if __name__ == '__main__':

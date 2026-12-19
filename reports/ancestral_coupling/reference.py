@@ -50,7 +50,7 @@ def read_chain(path, chain):
     return residues
 
 
-def map_chain(sequence, residues):
+def map_chain(sequence, residues, *, include_coordinates=False):
     columns = np.flatnonzero(np.array(list(sequence)) != '-')
     protein = sequence.replace('-', '')
     if not protein:
@@ -71,6 +71,8 @@ def map_chain(sequence, residues):
     coords = np.array([residues[k]['CA'].coord for k in j])
     if not np.isfinite(coords).all():
         raise ValueError('Nonfinite coordinates.')
+    if include_coordinates:
+        mapping[['ca_x', 'ca_y', 'ca_z']] = coords
     distance = cdist(coords, coords)
     a, b = np.nonzero(np.triu(distance <= 8., k=1))
     contacts = pd.DataFrame(dict(site_a=columns[i[a]] + 1, site_b=columns[i[b]] + 1, angstrom=distance[a, b]))
@@ -95,7 +97,8 @@ def read_contacts(args):
             raise ValueError('Supply --reference_tip matching a unique FASTA identifier.')
         sequence = str(ref[0].seq.translate(gap='-'))
         residues = read_chain(args.structure_file, args.chain)
-        edges, mapping, alignment = map_chain(sequence, residues)
+        edges, mapping, alignment = map_chain(sequence, residues,
+                                                 include_coordinates=getattr(args, 'site_background', False))
         info.update(alignment, chain=args.chain, tip=args.reference_tip)
         if alignment['coverage'] < .8 or alignment['identity'] < .95:
             info['warnings'].append('Inspect the structure mapping. Coverage is below 80% or identity below 95%.')

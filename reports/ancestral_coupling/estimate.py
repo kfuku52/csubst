@@ -54,6 +54,9 @@ def parser():
     cli.add_argument('--context', choices=['overlap', 'joint'], default='overlap')
     cli.add_argument('--include_decay', action='store_true',
                      help='Also fit site-conditioned decay with the same background pairs and neighborhoods.')
+    cli.add_argument('--site_background', action='store_true',
+                     help='Add the fixed 8 Å background site effect and its swap control. Requires coordinates '
+                          'and enables --include_decay and --unrounded_counts.')
     cli.add_argument('--profile_odds', action='store_true',
                      help='Limit changes of shape using conditional N/S odds in background pairs.')
     cli.add_argument('--unrounded_counts', action='store_true',
@@ -236,7 +239,8 @@ def cautions(summary):
     return messages
 
 
-def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None, profile_odds=False):
+def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None, profile_odds=False,
+           site_model=None, site_tables=None):
     """Fit the same controls for ordinary profiles and the integrated double-event marginals."""
     scale, fitted = fit_bound(base, gap, maps, ~test, (y.sum(axis=1), s, es))
     b = base[test]
@@ -265,9 +269,16 @@ def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None, profil
             key = 'decay_' + name
             features = [x[k] for k in name.split('+')]
             decay = calibrate(y[~test], base[~test], [v[~test] for v in features])
-            record(key, base[rows] * decay.factors([v[rows] for v in features]))
+            prediction = base[rows] * decay.factors([v[rows] for v in features])
+            record(key, prediction)
             coefficients.append(dict(baseline=label, model=key, coefficient=decay.beta[0], status='decay',
                                      second=decay.beta[1] if len(features) > 1 else np.nan))
+            if site_model is not None and name == 'global':
+                new, settings, table = site_model.apply(label, prediction[test] if profile_odds else prediction,
+                                                         y[test])
+                values.update(new)
+                coefficients.extend(settings)
+                site_tables.append(table)
     if profile_odds:
         for kind in (['bounded', 'decay'] if x is not None else ['bounded']):
             prefix = 'decay_' if kind == 'decay' else ''
@@ -294,7 +305,7 @@ def joint_projection(g, data, pairs):
     return joint_sites(model, tips, amino, pairs, missing=missing, eligible=data.eligible)
 
 
-def estimate(root, args, options, edges):
+def estimate(root, args, options, edges, *, xyz=None, site_tables=None):
     projection_args = [*options, '--max_arity', '3']
     g, data, pooled, n = load(projection_args)
     pairs, test, training, branches = holdout(root, args, g, data.parents)
@@ -310,16 +321,27 @@ def estimate(root, args, options, edges):
         observed = g['_endpoint_tensors']['N'].project('any2spe').toarray()
         y = matches(reshape(observed), pairs)
         np.testing.assert_allclose(y.sum(axis=1), reference['obs_n'], rtol=1.e-9, atol=1.e-12)
+    site_model = None
     if args.context == 'joint':
         from joint_context import conditional_agreement
-        maps = conditional_agreement(g, data, pairs, edges)
+        if xyz is None:
+            maps = conditional_agreement(g, data, pairs, edges)
+        else:
+            maps, distance, valid = conditional_agreement(g, data, pairs, edges, return_distance=True)
         x = ({k: np.where(maps['constant'] > 0, 1. - m, -1.) for k, m in maps.items()}
              if args.include_decay else None)
     else:
         x = features(data.aa_parent[data.aa_rows], pairs, edges)
         maps = agreement(x)
+        if xyz is not None:
+            from calibration import parent_distance
+            distance, valid = parent_distance(data.aa_parent[data.aa_rows], pairs)
         if not args.include_decay:
             x = None
+    if xyz is not None:
+        from site_background import Background
+        site_model = Background.fit(distance, valid, xyz, test)
+        del distance, valid
     out = pd.DataFrame(pairs[test], columns=KEY)
     out['dist_bl'] = reference['distance'][test]
     out['quartile'] = 1 + np.searchsorted(out.dist_bl.quantile([.25, .5, .75]).to_numpy(), out.dist_bl)
@@ -334,10 +356,14 @@ def estimate(root, args, options, edges):
     if args.unrounded_counts:
         diagnostics['unrounded_counts'] = True
         diagnostics['positive_at_printed_zero'] = recovered
+    if site_model is not None:
+        from site_background import GAMMA, SWAP_SEED, WIDTH
+        diagnostics['site_background'] = dict(gamma=GAMMA, width=WIDTH, swap_seed=SWAP_SEED,
+                                               supported_cells=int(site_model.eligible.sum()))
 
     def collect(label, base, gap, observed_n, observed_s, syn):
         values, fit = adjust(label, base, gap, observed_n, observed_s, syn, maps, x, test,
-                             profile_odds=args.profile_odds)
+                             profile_odds=args.profile_odds, site_model=site_model, site_tables=site_tables)
         coefficients.extend(fit)
         for method, e in values.items():
             result = out.copy()
@@ -388,6 +414,11 @@ def run(args):
         raise ValueError('Coordinate mapping requires --reference_tip.')
     if args.contact_file is not None and args.reference_tip:
         raise ValueError('Supply --reference_tip only when mapping a structure.')
+    if args.site_background:
+        if args.structure_file is None:
+            raise ValueError('--site_background requires --structure_file with full coordinates.')
+        args.include_decay = True
+        args.unrounded_counts = True
     if args.seed < 1:
         raise ValueError('Use a positive seed.')
     sources = filenames(args)
@@ -397,6 +428,10 @@ def run(args):
         raise ValueError('The focal and background branches overlap.')
     fit = validate_prefit(args, sources) if args.iqtree_prefix else None
     edges, mapping, diagnostics = read_contacts(args)
+    xyz, site_tables = None, []
+    if args.site_background:
+        xyz = np.full((diagnostics['sites'], 3), np.nan)
+        xyz[mapping.site.to_numpy() - 1] = mapping[['ca_x', 'ca_y', 'ca_z']].to_numpy()
     # Resolve before changing directories for CSUBST's disposable projection context.
     args.focal = args.focal.resolve()
     if args.background:
@@ -410,7 +445,7 @@ def run(args):
         (root / 'projection').mkdir()
         with chdir(root / 'projection'), (root / 'projection.log').open('w') as log, \
                 redirect_stdout(log), redirect_stderr(log):
-            result, coefs, branches, analysis = estimate(root, args, options, edges)
+            result, coefs, branches, analysis = estimate(root, args, options, edges, xyz=xyz, site_tables=site_tables)
         if inputs != {key: digest(path) for key, path in sources.items()}:
             raise ValueError('An input changed during estimation.')
         summary = summarize(result)
@@ -419,6 +454,10 @@ def run(args):
                   'branches.tsv': branches, 'contacts.tsv': edges}
         if mapping is not None:
             tables['mapping.tsv'] = mapping
+        if args.site_background:
+            tables['sites.tsv'] = pd.concat(site_tables, ignore_index=True)
+            if not analysis['site_background']['supported_cells']:
+                diagnostics['warnings'].append('No shared mirrored sites. Site adjustments equal global decay.')
         ready = root / 'output'
         ready.mkdir()
         for name, table in tables.items():

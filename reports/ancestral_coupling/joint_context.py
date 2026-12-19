@@ -73,7 +73,7 @@ def equality(model, tips, membership, missing=None, block_size=12):
     return internal, np.minimum(values, 1.)
 
 
-def conditional_agreement(g, data, pairs, edges):
+def conditional_agreement(g, data, pairs, edges, *, return_distance=False):
     state = g['state_cdn']
     parents, lengths = endpoint_io._tree_arrays(g, structural=False)
     rates, weights = endpoint_io.model_rates(g)
@@ -108,4 +108,5 @@ def conditional_agreement(g, data, pairs, edges):
                             out=np.zeros_like(mismatch), where=count > 0)
     for values in x.values():
         values[~common] = -1.
-    return agreement(x)
+    maps = agreement(x)
+    return (maps, mismatch, valid) if return_distance else maps

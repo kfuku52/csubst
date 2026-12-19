@@ -12,6 +12,7 @@ from statistics import quantiles
 
 COUNTS = ['OCNany2spe', 'OCSany2spe', 'ECNany2spe', 'ECSany2spe']
 FILES = {'pairs.tsv.gz', 'summary.tsv', 'contrast.tsv', 'branches.tsv', 'contacts.tsv', 'coefficients.tsv'}
+SITE_METHODS = ['site_background', 'site_background_swap']
 
 
 def rows(path):
@@ -52,10 +53,47 @@ def divide(a, b, tolerance):
     return a / b
 
 
+def audit_sites(root, manifest, totals):
+    """Check support and column sums independently of the numerical implementation."""
+    info = manifest['site_background']
+    if (info['width'], info['gamma'], info['swap_seed']) != (8., -4., 73129):
+        raise ValueError('Unexpected frozen site settings.')
+    if not manifest.get('include_decay') or not manifest.get('unrounded_counts'):
+        raise ValueError('Missing site background prerequisites.')
+    data = indexed(rows(root / 'sites.tsv'), ['baseline', 'site'])
+    bases = {k[0] for k in totals}
+    sites = range(1, manifest['structure']['sites'] + 1)
+    for base in bases:
+        block = [data.pop((base, str(i))) for i in sites]
+        global_sum = totals[base, 'decay_global', 'all']
+        check(global_sum, 'OCNany2spe', math.fsum(number(row['observed_n']) for row in block))
+        for method in ['decay_global', *SITE_METHODS]:
+            projected = [number(row[method]) for row in block]
+            if any(x < 0. or not math.isfinite(x) for x in projected):
+                raise ValueError('Invalid site prediction.')
+            value = math.fsum(projected)
+            check(totals[base, method, 'all'], 'ECNany2spe', value)
+            check(global_sum, 'ECNany2spe', value)
+        if sum(int(row['focal_pairs']) for row in block) != info['supported_cells']:
+            raise ValueError('Inconsistent site support.')
+        for row in block:
+            count, focal = int(row['background_pairs']), int(row['focal_pairs'])
+            if not 0 <= count <= manifest['training_pairs'] or not 0 <= focal <= manifest['focal_pairs']:
+                raise ValueError('Invalid pair count in sites.tsv.')
+            for method in SITE_METHODS:
+                value = number(row[method + '_mean'])
+                if not abs(value) <= 1. or (count == 0 and (value != 0. or focal != 0)):
+                    raise ValueError('Invalid background mean or unsupported focal site.')
+    if data:
+        raise ValueError('Unexpected sites.')
+
+
 def audit(root):
     manifest = json.loads((root / 'run.json').read_text())
     files = manifest['outputs']
-    if manifest['status'] != 'complete' or set(files) not in (FILES, FILES | {'mapping.tsv'}):
+    spatial = 'site_background' in manifest
+    choices = (FILES | {'mapping.tsv', 'sites.tsv'},) if spatial else (FILES, FILES | {'mapping.tsv'})
+    if manifest['status'] != 'complete' or set(files) not in choices:
         raise ValueError('Missing or unexpected result files.')
     for name, expected in files.items():
         with (root / name).open('rb') as f:
@@ -76,6 +114,9 @@ def audit(root):
     n_bases = 5 if manifest.get('joint_codon') else 3
     n_families = 2 if manifest.get('include_decay') else 1
     expected = n_bases * (9 + (n_families - 1) * 5 + (5 * n_families if manifest.get('profile_odds') else 0))
+    if spatial:
+        expected += n_bases * len(SITE_METHODS)
+        audit_sites(root, manifest, totals)
     if count != expected:
         raise ValueError('Wrong comparison count for the requested estimators.')
     iterator = groupby(rows(root / 'pairs.tsv.gz'), key=lambda row: (row['baseline'], row['adjustment']))
