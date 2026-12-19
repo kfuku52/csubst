@@ -61,3 +61,32 @@ from the 37 enzymes. Check mirror symmetry, cancellation of common
 distance effects, missing residues and recovery of a planted spatial
 signal. These comparisons assess predictive utility of the fixed geometry.
 They cannot establish the mechanism behind changes in ωC.
+
+## Reproduction
+
+Use the [original structures and software](README.md) together with the
+[ordinary-model results](../ancestral_enzymes/STANDARD.md). The input
+`standard` directories include the individual gene tables, which may
+also contain the N/S follow-up. The calculation checks its unmodified
+predictions against both subsets before exporting any curves. The
+control run uses the same full coordinates as the side-chain analysis.
+
+```sh
+d=reports/ancestral_sidechain
+python "$d/check_smooth.py"
+python "$d/smooth.py" "$work/controls" "$work/standard-development" "$work/smooth-controls" \
+  --controls "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz"
+python "$d/smooth.py" "$work/fits" "$work/standard" "$work/smooth-curves"
+python "$d/evaluate_smooth.py" "$work/smooth-curves" "$work/smooth-results" \
+  --controls "$work/smooth-controls"
+```
+
+The [direct checks](check_smooth.py) compare scalar and matrix calculations.
+They recover the planted 8 Å width and 0.5 slope in the presence of
+pair-specific changes of scale. With only one available separation and
+the two sites at 8 and 9 Å, the hard-cutoff score changes sign on
+interchanging the two TV values. Missing centers, absent neighbors and
+equal TV on both sides have no effect. The two development proteins had
+202,174 and 39,704 eligible combinations of center and offset in PEPC
+and PGK respectively. Their unmodified scores matched Q1 through Q4 on
+7,545 and 1,426 scored pairs, as well as in the terminal subsets.
