@@ -80,6 +80,20 @@ of adding contacts for distance stability at fixed branch totals.
 
 [Per-protein predictions](scale_genes.tsv) · [All comparisons and sensitivities](scale_effects.tsv)
 
+## Check on known contrasts
+
+The earlier projected estimates assign the same predictions to GC
+and G. Test whether the nonzero coefficients here can recover known
+differences, even without a consistent decrease in the empirical
+distance contrast. Use every model above, unchanged, in the
+[paired simulation](EXCHANGES.md#reproduction). Compare GC with G,
+GL and GR for both scaffolds and both baselines, with four rates
+and inferred distances first. Examine the rates and contact arms
+separately, then the change from drift to signal. Keep the original
+limits, true-distance ordering and single-rate fits as checks. Report
+the paired seed intervals. The empirical results and the earlier
+global and packing simulations are known at this stage.
+
 ## Reproduction and checks
 
 Start with the [exchange inputs and environment](EXCHANGES.md#reproduction).
