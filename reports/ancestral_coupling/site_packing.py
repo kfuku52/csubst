@@ -1,5 +1,5 @@
 """Apply frozen packing and matched sequence controls to ordinary codon and urn profiles."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import sys
 
@@ -12,6 +12,10 @@ from adaptive import DIRECTIONS, Strength
 from conditional import geometry
 from predict_composition import selections
 from site_background import allocation_gain, count_gain
+from scores import log_change
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ancestral_pair_traits'))
+from apply_pairs import apply_pairs
 
 SOURCE = HERE / 'weights.tsv'
 PERMUTATION = 5083
@@ -32,26 +36,33 @@ def frozen(omit):
 
 
 @dataclass
+class Transfer:
+    weights: dict
+    direct: dict | None = None
+    sites: list = field(default_factory=list)
+    traits: list = field(default_factory=list)
+
+
+@dataclass
 class Packing:
     ranks: np.ndarray
     active: np.ndarray
-    weights: dict
-    tables: list
+    transfer: Transfer
 
     @classmethod
-    def fit(cls, distance, valid, xyz, test, site_model, weights, tables):
+    def fit(cls, distance, valid, xyz, test, site_model, transfer):
         packing = -geometry(xyz)[0]
         mapped = np.isfinite(xyz).all(axis=1)
         shuffle = packing.copy()
         shuffle[mapped] = np.random.default_rng(PERMUTATION).permutation(packing[mapped])
         x = site_features(distance, valid, ~test, site_model.means, site_model.count > 0, packing, shuffle)
-        return cls(x, site_model.eligible, weights, tables)
+        return cls(x, site_model.eligible, transfer)
 
     def apply(self, label, base, observed):
-        if label not in self.weights:
+        if label not in self.transfer.weights:
             return {}, []
         values, settings = {}, []
-        for name, beta in self.weights[label].items():
+        for name, beta in self.transfer.weights[label].items():
             key = 'packing_' + name
             z = self.ranks @ beta
             pooled, within = Strength(1., 0.).apply(base, z, self.active)
@@ -66,8 +77,22 @@ class Packing:
                                  count_gain_global=count_gain(observed, base, pooled),
                                  allocation_gain_global=allocation.sum()/observed.sum() if observed.sum() else np.nan))
             ranks = {'rank_' + col: self.ranks[:, i] for i, col in enumerate(COLUMNS[:4])}
-            self.tables.append(pd.DataFrame(dict(baseline=label, model=key, site=np.arange(1, len(z)+1),
-                                                 **ranks, log_tilt=z, supported_pairs=self.active.sum(axis=0),
-                                                 observed_n=observed.sum(axis=0), decay_global=base.sum(axis=0),
-                                                 fixed_pair_n=within.sum(axis=0), pooled_n=pooled.sum(axis=0))))
+            self.transfer.sites.append(pd.DataFrame(dict(
+                baseline=label, model=key, site=np.arange(1, len(z)+1),
+                **ranks, log_tilt=z, supported_pairs=self.active.sum(axis=0),
+                observed_n=observed.sum(axis=0), decay_global=base.sum(axis=0),
+                fixed_pair_n=within.sum(axis=0), pooled_n=pooled.sum(axis=0))))
+        if self.transfer.direct is not None:
+            features, predictions = apply_pairs(base, self.active, self.ranks, self.transfer.direct[label])
+            b, y = base.sum(axis=1), observed.sum(axis=1)
+            traits = {'mean_' + k: features[:, i] for i, k in enumerate(COLUMNS[:4])}
+            self.transfer.traits.append(pd.DataFrame(dict(baseline=label, decay_global=b, **traits)))
+            for name, prediction in predictions.items():
+                key = 'pair_' + name
+                values[key] = prediction
+                beta = self.transfer.direct[label][name]
+                fields = {'packing_' + col: beta[i] for i, col in enumerate(COLUMNS[:4])}
+                gain = (log_change(y, prediction, b) - (prediction - b).sum()) / y.sum() if y.sum() else np.nan
+                settings.append(dict(baseline=label, model=key, status='direct', **fields,
+                                     count_gain_global=gain, allocation_gain_global=0. if y.sum() else np.nan))
         return values, settings

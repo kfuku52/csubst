@@ -130,16 +130,57 @@ def audit_packing(root, manifest, totals):
     return 2 * len(info['directions'])
 
 
+def trait_predictions(root, manifest):
+    """Recompute all pair expectations independently from the four exported means."""
+    if len(manifest['inputs'].get('pair_weights', '')) != 64:
+        raise ValueError('Missing pair coefficients.')
+    raw = indexed(rows(root / 'traits.tsv'), ['baseline', 'branch_id_1', 'branch_id_2'])
+    fits = indexed((r for r in rows(root / 'coefficients.tsv') if r['model'].startswith('pair_')),
+                   ['baseline', 'model'])
+    result = {}
+    for base in ['codon', 'empirical_all']:
+        pairs = [pair for label, *pair in raw if label == base]
+        original, x = {}, {}
+        for a, b in pairs:
+            row = raw.pop((base, a, b))
+            original[a, b] = number(row['decay_global'])
+            x[a, b] = {k: number(row['mean_' + k]) for k in 'VAPS'}
+            if (not 0. <= original[a, b] < math.inf or any(not abs(v) <= .5 + 1.e-13 for v in x[a, b].values())
+                    or (original[a, b] == 0. and any(x[a, b].values()))):
+                raise ValueError('Invalid pair trait.')
+        result[base, 'decay_global'] = original
+        for direction in manifest['site_packing']['directions']:
+            key = base, 'pair_' + direction
+            model = fits.pop(key)
+            beta = {k: number(model['packing_' + k]) for k in 'VAPS'}
+            if model['status'] != 'direct' or any(not abs(v) <= math.log(100.) + 1.e-13 or
+                                                 (k not in direction and v != 0.) for k, v in beta.items()):
+                raise ValueError('Invalid pair coefficient.')
+            proposed = {p: v * math.exp(math.fsum(x[p][k] * t for k, t in beta.items()))
+                        for p, v in original.items()}
+            total = math.fsum(proposed.values())
+            scale = math.fsum(original.values()) / total if total else 1.
+            result[key] = {p: v * scale for p, v in proposed.items()}
+    if raw or fits:
+        raise ValueError('Unexpected pair trait records.')
+    return result
+
+
 def audit(root):
     manifest = json.loads((root / 'run.json').read_text())
     files = manifest['outputs']
     spatial = 'site_background' in manifest
     packing = 'site_packing' in manifest
+    direct = manifest.get('pair_traits', False)
     choices = (FILES | {'mapping.tsv', 'sites.tsv'},) if spatial else (FILES, FILES | {'mapping.tsv'})
     if packing and spatial:
         choices = (choices[0] | {'packing.tsv'},)
     elif packing:
         raise ValueError('Missing packing prerequisites.')
+    if direct:
+        if not packing:
+            raise ValueError('Missing pair trait prerequisites.')
+        choices = (choices[0] | {'traits.tsv'},)
     if manifest['status'] != 'complete' or set(files) not in choices:
         raise ValueError('Missing or unexpected result files.')
     for name, expected in files.items():
@@ -166,6 +207,9 @@ def audit(root):
         audit_sites(root, manifest, totals)
     if packing:
         expected += audit_packing(root, manifest, totals)
+    predictions = trait_predictions(root, manifest) if direct else {}
+    if direct:
+        expected += len(predictions) - 2
     if count != expected:
         raise ValueError('Wrong comparison count for the requested estimators.')
     iterator = groupby(rows(root / 'pairs.tsv.gz'), key=lambda row: (row['baseline'], row['adjustment']))
@@ -179,6 +223,12 @@ def audit(root):
             cuts = quantiles(d, method='inclusive') if len(d) > 1 else d * 3
         if distances != first or len(data) != manifest['focal_pairs']:
             raise ValueError(f'Mismatched pairs in {key}.')
+        if key in predictions:
+            proposed = predictions.pop(key)
+            if proposed.keys() != data.keys():
+                raise ValueError('Mismatched pairs in traits.tsv.')
+            for pair, value in proposed.items():
+                check(data[pair], 'ECNany2spe', value)
         if method == 'none':
             references[base] = {pair: tuple(v[c] for c in COUNTS if c != 'ECNany2spe')
                                 for pair, v in data.items()}
@@ -213,7 +263,7 @@ def audit(root):
         for field, expected in [('pooled', omega['all']), ('near', near), ('far', far), ('near_over_far', ratio),
                                 ('log_ratio', log_ratio), ('abs_log_reduction', unadjusted[base] - abs(log_ratio))]:
             check(contrast, field, expected)
-    if totals or contrasts or not first:
+    if totals or contrasts or predictions or not first:
         raise ValueError('Missing comparison groups.')
     return len(first), count
 

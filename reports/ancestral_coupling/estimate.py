@@ -60,6 +60,9 @@ def parser():
     cli.add_argument('--site_packing', action='store_true',
                      help='Compare frozen variability and packing models for codon and empirical_all. '
                           'Enables --site_background and writes packing.tsv with pair-preserving site estimates.')
+    cli.add_argument('--pair_traits', action='store_true',
+                     help='Predict pair totals directly from expected site properties. '
+                          'Enables --site_packing and writes traits.tsv with the four predictors per pair.')
     cli.add_argument('--packing_omit_gene', metavar='SYMBOL',
                      help='Apply the frozen coefficients excluding this training gene. Enables --site_packing.')
     cli.add_argument('--profile_odds', action='store_true',
@@ -314,7 +317,7 @@ def joint_projection(g, data, pairs):
     return joint_sites(model, tips, amino, pairs, missing=missing, eligible=data.eligible)
 
 
-def estimate(root, args, options, edges, *, xyz=None, site_tables=None, packing_weights=None, packing_tables=None):
+def estimate(root, args, options, edges, *, xyz=None, site_tables=None, transfer=None):
     projection_args = [*options, '--max_arity', '3']
     g, data, pooled, n = load(projection_args)
     pairs, test, training, branches = holdout(root, args, g, data.parents)
@@ -350,9 +353,9 @@ def estimate(root, args, options, edges, *, xyz=None, site_tables=None, packing_
     if xyz is not None:
         from site_background import Background
         site_model = Background.fit(distance, valid, xyz, test)
-        if packing_weights is not None:
+        if transfer is not None:
             from site_packing import Packing
-            packing = Packing.fit(distance, valid, xyz, test, site_model, packing_weights, packing_tables)
+            packing = Packing.fit(distance, valid, xyz, test, site_model, transfer)
         del distance, valid
     out = pd.DataFrame(pairs[test], columns=KEY)
     out['dist_bl'] = reference['distance'][test]
@@ -415,6 +418,9 @@ def estimate(root, args, options, edges, *, xyz=None, site_tables=None, packing_
             collect('codon_joint_both', joint_base, joint['maximum_n'] - joint_base, yn, ys,
                     joint['expected_s'].sum(axis=1))
             del joint, yn, joint_base
+    if transfer is not None:
+        for frame in transfer.traits:
+            frame[KEY] = pairs[test]
     return pd.concat(estimates, ignore_index=True), pd.DataFrame(coefficients), branches, diagnostics
 
 
@@ -427,7 +433,7 @@ def run(args):
         raise ValueError('Coordinate mapping requires --reference_tip.')
     if args.contact_file is not None and args.reference_tip:
         raise ValueError('Supply --reference_tip only when mapping a structure.')
-    if args.packing_omit_gene is not None:
+    if args.packing_omit_gene is not None or args.pair_traits:
         args.site_packing = True
     if args.site_packing:
         args.site_background = True
@@ -440,13 +446,17 @@ def run(args):
     if args.seed < 1:
         raise ValueError('Use a positive seed.')
     sources = filenames(args)
-    packing_weights, packing_tables = None, []
+    transfer = None
     if args.site_packing:
-        from site_packing import SOURCE, frozen
+        from site_packing import SOURCE, Transfer, frozen
         sources['packing_weights'] = SOURCE
+        if args.pair_traits:
+            from apply_pairs import SOURCE as PAIR_SOURCE, frozen_pairs
+            sources['pair_weights'] = PAIR_SOURCE
     inputs = {key: digest(path) for key, path in sources.items()}
     if args.site_packing:
         packing_weights, packing_info = frozen(args.packing_omit_gene)
+        transfer = Transfer(packing_weights, frozen_pairs(args.packing_omit_gene) if args.pair_traits else None)
     focal = read_labels(args.focal)
     if args.background and set(focal).intersection(read_labels(args.background)):
         raise ValueError('The focal and background branches overlap.')
@@ -470,7 +480,7 @@ def run(args):
         with chdir(root / 'projection'), (root / 'projection.log').open('w') as log, \
                 redirect_stdout(log), redirect_stderr(log):
             result, coefs, branches, analysis = estimate(root, args, options, edges, xyz=xyz, site_tables=site_tables,
-                                                         packing_weights=packing_weights, packing_tables=packing_tables)
+                                                         transfer=transfer)
         if inputs != {key: digest(path) for key, path in sources.items()}:
             raise ValueError('An input changed during estimation.')
         summary = summarize(result)
@@ -484,8 +494,11 @@ def run(args):
             if not analysis['site_background']['supported_cells']:
                 diagnostics['warnings'].append('No shared mirrored sites. Site adjustments equal global decay.')
         if args.site_packing:
-            tables['packing.tsv'] = pd.concat(packing_tables, ignore_index=True)
+            tables['packing.tsv'] = pd.concat(transfer.sites, ignore_index=True)
             analysis['site_packing'] = packing_info
+            if args.pair_traits:
+                tables['traits.tsv'] = pd.concat(transfer.traits, ignore_index=True)
+                analysis['pair_traits'] = True
             if args.context != 'overlap' or args.exclude_sister_pair != 'yes':
                 diagnostics['warnings'].append('Packing weights were trained with overlap context and no sister pairs.')
         ready = root / 'output'

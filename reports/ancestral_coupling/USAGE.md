@@ -209,6 +209,50 @@ results are identical, run `check_packing.py --compare OLD NEW` on two
 directories containing matching PGK and PEPC subdirectories, generated
 with `--site_background` and `--site_packing` respectively.
 
+## Predicting the number of matches directly
+
+`--pair_traits` adds six comparisons to `--site_packing` and enables
+all its prerequisites. It uses the [directly fitted pair
+coefficients](../ancestral_pair_traits/weights.tsv). The same
+`--packing_omit_gene` selection applies to both coefficient tables.
+
+Each row of `traits.tsv` contains the starting N expectation from
+`decay_global` and four means for that branch pair. These means weight
+the site ranks by the expected number of matches at each site. Unavailable
+cells contribute zero to the numerator. If a pair has zero starting mass,
+the means and updated expectation are also zero. For `pair_VA`,
+`pair_VAP` and `pair_VAS` the [model](../ancestral_pair_traits/PROTOCOL.md)
+uses the exponential of a linear combination of those means. It rescales
+the totals over all focal pairs to preserve pooled ωC. Within a pair
+the distribution of expected matches across sites stays unchanged.
+Unlike the packing predictions, this comparison only tests **how many**
+matches to expect on each pair.
+
+`coefficients.tsv` uses the columns `packing_V`, `packing_A`,
+`packing_P` and `packing_S` with status `direct` for these fits.
+The audit independently reconstructs each affected pair total from
+the exported means and coefficients. Check earlier settings with
+`check_packing.py --compare-pairs PACKING DIRECT`, using the same
+two-example folder convention. With `--exclude_sister_pair yes` the
+example includes 60 comparisons. Always read the sequence and shuffled
+controls alongside the structural coefficient. A coefficient learned
+with the mammalian panel may transfer poorly to a different protein.
+
+With the [enzyme inputs and fits](../ancestral_enzymes/README.md),
+replay a full clade fold using a gzip-compressed mmCIF file.
+
+```sh
+python reports/ancestral_coupling/check_transfer.py "$work/fits" "$work/raw/models" "$work/replay" --gene ALDOA
+```
+
+The [check](check_transfer.py) constructs the largest within-clade fold
+using branch counts alone, leaves that protein out of training, and
+compares the command against the original clade pipeline for both
+reference expectations. ALDOA gave 135 focal pairs and 3,031 background
+pairs. The largest absolute difference in N expectations across 14
+profiles was 1.95 × 10⁻¹⁶ or less. The check also verifies the observed
+counts, S expectations, trait means and the provenance sidecar.
+
 ## Interpretation
 
 `contrast.tsv` gives pooled ωC, near (Q1) and far (Q4) estimates and their

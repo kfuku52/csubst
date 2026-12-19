@@ -157,6 +157,8 @@ def pgk(tmp, full, extended):
             '--structure_file')
     invalid(lambda: run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'tmp', '--site_packing'])),
             '--site_packing requires --structure_file')
+    invalid(lambda: run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'tmp', '--pair_traits'])),
+            '--structure_file')
     invalid(lambda: run(cli.parse_args([*fixed, *labels, *direct, '--outdir', 'tmp', '--packing_omit_gene', 'bad'])),
             'Unknown training gene')
     invalid(lambda: run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'tmp', '--labels', 'branch_id'])),
@@ -284,6 +286,22 @@ def pgk(tmp, full, extended):
     keep = ~expanded.adjustment.str.startswith('packing_')
     pd.testing.assert_frame_equal(original, expanded[keep].reset_index(drop=True), check_exact=True)
     assert set(expanded.loc[~keep, 'baseline']) == {'codon', 'empirical_all'}
+    count_model = run(cli.parse_args([*fixed, *labels, *direct, '--exclude_sister_pair', 'yes',
+                                      '--pair_traits', '--packing_omit_gene', 'ALDOA', '--outdir', 'traits']))
+    assert audit(Path('traits')) == (len(target), 60)
+    assert count_model['site_packing'] == packed['site_packing'] and count_model['pair_traits']
+    assert count_model['outputs']['packing.tsv'] == packed['outputs']['packing.tsv']
+    extended = pd.read_table('traits/pairs.tsv.gz')
+    keep = ~extended.adjustment.str.startswith('pair_')
+    pd.testing.assert_frame_equal(expanded, extended[keep].reset_index(drop=True), check_exact=True)
+    file = Path('traits/traits.tsv')
+    altered = pd.read_table(file)
+    positive = altered.index[altered.decay_global > 0.][0]
+    altered.loc[positive, 'mean_V'] = -.41
+    altered.to_csv(file, sep='\t', index=False)
+    count_model['outputs'][file.name] = digest(file)
+    Path('traits/run.json').write_text(json.dumps(count_model))
+    invalid(lambda: audit(Path('traits')), 'Inconsistent ECNany2spe')
     file = Path('packed/packing.tsv')
     altered = pd.read_table(file)
     altered.loc[0, 'log_tilt'] += 1.
