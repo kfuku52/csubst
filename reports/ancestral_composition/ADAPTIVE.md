@@ -104,3 +104,31 @@ python "$d/check_adaptive.py"
 python "$d/known_rates.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" "$work/adaptive.tsv" --adaptive
 python "$d/evaluate_known.py" "$work/adaptive.tsv" "$work/adaptive-summary" --adaptive-reference "$work/known.tsv"
 ```
+
+## Empirical implementation
+
+[apply_adaptive.py](apply_adaptive.py) fits the strength of each of the
+three frozen directions on each background and verifies the original
+estimators against their saved values. These fits use the same global
+expectation on the background and focal sets, with a single coefficient
+learned on background data. The two sets are kept separate throughout
+score calculation. The pair strength changes only the row totals. The
+[evaluation](evaluate_adaptive.py) checks equality of the allocation
+gains for the corresponding two variants before excluding these
+deterministic differences. Use the [same source environment and input
+directories](README.md#reproduction) as the fixed study.
+
+```sh
+d=reports/ancestral_composition
+for panel in enzymes taxa replication
+do
+  case "$panel" in
+    enzymes) root="$work/fits" ;;
+    taxa) root="$work/other-fits" ;;
+    replication) root="$work/replica-fits" ;;
+  esac
+  python "$d/apply_adaptive.py" "$panel" "$root" "$work/comp-$panel" "$work/adaptive-$panel"
+  python "$d/evaluate_adaptive.py" "$panel" "$work/adaptive-$panel" \
+    "$work/adaptive-summary-$panel" --quality "reports/ancestral_$panel/quality.tsv"
+done
+```

@@ -21,8 +21,8 @@ RELAXED = [(kind + candidate, kind + control if wider else control)
                                               ('VAP', 'none', False), ('VA', 'none', False)]]
 
 
-def validate(frame, panel, genes, relaxed=False):
-    models = ['none', 'fixed', *MODELS]
+def validate(frame, panel, genes, relaxed=False, *, methods=None):
+    models = ['none', 'fixed', *MODELS] if methods is None else list(methods)
     if relaxed:
         models.extend(EXPANDED)
     keys = ['dataset', 'baseline', 'model']

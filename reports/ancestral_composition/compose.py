@@ -54,7 +54,7 @@ def site_features(tv, valid, train, means, support, packing, shuffle):
     return np.column_stack([*centered, *(4. * means)])
 
 
-def data(root, registry):
+def data(root, registry, *, on_fold=None):
     # The first projection gives the original clade selection and CLI
     # counts. Reconstruct all N/S components before decimal formatting.
     with TemporaryDirectory() as tmp, chdir(tmp):
@@ -85,10 +85,16 @@ def data(root, registry):
             raise ValueError('Invalid background partition.')
         means, count = field.training(train)
         x = site_features(tv, valid, train, means, count > 0, packing, shuffle)
-        folds.append(Fold(np.flatnonzero(test), x, field.support[test] & (count > 0)))
+        fold = Fold(np.flatnonzero(test), x, field.support[test] & (count > 0))
+        folds.append(fold)
+        if on_fold is not None:
+            mask = field.support[train] & (count > 0)
         for base, e in primary.items():
             fit = calibrate(y[train], e[train], [divergence[train]])
             fitted[base][test] = e[test] * fit.factors([divergence[test]])
+            if on_fold is not None:
+                background = e[train] * fit.factors([divergence[train]])
+                on_fold(base, job, fold, y[train], background, mask, fitted[base][test], y[test])
     np.testing.assert_array_equal(np.sort(np.concatenate([f.ids for f in folds])), np.arange(len(y)))
     if audit['raw_conflicts'] or not all(np.isfinite(e).all() for e in fitted.values()):
         raise ValueError(f'Incomplete predictions for {root.name}')
