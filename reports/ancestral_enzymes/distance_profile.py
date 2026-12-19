@@ -88,7 +88,8 @@ def empirical(args):
         yield from enzyme(frame, study, genes, weights)
 
 
-def simulation(folder):
+def seed_blocks(folder):
+    """Load per-seed, per-method four-count tables in matched order across arms."""
     settings = json.loads((folder / 'panel.json').read_text())
     extended = 'starts' in settings
     methods = EXTENDED if extended else METHODS
@@ -103,10 +104,16 @@ def simulation(folder):
                 if extended and str(raw['source']) != settings['source']:
                     raise ValueError('Unexpected fit identity.')
                 counts = collapse(raw, False) if extended else summarize_one(raw)[0]
-                logs = log_omega(counts)
-                blocks[case].append(dispersion(logs, logs[methods.index('target')]))
-        for case, entries in blocks.items():
-            rms = np.stack(entries)
+                blocks[case].append(counts)
+        yield name, methods, {k: np.stack(v) for k, v in blocks.items()}, weights
+
+
+def simulation(folder):
+    for name, methods, blocks, weights in seed_blocks(folder):
+        extended = methods == EXTENDED
+        for case, counts in blocks.items():
+            logs = log_omega(counts)
+            rms = dispersion(logs, logs[:, [methods.index('target')]])
             for kind in (['decay', 'bounded'] if extended else ['decay']):
                 for base in (['N_moment', 'codon', 'N_internal'] if kind == 'bounded' else ['N_moment']):
                     prefix = base + ':' if kind == 'bounded' else ''
