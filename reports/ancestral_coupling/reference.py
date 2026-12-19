@@ -79,29 +79,37 @@ def map_chain(sequence, residues, *, include_coordinates=False):
     return contacts, mapping, dict(coverage=coverage, identity=identity, mapped=len(i))
 
 
-def read_contacts(args):
-    records = list(SeqIO.parse(args.alignment_file, 'fasta'))
+def read_alignment(path):
+    records = list(SeqIO.parse(path, 'fasta'))
     lengths = {len(r) for r in records}
     if len(lengths) != 1 or len(records[0]) == 0 or len(records[0]) % 3:
         raise ValueError('Use an equal-length coding FASTA alignment of whole codons.')
     if len(set(r.id for r in records)) != len(records):
         raise ValueError('Duplicate FASTA identifiers.')
-    sites = len(records[0]) // 3
+    return records, len(records[0]) // 3
+
+
+def map_structure(args, records, info, *, include_coordinates=False):
+    ref = [r for r in records if r.id == args.reference_tip]
+    if len(ref) != 1:
+        raise ValueError('Supply --reference_tip matching a unique FASTA identifier.')
+    sequence = str(ref[0].seq.translate(gap='-'))
+    residues = read_chain(args.structure_file, args.chain)
+    edges, mapping, alignment = map_chain(sequence, residues, include_coordinates=include_coordinates)
+    info.update(alignment, chain=args.chain, tip=args.reference_tip)
+    if alignment['coverage'] < .8 or alignment['identity'] < .95:
+        info['warnings'].append('Inspect the structure mapping. Coverage is below 80% or identity below 95%.')
+    return edges, mapping
+
+
+def read_contacts(args):
+    records, sites = read_alignment(args.alignment_file)
     info = dict(sites=sites, warnings=[])
     mapping = None
     if args.contact_file is not None:
         edges = pd.read_table(args.contact_file)
     else:
-        ref = [r for r in records if r.id == args.reference_tip]
-        if len(ref) != 1:
-            raise ValueError('Supply --reference_tip matching a unique FASTA identifier.')
-        sequence = str(ref[0].seq.translate(gap='-'))
-        residues = read_chain(args.structure_file, args.chain)
-        edges, mapping, alignment = map_chain(sequence, residues,
-                                                 include_coordinates=getattr(args, 'site_background', False))
-        info.update(alignment, chain=args.chain, tip=args.reference_tip)
-        if alignment['coverage'] < .8 or alignment['identity'] < .95:
-            info['warnings'].append('Inspect the structure mapping. Coverage is below 80% or identity below 95%.')
+        edges, mapping = map_structure(args, records, info, include_coordinates=getattr(args, 'site_background', False))
     result = validate(edges, sites)
     info['nonlocal_contacts'] = int((result.site_b - result.site_a > 2).sum())
     return result, mapping, info

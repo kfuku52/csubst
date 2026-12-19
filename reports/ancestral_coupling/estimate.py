@@ -32,8 +32,7 @@ from prepare import codon_profiles, load, matches, urn_profiles
 import unrounded
 
 
-def parser():
-    cli = argparse.ArgumentParser(description=__doc__)
+def add_inputs(cli, *, exclude_sisters):
     cli.add_argument('--alignment_file', type=Path, required=True, help='Aligned coding FASTA. Standard genetic code.')
     cli.add_argument('--rooted_tree_file', type=Path, required=True, help='Rooted Newick matching the alignment.')
     cli.add_argument('--outdir', type=Path, required=True, help='New directory to create.')
@@ -41,11 +40,16 @@ def parser():
     cli.add_argument('--background', type=Path, help='One label per line. In tip mode omitted means other eligible tips.')
     cli.add_argument('--labels', choices=('tip', 'branch_id'), default='tip',
                      help='How to interpret both group files. Branch IDs require explicit background labels.')
-    cli.add_argument('--exclude_sister_pair', choices=('yes', 'no'), default='no',
+    cli.add_argument('--exclude_sister_pair', choices=('yes', 'no'), default=exclude_sisters,
                      help='Omit pairs sharing an immediate parent from calibration and scoring.')
     options = cli.add_mutually_exclusive_group()
     options.add_argument('--iqtree_prefix', type=Path, help='Complete IQ-TREE fit prefix, before .iqtree etc.')
     options.add_argument('--iqtree_model', choices=MODELS, help='Model for a new fit (default ECMK07+F+R4).')
+
+
+def parser():
+    cli = argparse.ArgumentParser(description=__doc__)
+    add_inputs(cli, exclude_sisters='no')
     structures = cli.add_mutually_exclusive_group(required=True)
     structures.add_argument('--contact_file', type=Path, help='TSV of site_a, site_b and angstrom for all contacts ≤8 Å.')
     structures.add_argument('--structure_file', type=Path, help='PDB or mmCIF, optionally gzipped.')
@@ -245,6 +249,24 @@ def cautions(summary):
     if not np.isfinite(summary.omegaCany2spe).all():
         messages.append('Some pooled estimates are undefined. No pseudocounts were added.')
     return messages
+
+
+def publish(root, outdir, tables, info):
+    """Stage complete tables privately, create outputs exclusively and publish the manifest last."""
+    ready = root / 'output'
+    ready.mkdir()
+    for name, table in tables.items():
+        compression = {'method': 'gzip', 'mtime': 0} if name.endswith('.gz') else None
+        table.to_csv(ready / name, sep='\t', index=False, na_rep='NA', float_format='%.17g', compression=compression)
+    metadata = dict(info, outputs={name: digest(ready / name) for name in tables})
+    manifest_text = json.dumps(metadata, indent=2, allow_nan=False) + '\n'
+    outdir.mkdir(parents=True, exist_ok=False)
+    for name in tables:
+        with (ready / name).open('rb') as src, (outdir / name).open('xb') as dst:
+            shutil.copyfileobj(src, dst)
+    with (outdir / 'run.json').open('x') as manifest:
+        manifest.write(manifest_text)
+    return metadata
 
 
 def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None, profile_odds=False,
@@ -501,26 +523,12 @@ def run(args):
                 analysis['pair_traits'] = True
             if args.context != 'overlap' or args.exclude_sister_pair != 'yes':
                 diagnostics['warnings'].append('Packing weights were trained with overlap context and no sister pairs.')
-        ready = root / 'output'
-        ready.mkdir()
-        for name, table in tables.items():
-            compression = {'method': 'gzip', 'mtime': 0} if name.endswith('.gz') else None
-            table.to_csv(ready / name, sep='\t', index=False, na_rep='NA', float_format='%.17g',
-                         compression=compression)
-        files = {name: digest(ready / name) for name in tables}
         info = dict(status='complete', csubst=__version__, seed=args.seed, context=args.context,
-                    inputs=inputs, outputs=files, labels=args.labels, n_training=args.n_training,
+                    inputs=inputs, labels=args.labels, n_training=args.n_training,
                     structure=diagnostics, warnings=cautions(summary), iqtree=fit, genetic_code=1,
                     include_decay=args.include_decay, joint_codon=args.joint_codon, profile_odds=args.profile_odds,
                     exclude_sister_pair=args.exclude_sister_pair, **analysis)
-        manifest_text = json.dumps(info, indent=2, allow_nan=False) + '\n'
-        args.outdir.mkdir(parents=True, exist_ok=False)
-        for name in tables:
-            with (ready / name).open('rb') as src, (args.outdir / name).open('xb') as dst:
-                shutil.copyfileobj(src, dst)
-        with (args.outdir / 'run.json').open('x') as manifest:
-            manifest.write(manifest_text)
-    return info
+        return publish(root, args.outdir, tables, info)
 
 
 if __name__ == '__main__':

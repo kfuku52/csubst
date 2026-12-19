@@ -196,8 +196,6 @@ def audit(root):
     groups = ['baseline', 'adjustment']
     totals = indexed(rows(root / 'summary.tsv'), groups + ['quartile'])
     contrasts = indexed(rows(root / 'contrast.tsv'), groups)
-    tol = manifest['float_tolerance']
-    first, references, unadjusted = None, {}, {}
     count = len(contrasts)
     n_bases = 5 if manifest.get('joint_codon') else 3
     n_families = 2 if manifest.get('include_decay') else 1
@@ -212,6 +210,14 @@ def audit(root):
         expected += len(predictions) - 2
     if count != expected:
         raise ValueError('Wrong comparison count for the requested estimators.')
+    return audit_counts(root, manifest, focal, totals, contrasts, predictions)
+
+
+def audit_counts(root, manifest, focal, totals, contrasts, predictions):
+    """Recompute the four pooled counts and distance comparisons for each series of pair estimates."""
+    count = len(contrasts)
+    tol = manifest['float_tolerance']
+    first, references, unadjusted = None, {}, {}
     iterator = groupby(rows(root / 'pairs.tsv.gz'), key=lambda row: (row['baseline'], row['adjustment']))
     for key, batch in iterator:
         base, method = key
