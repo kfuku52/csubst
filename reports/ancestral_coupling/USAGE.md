@@ -156,3 +156,18 @@ sets. `contacts.tsv` and optional `mapping.tsv` make coordinate conversion
 auditable. The last file written is `run.json`, with completion status,
 input and table digests, model, seed, coverage, background totals and
 warnings. The command provides no significance test or site calls.
+
+## Check a saved run
+
+```sh
+python reports/ancestral_coupling/audit_output.py "$work/example"
+```
+
+The [audit](audit_output.py) needs only the Python 3.11+ standard library.
+It checks the listed output digests and independently recomputes the
+pair ratios, four count sums, quartiles and near/far comparisons from
+the exported rows. It also checks the disjoint branch declarations.
+This establishes internal consistency. It cannot validate the original
+ancestral reconstruction, focal selection or biological interpretation.
+The extended test deliberately changes a count and verifies detection
+both with the original digest and after recalculating that digest.

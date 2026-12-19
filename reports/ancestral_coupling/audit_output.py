@@ -1,0 +1,136 @@
+"""Check one exported comparison from the four counts, independently of the estimation code."""
+import argparse
+from bisect import bisect_left
+import csv
+import gzip
+import hashlib
+from itertools import groupby
+import json
+import math
+from pathlib import Path
+from statistics import quantiles
+
+COUNTS = ['OCNany2spe', 'OCSany2spe', 'ECNany2spe', 'ECSany2spe']
+FILES = {'pairs.tsv.gz', 'summary.tsv', 'contrast.tsv', 'branches.tsv', 'contacts.tsv', 'coefficients.tsv'}
+
+
+def rows(path):
+    opener = gzip.open if path.suffix == '.gz' else open
+    with opener(path, 'rt', encoding='utf-8', newline='') as f:
+        yield from csv.DictReader(f, delimiter='\t')
+
+
+def indexed(data, fields):
+    result = {}
+    for row in data:
+        key = tuple(row[col] for col in fields)
+        if key in result:
+            raise ValueError(f'Duplicate key {key}')
+        result[key] = row
+    return result
+
+
+def number(text):
+    return math.nan if text == 'NA' else float(text)
+
+
+def check(row, field, expected):
+    value = number(row[field])
+    if math.isnan(value) and math.isnan(expected):
+        return
+    if not math.isclose(value, expected, rel_tol=1.e-10, abs_tol=1.e-13):
+        raise ValueError(f'Inconsistent {field} at {row.get("baseline")} {row.get("adjustment")}')
+
+
+def divide(a, b, tolerance):
+    if a < tolerance:
+        return 0.
+    if math.isnan(a):
+        return math.nan
+    if b == 0.:
+        return math.inf
+    return a / b
+
+
+def audit(root):
+    manifest = json.loads((root / 'run.json').read_text())
+    files = manifest['outputs']
+    if manifest['status'] != 'complete' or set(files) not in (FILES, FILES | {'mapping.tsv'}):
+        raise ValueError('Missing or unexpected result files.')
+    for name, expected in files.items():
+        with (root / name).open('rb') as f:
+            if hashlib.file_digest(f, 'sha256').hexdigest() != expected:
+                raise ValueError(f'Changed output {name}')
+    branches = indexed(rows(root / 'branches.tsv'), ['branch_id'])
+    focal = {k[0] for k, v in branches.items() if v['focal'] == 'True'}
+    training = {k[0] for k, v in branches.items() if v['n_training'] == 'True'}
+    background = {k[0] for k, v in branches.items() if v['background'] == 'True'}
+    if focal & (training | background) or len(training) != manifest['n_training_branches']:
+        raise ValueError('Unexpected training branches.')
+    groups = ['baseline', 'adjustment']
+    totals = indexed(rows(root / 'summary.tsv'), groups + ['quartile'])
+    contrasts = indexed(rows(root / 'contrast.tsv'), groups)
+    tol = manifest['float_tolerance']
+    first, references, unadjusted = None, {}, {}
+    count = len(contrasts)
+    n_bases = 5 if manifest.get('joint_codon') else 3
+    n_families = 2 if manifest.get('include_decay') else 1
+    expected = n_bases * (9 + (n_families - 1) * 5 + (5 * n_families if manifest.get('profile_odds') else 0))
+    if count != expected:
+        raise ValueError('Wrong comparison count for the requested estimators.')
+    iterator = groupby(rows(root / 'pairs.tsv.gz'), key=lambda row: (row['baseline'], row['adjustment']))
+    for key, batch in iterator:
+        base, method = key
+        data = indexed(batch, ['branch_id_1', 'branch_id_2'])
+        distances = {pair: number(v['dist_bl']) for pair, v in data.items()}
+        if first is None:
+            first = distances
+            d = list(first.values())
+            cuts = quantiles(d, method='inclusive') if len(d) > 1 else d * 3
+        if distances != first or len(data) != manifest['focal_pairs']:
+            raise ValueError(f'Mismatched pairs in {key}.')
+        if method == 'none':
+            references[base] = {pair: tuple(v[c] for c in COUNTS if c != 'ECNany2spe')
+                                for pair, v in data.items()}
+        bins = {q: [] for q in ['all', '1', '2', '3', '4']}
+        for pair, row in data.items():
+            band = str(1 + bisect_left(cuts, distances[pair]))
+            if not set(pair) <= focal or pair[0] == pair[1] or row['quartile'] != band:
+                raise ValueError(f'Invalid pair or distance band at {pair}.')
+            if tuple(row[c] for c in COUNTS if c != 'ECNany2spe') != references[base][pair]:
+                raise ValueError(f'Unexpected change of observations or S expectation in {key}.')
+            n, s, e, es = [number(row[c]) for c in COUNTS]
+            estimate = divide(divide(n, e, tol), divide(s, es, tol), tol)
+            check(row, 'omegaCany2spe', estimate)
+            bins[band].append((n, s, e, es))
+            bins['all'].append((n, s, e, es))
+        omega = {}
+        for q, part in bins.items():
+            record = totals.pop((*key, q))
+            sums = [math.fsum(v[j] for v in part) for j in range(4)]
+            check(record, 'pairs', len(part))
+            for col, value in zip(COUNTS, sums, strict=True):
+                check(record, col, value)
+            n, s, e, es = sums
+            omega[q] = (n / e) / (s / es) if s > 0. and e > 0. and es > 0. else math.nan
+            check(record, 'omegaCany2spe', omega[q])
+        near, far = omega['1'], omega['4']
+        ratio = near / far if near > 0. and far > 0. else math.nan
+        log_ratio = math.log(ratio)
+        if method == 'none':
+            unadjusted[base] = abs(log_ratio)
+        contrast = contrasts.pop(key)
+        for field, expected in [('pooled', omega['all']), ('near', near), ('far', far), ('near_over_far', ratio),
+                                ('log_ratio', log_ratio), ('abs_log_reduction', unadjusted[base] - abs(log_ratio))]:
+            check(contrast, field, expected)
+    if totals or contrasts or not first:
+        raise ValueError('Missing comparison groups.')
+    return len(first), count
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directories', type=Path, nargs='+')
+    for directory in parser.parse_args().directories:
+        pairs, models = audit(directory)
+        print(directory.name, pairs, 'focal pairs and', models, 'comparisons verified.')

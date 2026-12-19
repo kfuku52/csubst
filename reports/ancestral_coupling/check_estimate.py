@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 from Bio import Phylo, SeqIO
 
+from audit_output import audit
 from estimate import (KEY, cautions, compare, digest, filenames, parser, read_labels, run, search_checked,
                       selected, summarize, validate_prefit)
 from reference import validate
@@ -72,6 +73,25 @@ def inputs(tmp):
         invalid(lambda: search_checked(tmp, None, {}), 'underlying search error', RuntimeError)
 
 
+def audit_failures(path):
+    with TemporaryDirectory() as tmp:
+        bad = Path(tmp) / 'edited'
+        shutil.copytree(path, bad)
+        file = bad / 'summary.tsv'
+        table = file.read_text().splitlines()
+        fields = table[1].split('\t')
+        fields[table[0].split('\t').index('OCNany2spe')] = '999999'
+        table[1] = '\t'.join(fields)
+        file.write_text('\n'.join(table) + '\n')
+        invalid(lambda: audit(bad), 'Changed output')
+        # Even a matching digest cannot make inconsistent sums pass.
+        manifest = bad / 'run.json'
+        state = json.loads(manifest.read_text())
+        state['outputs'][file.name] = digest(file)
+        manifest.write_text(json.dumps(state))
+        invalid(lambda: audit(bad), 'Inconsistent OCNany2spe')
+
+
 def pgk(tmp, full, extended):
     for source in (REPO / 'csubst/dataset').glob('PGK.alignment.fa*'):
         shutil.copyfile(source, tmp / source.name)
@@ -114,6 +134,7 @@ def pgk(tmp, full, extended):
     assert two['structure']['mapped'] == 408 and two['structure']['identity'] == 1.
     for key, path in [(one, Path('table')), (two, Path('mapped'))]:
         assert key == json.loads((path / 'run.json').read_text())
+        assert audit(path) == (66, 27)
         for filename, expected in key['outputs'].items():
             assert digest(path / filename) == expected
     # Both invocation styles must reproduce the same pairs and results, byte for byte.
@@ -122,6 +143,7 @@ def pgk(tmp, full, extended):
     np.testing.assert_allclose(pd.read_table('table/contacts.tsv'), pd.read_table('mapped/contacts.tsv'),
                                rtol=0., atol=5.e-9)
     pairs = pd.read_table('mapped/pairs.tsv.gz')
+    audit_failures(Path('mapped'))
     assert len(pairs) == 66 * 3 * 9
     assert not pairs.duplicated(KEY + ['baseline', 'adjustment']).any()
     assert np.isin(pairs[KEY], branches.branch_id[branches.focal]).all()
@@ -141,6 +163,7 @@ def pgk(tmp, full, extended):
                                 '--profile_odds']))
     assert extra['include_decay'] and extra['joint_codon'] and extra['profile_odds']
     frame = pd.read_table('extra/pairs.tsv.gz')
+    assert audit(Path('extra')) == (66, 120)
     assert len(frame) == 66 * 5 * 24
     scaled = frame[frame.adjustment.str.startswith('odds_')]
     assert len(scaled) == 66 * 5 * 10 and np.isfinite(scaled.ECNany2spe).all()
@@ -179,6 +202,7 @@ def pgk(tmp, full, extended):
     assert one['exclude_sister_pair'] == 'no' and filtered['exclude_sister_pair'] == 'yes'
     assert (filtered['training_pairs'], filtered['focal_pairs']) == (len(training), len(target))
     focal = pd.read_table('nosisters/pairs.tsv.gz')
+    assert audit(Path('nosisters')) == (len(target), 42)
     assert len(focal) == len(target) * 3 * 14
     for label, data in focal[focal.adjustment == 'none'].groupby('baseline'):
         ref = raw[raw.baseline == label].set_index(KEY).loc[sorted(target)].sort_index()
