@@ -87,3 +87,66 @@ python "$d/standard.py" "$work/controls" "$work/controls" "$work/control-coupled
   "$work/standard-development" --controls "$work/filtered"
 python "$d/standard.py" "$work/fits" "$work/predictions" "$work/coupled" "$work/standard"
 ```
+
+## Results in 37 enzymes
+
+There were 142,440 non-sister pairs, including 45,859 terminal pairs,
+in the clade holdouts. For each gene pool the four counts separately
+in the first and fourth parent-distance quartiles. The mean absolute
+log ratio of these two ωC estimates measures the size of the trend in
+either direction. Mean values are given below. A difference between
+column means equals the paired difference when every gene has a defined
+ratio, as here.
+
+| Model | Unadjusted | Contact decay | Whole sequence | Whole sequence + contacts | Bounded contacts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| empirical_all urn | 0.4861 | 0.4557 | 0.3538 | 0.3367 | 0.4901 |
+| Codon | 0.3731 | 0.3525 | 0.2841 | 0.2753 | 0.3797 |
+
+* Relative to the unadjusted reference, contact decay reduced this
+  magnitude in 34/37 genes for the usual urn and 29/37 for the codon
+  model. The paired mean reductions were 0.0304 [0.0183, 0.0431] and
+  0.0206 [0.0094, 0.0318]. Whole-sequence divergence reduced the same
+  measure by 0.1323 [0.0939, 0.1692] and 0.0889 [0.0503, 0.1270].
+* Adding a contact term to the global urn decay gave a further 0.0171
+  [0.0100, 0.0248] reduction. On terminal pairs the reduction was
+  0.0144 [0.0052, 0.0258]. With the codon model, the corresponding
+  changes were 0.0088 [−0.0004, 0.0177] and 0.0015 [−0.0087, 0.0113].
+  Adding a second predictor also increases the allowed total decay.
+  See the [slope controls](SLOPES.md).
+* For the urn, adding contacts changed held-out count score by +0.00161
+  [−0.00061, +0.00406] per N match, and the conditional allocation score
+  by −0.00455 [−0.00717, −0.00212]. For codons the changes were +0.00060
+  [−0.00069, +0.00204] and −0.00412 [−0.00693, −0.00166]. Thus the
+  additional predictor worsened localization of matches in both models.
+* The contact-only urn decay produced a **larger** absolute log ratio
+  than the same decay fitted with shuffled neighbors, by 0.0154
+  [0.0046, 0.0267]. There was little separation from linear neighbors.
+  With bounded agreement, actual contacts improved the urn count score
+  relative to global agreement (+0.00054 [0.00011, 0.00101]) without
+  reducing the distance trend (−0.00252 [−0.00585, +0.00101] reduction).
+
+![Paired changes using the usual sister exclusion](standard_effects.png)
+
+The intervals resample genes. A point estimates the average effect on
+one metric, independent of how the method was fitted. With two rounded
+S expectations of zero at positive S observations, 35 of 37 genes
+contributed to the urn odds scores. The [numerical checks](QUALITY.md)
+retain all genes and investigate this issue. The [N/S-calibrated
+fits](../ancestral_coupling/ODDS.md) retained little of the extra near/far
+change from contact decay, giving reductions of −0.00288 [−0.00757,
++0.00100] for the urn and +0.00151 [−0.00033, +0.00334] for codons.
+
+[Per gene](standard_genes.tsv) · [Paired changes](standard_contrasts.tsv) ·
+[Calibrated estimates](standard_odds_genes.tsv) · [Calibrated changes](standard_odds_contrasts.tsv) ·
+[Weights](standard_odds_weights.tsv) · [Figure data](standard_effects.tsv)
+
+To produce all tables including the N/S controls, use this in place of
+the last command above. The original adjustment and additional fits use
+the same counts, projections, masks and settings.
+
+```sh
+python "$d/standard.py" "$work/fits" "$work/predictions" "$work/coupled" \
+  "$work/standard-odds" --profile-odds
+python "$d/plot_standard.py" "$work/standard-odds" "$work/standard-plot"
+```
