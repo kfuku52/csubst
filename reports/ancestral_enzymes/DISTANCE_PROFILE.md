@@ -40,3 +40,28 @@ Give each band equal weight. The measurements share sequences and can be
 noisy, particularly when one band has very few synonymous matches.
 Flatness in real data is a measure of stability only. This check cannot
 identify which variation is biological.
+
+## Reproduction
+
+Run after the [enzyme](README.md), [standard](STANDARD.md),
+[bounded](../ancestral_coupling/README.md) and
+[simulation](../ancestral_transfer/README.md) steps using their source
+environment. Inputs for each simulation are the compact per-seed NPZ
+files and their panel settings. Use the corresponding single-rate or
+four-category fit directory. For controls, supply scores from the two
+development proteins and add `--controls` to the empirical command.
+
+```sh
+d=reports/ancestral_enzymes
+python "$d/check_distance_profile.py"
+python "$d/distance_profile.py" empirical "$work/summary/genes.tsv" \
+  "$work/bounded/genes.tsv" "$work/standard/genes.tsv" "$work/profile.tsv"
+python "$d/distance_profile.py" simulation "$work/single" "$work/single_profile.tsv"
+python "$d/distance_profile.py" simulation "$work/four" "$work/four_profile.tsv"
+```
+
+The algebra checks include an exactly recovered tilted truth, a curved
+profile with identical extremes, invariance to a common change of scale,
+quartile reversal, a zero middle band and paired draws with a missing
+replicate. For each contrast the two reported means use the same set
+of complete profiles.
