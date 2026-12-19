@@ -45,3 +45,38 @@ zero does not establish a reduction in biological error.
   supplementary diagnostics of those fits. No recalibration or selection
   depends on a channel result. Branch pairs are never treated as
   independent samples.
+
+## Findings on the development genes
+
+[Full band sums and signed contrasts](development_channels.tsv) use
+the original held-out predictions. In PGK, the site-conditioned contact
+model almost removes the N trend of the N-only urn while leaving most
+of the ωC trend. S contributes −0.296 to the signed S contrast, which
+enters C with the opposite sign. In PEPC, the same urn has little S
+trend, whereas the codon baseline has little N trend. Moving N further
+down in the PEPC codon model makes the ωC contrast more negative.
+
+| Protein | Expectation | N before | N with contact decay | S | C before | C with contact decay |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PEPC | N-only urn | 0.475 | 0.338 | −0.022 | 0.497 | 0.360 |
+| PGK | N-only urn | 0.085 | 0.005 | −0.296 | 0.381 | 0.301 |
+| PEPC | Codon | 0.018 | −0.023 | 0.219 | −0.201 | −0.242 |
+| PGK | Codon | 0.275 | 0.219 | −0.293 | 0.568 | 0.513 |
+
+These are natural log contrasts, with a zero reference for description.
+They give no biological labels for the N or S channels. The commands
+use the [same controls and real-data directories](README.md) and the
+[single-rate](../ancestral_transfer/README.md) and four-rate panels.
+
+```sh
+python reports/ancestral_coupling/check_channels.py
+python reports/ancestral_coupling/channels.py "$work/controls" "$work/control-channels" --coupled "$work/gene-controls" --controls
+python reports/ancestral_coupling/channels.py "$work/predictions" "$work/enzyme-channels" --coupled "$work/coupled"
+python reports/ancestral_coupling/channels.py "$work/main" "$work/main-channels"
+python reports/ancestral_coupling/channels.py "$work/four-rates" "$work/four-channels"
+```
+
+The script checks that every complete N minus S decomposition equals the
+direct four-count result. It writes the four totals in each band, summary
+statistics and paired reductions. In the per-unit counts file the N and
+ωC columns subtract the generating log contrast for simulations.
