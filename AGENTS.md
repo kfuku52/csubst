@@ -49,10 +49,9 @@ Use the matching skill in `.agents/skills/` for the work in scope.
 
 # CSUBST working guide
 
-- Start with `git status --short`, [CONTRIBUTING.md](CONTRIBUTING.md) for setup,
-  and [TESTING.md](TESTING.md#choosing-checks) for checks selected by change.
-  Read [README.md](README.md) for user-facing behavior and
-  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing module boundaries.
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and [TESTING.md](TESTING.md#choosing-checks)
+  for check selection. Consult [README](README.md) for public behavior and
+  [architecture](docs/ARCHITECTURE.md) for module boundaries.
 - CLI parsing/dispatch starts in `csubst/cli.py`; command orchestration is in
   `main_*`. Parameter validation starts in `param.py`; numerical work is in
   `substitution*`, `omega*`, and the `scan_*` modules. Follow the architecture
@@ -80,6 +79,5 @@ Use the matching skill in `.agents/skills/` for the work in scope.
   `.github/performance_baseline.tsv` as incidental cleanup. Generated C/binaries,
   `build/`, `dist/`, caches, and local environments are not source edits.
   Preserve existing research reports; new artifacts follow [reports/README.md](reports/README.md).
-- Finish by reviewing `git diff --check` and the diff. Report changed behavior,
-  exact checks and outcomes (including skips), and checks not run with reasons.
-  Do not describe source tests as installed-wheel or scientific calibration proof.
+- Run `git diff --check`. Distinguish source tests, installed-wheel behavior and
+  scientific calibration. Each claim needs its own evidence.
