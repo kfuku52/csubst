@@ -49,3 +49,43 @@ or assessing the additional 30 proteins.
   as earlier limit generalization. The +R4 fit models site-specific
   rate variation differently from the generator's multipliers on
   nonsynonymous transitions. It is not an oracle.
+
+## Reproduction
+
+Use the [same software and coordinates](../ancestral_composition/REFITS.md#reproduction)
+on macOS arm64 with CSUBST 1.19.14, Python 3.12.15, IQ-TREE 3.1.4,
+Biopython 1.89, NumPy 2.5.5, pandas 3.1.2 and SciPy 1.18.1. Retain the
+single-rate output folder from that study. For the optional pilot
+use the two earlier [pilot directories](../ancestral_transfer/README.md)
+with retained fits. The main comparison uses only the two coordinates,
+repository inputs and the independent single-rate output for verification.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_pair_traits
+python "$d/check_matched.py"
+python "$d/matched_refits.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" \
+  "$work/paired-pilot" --pilot "$work/pilot1" "$work/r4-pilot"
+python "$d/matched_refits.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" \
+  "$work/paired" --jobs 4
+python "$d/evaluate_matched.py" "$work/paired" "$work/sites-main" "$work/paired-summary"
+```
+
+[Eight independent pilot replays](matched_refits.py) on PEPC and PGK
+matched the original site estimator on 55 common arrays each, including
+the +R4 comparisons. [The numerical checks](check_matched.py) compare
+144 pair predictions against explicit sums, perturb the held-out
+responses and cover zero observations, empty expectations and missing
+structure. Direct seed resampling checks the paired interaction with
+different missing replicates for each fit. Use `--resume` only for
+the same data, parameters, software and numerical source.
+
+[The evaluator](evaluate_matched.py) checks the alignment hashes,
+observed simulated events, generating counts and identities of the
+pairs between fits, and all common arrays in the repeated single-rate
+run. For each comparison, count and allocation changes are normalized
+per observed N, aggregating across whole resampled replicates. Allocation
+gains use the same starting profile in both methods. Only the count
+score is compared between global and raw. The interaction uses the
+intersection of defined replicates and the same bootstrap draws across
+fits. A positive interaction means that the gain is larger for +R4.
