@@ -89,3 +89,70 @@ gains use the same starting profile in both methods. Only the count
 score is compared between global and raw. The interaction uses the
 intersection of defined replicates and the same bootstrap draws across
 fits. A positive interaction means that the gain is larger for +R4.
+
+## Recovery on matched alignments
+
+All 256 model fits on the 128 shared alignments passed the replay
+checks. Both CSUBST baselines used the same branch pairs. The
+20,480 per-seed profiles yielded [1,280 means](matched_means.tsv),
+[8,112 paired comparisons](matched_effects.tsv) and
+[640 shift estimates](matched_shifts.tsv). Every comparison had
+16 defined seeds. The per-seed table is recreated as `genes.tsv`
+in the output folder. The three archived summaries have the prefix
+`matched_`.
+
+For +R4, the change in absolute log near/far error from adding
+packing to the direct predictor (`pair_VAP` vs `pair_VA`) was
+small in the rates arm. There was some improvement in the contact
+arm, with all four 95% paired intervals including zero. Positive
+values indicate lower absolute error against the generating target.
+Distances in this table use the inferred trees.
+
+| Scaffold | Baseline | Rates | Contact |
+| --- | --- | ---: | ---: |
+| PEPC | Urn | −0.0055 [−0.0266, 0.0154] | 0.0124 [−0.0075, 0.0306] |
+| PEPC | Codon | −0.0116 [−0.0301, 0.0080] | 0.0083 [−0.0100, 0.0263] |
+| PGK | Urn | 0.0001 [−0.0157, 0.0159] | 0.0083 [−0.0066, 0.0231] |
+| PGK | Codon | −0.0043 [−0.0209, 0.0121] | 0.0032 [−0.0129, 0.0189] |
+
+All eight corresponding intervals for four-band error and all
+eight interactions for near/far error between +R4 and a single
+rate included zero. The same was true for VAP versus VAS with
+direct weights at +R4. Sorting by generating distances changed
+the sign of both PEPC contact estimates to −0.0032 (urn) and
+−0.0072 (codon). Direct N count scores declined in all eight
+settings in the table. Seven of their intervals included zero.
+
+In contrast, using **site** weights improved conditional allocation
+versus VA in all eight settings. In the rates arm the average gains
+per observed N were 0.0494 and 0.0583 in PEPC (urn and codon) and
+0.1019 and 0.1158 in PGK. In the contact arm the corresponding
+gains were 0.0349, 0.0435, 0.0791 and 0.0934. Relative to single-rate
+fits, +R4 reduced each allocation gain by 0.0646–0.0658 under
+codon and 0.00077–0.00093 under the urn. The generator assigns
+rates in spatial order in both arms. This comparison cannot attribute
+an allocation gain specifically to dependence between neighboring
+residues.
+
+### Focal excess with identical focal sequences
+
+The two arms use the same realized focal tips. Their background
+sequences differ. The table gives the estimated mean shift between
+signal and drift in the log near/far ratio under +R4. The interval
+in the last column is for direct VAP minus its target. Inferred
+band membership can differ between arms.
+
+| Scaffold | Baseline | Target | Raw | Global | Direct VA | Direct VAP | Bias interval |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PEPC | Urn | 0.350 | 0.031 | 0.284 | 0.284 | 0.282 | [−0.112, −0.023] |
+| PEPC | Codon | 0.350 | 0.031 | 0.273 | 0.274 | 0.271 | [−0.122, −0.033] |
+| PGK | Urn | 0.312 | 0.020 | 0.116 | 0.116 | 0.116 | [−0.318, −0.060] |
+| PGK | Codon | 0.312 | 0.029 | 0.143 | 0.142 | 0.141 | [−0.292, −0.031] |
+
+Global decay accounted for most of the recovered change. Adding P
+had little effect. The estimated shifts remained smaller than the
+targets even using the generating distances. In that order, direct
+VAP recovered 0.271 and 0.259 against 0.351 in PEPC, and 0.141 and
+0.165 against 0.318 in PGK. These results concern the change between
+backgrounds. They do not establish unbiased levels or generalization
+to other protein families.
