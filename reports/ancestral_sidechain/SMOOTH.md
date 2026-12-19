@@ -1,0 +1,63 @@
+# Continuous distances at exactly matched sequence separations
+
+A fixed contact radius ignores the ordering of distances within either
+side of the cutoff. Nearby positions in the chain also tend to be close
+in space. Test a continuous distance predictor that compares two
+positions at **exactly the same sequence separation** from the scored site.
+This is an exploratory follow-up motivated by PEPC and PGK, specified
+before inspecting the aggregate across enzymes. Reuse the
+[37-gene panel](../ancestral_enzymes/PROTOCOL.md), its Cα mapping and
+the two [standard count models](../ancestral_enzymes/STANDARD.md).
+
+## Predictor
+
+For focal site i and offset k > 2, compare sites i−k and i+k. Require
+all three coordinates and parental distributions at both branches for
+all three sites. Let D− and D+ be the TV distances between the parental
+amino-acid distributions at the two neighboring sites. Let w− and w+ be
+the weights from the respective Cα distances to i. Define
+
+    z = sum[(w− − w+) (D+ − D−)] / (1 + sum[w− + w+]).
+
+Each sum covers all eligible offsets for that pair and focal site.
+The numerator is positive if the spatially closer neighbor tends to
+have a more similar ancestral distribution. Any component shared by
+positions at the same sequence separation cancels. The unit of neutral
+mass in the denominator downweights sites with little nearby support.
+The focal residue is omitted from the TV comparison. This contrast is
+zero in the absence of matched neighbors and bounded by one in magnitude.
+Positions near a terminus have less support.
+
+* Gaussian weights exp(−d²/(2h²)) with h of 4, 8 or 16 Å use all eligible
+  distances. A hard-cutoff control uses weights one through 8 Å and zero
+  beyond. Both use the same offsets and neutral denominator.
+* The orientation control independently swaps the two weights with
+  probability 1/2 at each site and offset, using seed 73129. Keep each
+  swap fixed across pairs and scales. Both the distance distribution and
+  the sequence separation are then unchanged. Repeat the same search
+  over widths on the randomized data.
+* Start from each count model's whole-sequence decay fit in the clade
+  holdouts without sisters. Use [the transferred effect](PROTOCOL.md)
+  B exp(γ z) with one multiplier preserving the protein's total expected
+  N. Verify the starting quartiles, count sums and number of scored
+  pairs against the existing sister-excluded results.
+
+## Evaluation
+
+For each protein fit both γ (0, 1/8, 1/4, 1/2, 1, 2, 4) and Gaussian
+width on the other proteins using mean allocation score per observed N
+match. Resolve ties by smaller γ then smaller width. Use a fixed 8 Å
+hard-cutoff control with the same choice of γ. Fit separately by count
+model. Always exclude every resampled copy of the scored gene. Use
+5,000 paired draws with seed 62615 and refit both parameters within each
+draw. Transfer all-pair fits to terminal pairs unchanged.
+
+The main comparison is the gain in held-out allocation over the
+randomized predictor. Also compare with global decay and the hard
+cutoff. Report changes in conditional N/S odds, N count prediction and
+absolute log near/far ratio. No distance contrast enters the selection.
+Use PEPC and PGK only as development controls with predictions transferred
+from the 37 enzymes. Check mirror symmetry, cancellation of common
+distance effects, missing residues and recovery of a planted spatial
+signal. These comparisons assess predictive utility of the fixed geometry.
+They cannot establish the mechanism behind changes in ωC.
