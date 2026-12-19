@@ -99,3 +99,47 @@ for 48 examples including missing cells, zero mass and strata containing
 one site. Perturbing all focal divergences leaves the partitions unchanged.
 The independent earlier predictor also recovers the effects with each
 type of normalization.
+
+## Conditional results
+
+The two columns headed 4 × 4 show the gain in allocation score per
+observed N match while preserving the original predicted mass in
+each variability and packing stratum. The first compares to the
+unchanged prediction, the second to the swapped orientation. The
+single-stratum column measures the same gain over the unchanged
+prediction on the same supported cells without this conditioning.
+Intervals resample genes.
+
+| Panel | Reference | One stratum | 4 × 4 [95%] | 4 × 4 vs swap [95%] |
+| --- | --- | ---: | ---: | ---: |
+| 37 enzymes | Urn | 0.00724 | −0.00021 [−0.00337, 0.00288] | 0.00168 [−0.00231, 0.00562] |
+| 37 enzymes | Codon | 0.00622 | −0.00174 [−0.00483, 0.00145] | 0.00035 [−0.00382, 0.00467] |
+| 30 other proteins | Urn | 0.00382 | −0.00063 [−0.00401, 0.00254] | 0.00264 [−0.00097, 0.00655] |
+| 30 other proteins | Codon | 0.00493 | −0.00021 [−0.00324, 0.00278] | 0.00359 [−0.000002, 0.00737] |
+| 17 nonmammalian genes | Urn | 0.03436 | −0.00079 [−0.01077, 0.00864] | 0.00617 [−0.00541, 0.01670] |
+| 17 nonmammalian genes | Codon | 0.03861 | 0.00169 [−0.00881, 0.01259] | 0.00894 [−0.00281, 0.01990] |
+
+All six intervals for the one-stratum gain excluded zero. All twelve
+4 × 4 intervals included zero. The observed mass with at least two
+choices in a stratum averaged 86.2%, 79.0% and 96.3% in the three
+panels in table order, almost unchanged from the one-stratum support.
+Even the 8 × 8 partition retained 85.4%, 78.0% and 94.9% of the mass.
+The result is consistent with a persistent effect of site variability
+and packing. It gives little evidence for additional information from
+the particular mirrored orientation within the joint strata.
+
+With a single normalizer per test fold, the unconditional urn reduction
+in the absolute near/far log ratio was 0.00041 [−0.00025, 0.00117]
+on the enzymes, 0.00057 [−0.00018, 0.00146] on other proteins and
+0.00452 [0.00184, 0.00704] outside mammals. The codon estimates were
+0.00032, 0.00005 and 0.00332. These small changes do not carry over
+to the strictly conditional experiment, which fixes all pair totals.
+
+The four tables below concatenate the results of the three commands
+above, adding the panel as the first column to each block. The table
+of genes contains the two orientation scores and support fractions.
+
+[Per-gene conditional scores](conditional_genes.tsv) ·
+[Conditional contrasts](conditional_effects.tsv) ·
+[Per-gene profiles](conditional_profiles.tsv) ·
+[Normalization contrasts](conditional_comparisons.tsv)
