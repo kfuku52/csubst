@@ -80,7 +80,8 @@ def map_chain(sequence, residues, *, include_coordinates=False):
 
 
 def read_alignment(path):
-    records = list(SeqIO.parse(path, 'fasta'))
+    with open(path) as handle:
+        records = list(SeqIO.parse(handle, 'fasta'))
     lengths = {len(r) for r in records}
     if len(lengths) != 1 or len(records[0]) == 0 or len(records[0]) % 3:
         raise ValueError('Use an equal-length coding FASTA alignment of whole codons.')

@@ -24,16 +24,17 @@ grep '^>' "$work/PGK.alignment.fa" | cut -c2- | head -n 12 > "$work/focal.txt"
 
 python "$d/focal.py" --alignment_file "$work/PGK.alignment.fa" \
   --rooted_tree_file "$work/PGK.tree.nwk" --iqtree_prefix "$work/PGK.alignment.fa" \
-  --focal "$work/focal.txt" --outdir "$work/sequence"
+  --focal "$work/focal.txt" --outdir "$work/sequence" --site_predictions
 
 python "$d/focal.py" --alignment_file "$work/PGK.alignment.fa" \
   --rooted_tree_file "$work/PGK.tree.nwk" --iqtree_prefix "$work/PGK.alignment.fa" \
-  --focal "$work/focal.txt" --outdir "$work/structure" \
+  --focal "$work/focal.txt" --outdir "$work/structure" --site_predictions \
   --structure_file reports/3di_pilot_20260910/references/PGK_2X15_A/reference.pdb \
   --reference_tip Homo_sapiens_ENSG00000102144 --chain A
 
 python "$d/check_focal.py" --compare "$work/sequence" "$work/structure"
 cat "$work/structure/contrast.tsv"
+cat "$work/structure/site_scores.tsv"
 ```
 
 ## 自分のデータでの指定
@@ -97,6 +98,35 @@ cat "$work/structure/contrast.tsv"
   出力には未使用のディレクトリ名を指定します。入力は一時領域にコピーし、
   全出力を書き終えた後にハッシュと状態を記録した `run.json` を作成します。
 
+## ωCを変えずに一致の起こる部位を予測する
+
+`--site_predictions` で[部位予測](conditional_sites.py)を追加します。
+各枝対の未補正の期待N総数を固定します。枝対内の未補正の期待Nを
+部位ごとに Bᵢ とし、`site_VA`、`site_VAP`、`site_VAS` の係数と
+部位の順位との内積を zᵢ とします。背景または対象の親の分布が
+欠ける部位では zᵢ を0にします。各枝対内で次の量を求めます。
+
+    Eᵢ = Bᵢ exp(zᵢ) × Σⱼ Bⱼ / Σⱼ Bⱼ exp(zⱼ)
+
+期待Nの総和が0なら全位置で0とします。この出力の計算には全配列
+補正や枝間距離を使いません。例えば、立体構造が一致の位置の予測に
+どれだけ寄与したかは、次の表の `VAP` から `VA` の値を引いて調べます。
+
+* `site_scores.tsv` は全評価枝対（`all`）と距離帯別（`1`～`4`）の
+  成績です。`allocation_gain` は、観測Nを重みに log(Eᵢ/Bᵢ) を
+  全枝対・全部位で合計し、観測Nの合計で割った値です。正なら未補正より
+  高い予測スコアです。観測Nの総和が0の場合や、正の観測に対して
+  期待Nが0のセル（`impossible_cells`）がある場合は `NA` にします。
+* `site_predictions.tsv.gz` の `site` はアラインメントの先頭を1とする
+  コドン位置です。各部位で対象の枝対の観測N・期待N・対数スコアへの
+  寄与を合計します。最後の列は枝対ごとの対数比を使うため、集計後の
+  期待Nの比からは再現できません。`sites.tsv` や `mapping.tsv` と
+  部位番号で対応付けられます。
+
+この指定を省くと2ファイルは作成されません。既存の `scores.tsv`
+の部位スコアには全配列補正も含まれます。いずれも有意性の検定や
+個別の部位についての収斂の判定には使えません。
+
 ## 検証
 
 上のPGKで64評価枝対、204背景枝対、PEPCの先頭24種で273評価枝対、
@@ -117,3 +147,20 @@ python "$d/check_focal.py" --clade "$work/replica-fits" "$work/replica-raw/model
 遠縁側が空のため比は未定義になりました。ALDOAとFNTBはそれぞれ
 135対と131対を評価し、30通りの期待Nを別計算しました。コマンドと
 別計算の最大絶対差は、それぞれ2.64 × 10⁻¹⁶と5.56 × 10⁻¹⁶以下でした。
+[部位別の独立計算](check_conditional_sites.py)でも、各帯・各位置の
+期待Nの最大絶対差はそれぞれ2.78 × 10⁻¹⁷と1.67 × 10⁻¹⁶以下でした。
+PGKとPEPCの配列のみ・構造ありの4例では `--site_predictions` を
+追加しても、既存の表は圧縮ファイルも含めて全バイトが一致しました。
+
+| 全評価枝対での部位予測スコア | VA | VAP | VAP − VA |
+| --- | ---: | ---: | ---: |
+| PGK urn | 0.38569 | 0.37734 | −0.00835 |
+| PGK codon | 0.54844 | 0.55632 | +0.00787 |
+| PEPC urn | 0.20712 | 0.17437 | −0.03275 |
+| PEPC codon | 0.57421 | 0.55640 | −0.01781 |
+
+PEPCは同梱のアラインメントの先頭24種を指定し、[3ZGE](https://www.rcsb.org/structure/3ZGE)
+の鎖Aを `Flaveria_australasica_Z25853` に対応させた結果です。
+これら2例では構造を加えて改善したのはPGKのcodonだけです。
+[他の遺伝子での検証](PLACEMENT.md)では平均的に改善しており、個々の
+タンパク質での効果には幅があります。

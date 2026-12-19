@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 
+import check_conditional_sites as placement
 from focal import BASES, KEY, NAMES, WEIGHTS, common, load_weights, parser, prepare, run
 from audit_output import COUNTS, audit_counts, indexed, rows
 from all_sites import counts, divergence, parent_distance, structural, unmasked_fold
@@ -24,6 +25,11 @@ def audit(root):
     info = json.loads((root / 'run.json').read_text())
     mapped = info['structure']['coordinates']
     required = FILES | ({'mapping.tsv'} if mapped else set())
+    conditional = info.get('site_predictions') == 'fixed_raw_pair_totals'
+    if conditional:
+        required.update([placement.PREDICTIONS, placement.SCORES])
+    elif 'site_predictions' in info:
+        raise ValueError('Unknown site prediction method.')
     if info['status'] != 'complete' or not info['unrounded_counts'] or set(info['outputs']) != required:
         raise ValueError('Unexpected result files or manifest.')
     for name in required:
@@ -72,7 +78,7 @@ def audit(root):
                                                    scores.at[prior, 'allocation_gain'], equal_nan=True)
     if any(set(index) != expected for index in [curve, coefficients.index, scores.index]):
         raise ValueError('Unexpected estimator list.')
-    sites = pd.read_table(root / 'sites.tsv')
+    sites = pd.read_table(root / 'sites.tsv', converters={'observed_n': float})
     np.testing.assert_array_equal(sites.site, np.arange(1, info['structure']['sites']+1))
     if (not (sites[['rank_' + k for k in NAMES]].abs() <= .5).all().all()
             or not sites.background_pairs.between(0, info['training_pairs']).all()
@@ -82,7 +88,10 @@ def audit(root):
         np.testing.assert_array_equal(sites[['rank_P', 'rank_S']].to_numpy(), 0.)
     for label in BASES:
         np.testing.assert_allclose(sites.observed_n.sum(), float(pooled[label, 'none', 'all']['OCNany2spe']))
-    return audit_counts(root, info, focal, pooled, curve, {})
+    result = audit_counts(root, info, focal, pooled.copy(), curve, {})
+    if conditional:
+        placement.audit(root, weights, pooled, sites.observed_n)
+    return result
 
 
 def compare(sequence, structure):
@@ -91,11 +100,18 @@ def compare(sequence, structure):
         assert total == count
     for file in ['branches.tsv', 'calibration.tsv']:
         assert (sequence / file).read_bytes() == (structure / file).read_bytes()
-    for file in ['pairs.tsv.gz', 'coefficients.tsv', 'scores.tsv', 'summary.tsv', 'contrast.tsv']:
+    files = ['pairs.tsv.gz', 'coefficients.tsv', 'scores.tsv', 'summary.tsv', 'contrast.tsv']
+    has_sites = (sequence / placement.PREDICTIONS).exists()
+    if has_sites != (structure / placement.PREDICTIONS).exists():
+        raise ValueError('Supply the same site prediction option in each run.')
+    if has_sites:
+        files.extend([placement.PREDICTIONS, placement.SCORES])
+    for file in files:
         # Check the exported decimal strings. In the sequence-only
         # coefficient file P and S contain only literal zeros.
         a, b = [pd.read_table(root / file, dtype=str, keep_default_na=False) for root in (sequence, structure)]
-        b = b[b.adjustment.isin(a.adjustment)].reset_index(drop=True)
+        column = 'adjustment' if 'adjustment' in a else 'predictor'
+        b = b[b[column].isin(a[column])].reset_index(drop=True)
         pd.testing.assert_frame_equal(a, b, check_exact=True)
     with TemporaryDirectory() as tmp:
         copied = Path(tmp) / 'copy'
@@ -114,10 +130,21 @@ def compare(sequence, structure):
         edited['outputs'][path.name] = common.digest(path)
         meta.write_text(json.dumps(edited))
         invalid(lambda: audit(copied), 'Inconsistent OCNany2spe')
+        if has_sites:
+            shutil.copyfile(sequence / path.name, path)
+            edited['outputs'][path.name] = common.digest(path)
+            path = copied / placement.PREDICTIONS
+            data = pd.read_table(path, dtype=str, keep_default_na=False)
+            data.loc[0, 'expected_n'] = '-1'
+            data.to_csv(path, sep='\t', index=False)
+            edited['outputs'][path.name] = common.digest(path)
+            meta.write_text(json.dumps(edited))
+            invalid(lambda: audit(copied), 'Invalid site allocation')
     print(sequence.name, n, 'focal pairs, 14 sequence-only and 30 structure-enabled comparisons verified.')
 
 
 def checks(tmp):
+    placement.checks(invalid)
     focal = tmp / 'tips'
     focal.write_text('a\nb\n')
     aln = tmp / 'tips.fa'
@@ -159,13 +186,16 @@ def single_pair(tmp):
     path.write_text(a.name + '\n' + b.name + '\n')
     dest = tmp / 'single'
     args = parser().parse_args(['--alignment_file', str(aln), '--rooted_tree_file', str(tree),
-                                '--focal', str(path), '--outdir', str(dest), '--iqtree_model', 'ECMK07+F'])
+                                '--focal', str(path), '--outdir', str(dest), '--iqtree_model', 'ECMK07+F',
+                                '--site_predictions'])
     before = {k: common.digest(p) for k, p in common.filenames(args).items()}
     result = run(args)
     assert before == {k: common.digest(p) for k, p in common.filenames(args).items()}
     assert result['iqtree']['mode'] == 'new' and result['iqtree']['model'] == 'ECMK07+F'
     assert any('empty' in message for message in result['warnings'])
     assert audit(dest) == (1, 14)
+    _, site_scores = placement.read(dest)
+    assert site_scores.allocation_gain[site_scores.pairs == 0].isna().sum() == 12
     assert pd.read_table(dest / 'contrast.tsv').near_over_far.isna().all()
     invalid(lambda: run(args), 'new output', FileExistsError)
     print('Verified a new fit, unmodified inputs and a single focal pair with no far band.')
@@ -194,7 +224,7 @@ def clade(fits, models, panel, gene, out):
                                 '--seed', (root / 'complete').read_text().split()[1], '--labels', 'branch_id',
                                 '--focal', str(out / 'focal.txt'), '--background', str(out / 'background.txt'),
                                 '--structure_file', str(cif), '--chain', coords.loc[gene, 'chain'],
-                                '--reference_tip', 'hg38', *omission])
+                                '--reference_tip', 'hg38', '--site_predictions', *omission])
     info = run(args)
     assert info['iqtree']['provenance_checked'] and info['training_pairs'] == train.sum()
     assert audit(dest) == (test.sum(), 30)
@@ -235,7 +265,10 @@ def clade(fits, models, panel, gene, out):
         np.testing.assert_allclose(rows_now[COUNTS], np.column_stack([reference[COUNTS[:2]], e, s]),
                                    rtol=1.e-10, atol=1.e-13)
         worst = max(worst, np.max(np.abs(rows_now.ECNany2spe - e)))
-    print(gene, int(test.sum()), int(train.sum()), 'pairs, 30 profiles, largest N difference', worst)
+    site_error = placement.independent(dest, primary, test, y, fold, ranks, coefs,
+                                       rows_now.quartile.to_numpy(), NAMES)
+    print(gene, int(test.sum()), int(train.sum()), 'pairs, 30 profiles, largest N difference', worst,
+          'largest site difference', site_error)
 
 
 if __name__ == '__main__':

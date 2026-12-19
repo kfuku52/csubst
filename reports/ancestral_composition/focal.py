@@ -11,6 +11,7 @@ import pandas as pd
 from csubst import __version__
 from predict_shrinkage import BASES, HERE, KEY, load_weights, predictions
 from all_sites import NAMES, divergence, parent_distance, structural, unmasked_fold
+import conditional_sites
 import estimate as common
 from reference import map_structure, read_alignment
 from scores import score
@@ -26,6 +27,8 @@ def parser():
     cli.add_argument('--chain', help='Author chain ID (default A).')
     cli.add_argument('--reference_tip', help='FASTA identifier matching the mapped chain.')
     cli.add_argument('--omit_gene', help='Exclude one of the 37 training genes from the frozen coefficients.')
+    cli.add_argument('--site_predictions', action='store_true',
+                     help='Also allocate raw N expectations over sites without changing any pair total or omegaC.')
     cli.add_argument('--seed', type=int, default=892)
     # The branch partition here has no N-only urn. Use the background
     # group for validation and discard the corresponding extra column.
@@ -93,11 +96,14 @@ def focal_estimates(root, args, options, weights, mapping):
     out['OCNany2spe'] = ref['obs_n'][test]
     out['OCSany2spe'] = ref['obs_s'][test]
     results, coefficients, strengths, predictive = [], [], [], []
+    conditional = []
     for label in BASES:
         profile = (by_codon if label == 'codon' else
                    common.urn_profiles(g, info, g['_asrv_training_ids'], rates.n_rate))
         b = common.matches(profile, pairs)
         np.testing.assert_allclose(b.sum(axis=1), ref[label], rtol=1.e-9, atol=1.e-12)
+        if args.site_predictions:
+            conditional.append(conditional_sites.tables(label, b[test], y[test], fold, weights[label], quartile + 1))
         totals, allocation, params = predictions(b, y, wide, valid, ~test, fold, weights[label])
         strengths.append(dict(baseline=label, **params))
         syn = ref['codon_ecs' if label == 'codon' else 'ecs'][test]
@@ -123,6 +129,14 @@ def focal_estimates(root, args, options, weights, mapping):
               'contrast.tsv': common.compare(summary), 'coefficients.tsv': pd.DataFrame(coefficients),
               'calibration.tsv': pd.DataFrame(strengths), 'scores.tsv': pd.DataFrame(predictive), 'sites.tsv': sites}
     warnings = common.cautions(summary)
+    analysis = {}
+    if conditional:
+        placements, scores = zip(*conditional, strict=True)
+        tables[conditional_sites.PREDICTIONS] = pd.concat(placements, ignore_index=True)
+        tables[conditional_sites.SCORES] = pd.concat(scores, ignore_index=True)
+        analysis['site_predictions'] = 'fixed_raw_pair_totals'
+        if any(frame.impossible_cells.sum() > 0 for frame in scores):
+            warnings.append('Some observed N matches lack a positive site expectation. Their scores are undefined.')
     if args.exclude_sister_pair != 'yes':
         warnings.append('The coefficients were trained after excluding sister pairs.')
     if not fold.active.any():
@@ -131,7 +145,8 @@ def focal_estimates(root, args, options, weights, mapping):
         warnings.append('Packing has no variation on the mapped sites with training support.')
     return tables, dict(training_pairs=int((~test).sum()), focal_pairs=int(test.sum()),
                         background_ocn=float(ref['obs_n'][~test].sum()), background_ocs=float(ref['obs_s'][~test].sum()),
-                        float_tolerance=float(g['float_tol']), warnings=warnings, positive_at_printed_zero=recovered)
+                        float_tolerance=float(g['float_tol']), warnings=warnings, positive_at_printed_zero=recovered,
+                        **analysis)
 
 
 def run(args):
