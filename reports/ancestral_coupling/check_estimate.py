@@ -17,6 +17,7 @@ from audit_output import audit
 from estimate import (KEY, cautions, compare, digest, filenames, parser, read_labels, run, search_checked,
                       selected, summarize, validate_prefit)
 from reference import validate
+from unrounded import checked_reference
 
 REPO = Path(__file__).resolve().parents[2]
 CONTACTS = REPO / 'reports/ancestral_neighborhood/PGK.contacts.tsv'
@@ -48,6 +49,49 @@ def sparse():
     result = compare(summarize(pd.concat([frame, scaled]))).set_index('adjustment')
     np.testing.assert_allclose(result.loc['none', ['pooled', 'near_over_far']].astype(float), [1.5, 6.])
     np.testing.assert_allclose(result.loc['contact', 'abs_log_reduction'], np.log(3.))
+    original = {k: np.array([0., 1.]) for k in ['obs_n', 'obs_s', 'empirical_all', 'ecs', 'codon', 'codon_ecs']}
+    original['distance'] = np.array([.3, .4])
+    projected = {k: np.array([1.e-20, 1.]) for k in
+                 ['OCNany2spe', 'OCSany2spe', 'ECNany2spe', 'ECSany2spe', 'codon', 'codon_ECS']}
+    values, recovered = checked_reference(original, projected)
+    assert values['ecs'][0] == 1.e-20 and original['ecs'][0] == 0. and sum(recovered.values()) == 6
+    np.testing.assert_array_equal(values['distance'], original['distance'])
+    for invalid_value in [np.nan, -1.e-21, .2]:
+        projected['ECSany2spe'][0] = invalid_value
+        invalid(lambda: checked_reference(original, projected), 'ECSany2spe')
+
+
+def tiny_counts(fits, gene):
+    """Verify recovery of a rounded S expectation from an actual empirical fit."""
+    folder = fits / gene
+    data = pd.read_table(folder / 'counts.tsv')
+    data = data[data.ECSany2spe.notna()]
+    bad = data[(data.OCSany2spe > 0.) & (data.ECSany2spe == 0.)]
+    if bad.empty:
+        raise ValueError(f'Expected a positive observation at a rounded S expectation in {gene}.')
+    a, b = map(int, bad[KEY].iloc[0])
+    labels = sorted(set(data[KEY].to_numpy().ravel()) - {a, b})
+    target = Path(gene + '-focal.txt')
+    control = Path(gene + '-background.txt')
+    target.write_text(''.join(f'{j}\n' for j in [a, b, *labels[:6]]))
+    control.write_text(''.join(f'{j}\n' for j in labels[6:]))
+    report, = (folder / 'iqtree').glob('*.iqtree')
+    seed = (folder / 'complete').read_text().split()[1]
+    args = parser().parse_args(['--alignment_file', str(folder / 'tips.fa'),
+                               '--rooted_tree_file', str(folder / 'tree.nwk'),
+                               '--contact_file', str(folder / 'contacts.tsv'),
+                               '--iqtree_prefix', str(report.with_suffix('')), '--seed', seed,
+                               '--focal', str(target), '--background', str(control), '--labels', 'branch_id',
+                               '--unrounded_counts', '--include_decay', '--profile_odds', '--outdir', gene])
+    info = run(args)
+    assert info['unrounded_counts'] and info['positive_at_printed_zero']['ECSany2spe'] > 0
+    assert info['iqtree']['provenance_checked']
+    assert audit(Path(gene)) == (info['focal_pairs'], 72)
+    output = pd.read_table(Path(gene) / 'pairs.tsv.gz')
+    pair = output[(output.branch_id_1 == a) & (output.branch_id_2 == b) & (output.baseline == 'empirical_all')]
+    assert len(pair) == 24 and (pair.OCSany2spe > 0.).all()
+    assert ((pair.ECSany2spe > 0.) & (pair.ECSany2spe < 5.e-18)).all()
+    print(gene, a, b, 'recovered', pair.ECSany2spe.iloc[0], 'for all 24 urn adjustments.', flush=True)
 
 
 def inputs(tmp):
@@ -217,10 +261,15 @@ if __name__ == '__main__':
     check = argparse.ArgumentParser(description=__doc__)
     check.add_argument('--full', action='store_true', help='Also run both prefit routes with CSUBST on PGK.')
     check.add_argument('--extended', action='store_true', help='Include the full checks and the optional estimators.')
+    check.add_argument('--tiny-counts', type=Path, help='Verify tiny S expectations using the 37 enzyme fits.')
     options = check.parse_args()
+    fits = options.tiny_counts.resolve() if options.tiny_counts else None
     sparse()
     with TemporaryDirectory() as work, chdir(work):
         root = Path.cwd()
         inputs(root)
         pgk(root, options.full or options.extended, options.extended)
+        if fits:
+            for gene in ['IDH1', 'GLUL', 'RPE']:
+                tiny_counts(fits, gene)
     print('Estimator checks passed' + (' including PGK.' if options.full or options.extended else '.'))

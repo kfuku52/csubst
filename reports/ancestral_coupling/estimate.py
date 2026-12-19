@@ -29,6 +29,7 @@ from prediction import counts
 from calibration import calibrate, features
 from evaluate import EXT, KEY, arguments
 from prepare import codon_profiles, load, matches, urn_profiles
+import unrounded
 
 
 def parser():
@@ -55,6 +56,8 @@ def parser():
                      help='Also fit site-conditioned decay with the same background pairs and neighborhoods.')
     cli.add_argument('--profile_odds', action='store_true',
                      help='Limit changes of shape using conditional N/S odds in background pairs.')
+    cli.add_argument('--unrounded_counts', action='store_true',
+                     help='Use N and S projections before fixed-decimal output, including very small positive counts.')
     cli.add_argument('--joint_codon', action='store_true',
                      help='Also integrate the shared ancestor and category for codon counts. Uses more memory.')
     cli.add_argument('--n_training', choices=['nonfocal', 'background', 'internal'], default='nonfocal',
@@ -292,16 +295,21 @@ def joint_projection(g, data, pairs):
 
 
 def estimate(root, args, options, edges):
-    g, data, pooled, n = load([*options, '--max_arity', '3'])
+    projection_args = [*options, '--max_arity', '3']
+    g, data, pooled, n = load(projection_args)
     pairs, test, training, branches = holdout(root, args, g, data.parents)
     reference = counts(root, pairs)
-    observed = g['_endpoint_tensors']['N'].project('any2spe').toarray()
 
     def reshape(matrix):
         return matrix.reshape(len(n), -1, n.shape[1]).transpose(0, 2, 1)
 
-    y = matches(reshape(observed), pairs)
-    np.testing.assert_allclose(y.sum(axis=1), reference['obs_n'], rtol=1.e-9, atol=1.e-12)
+    if args.unrounded_counts:
+        projected, y, codon = unrounded.projections(g, n, pairs, *unrounded.codon_projections(projection_args))
+        reference, recovered = unrounded.checked_reference(reference, projected)
+    else:
+        observed = g['_endpoint_tensors']['N'].project('any2spe').toarray()
+        y = matches(reshape(observed), pairs)
+        np.testing.assert_allclose(y.sum(axis=1), reference['obs_n'], rtol=1.e-9, atol=1.e-12)
     if args.context == 'joint':
         from joint_context import conditional_agreement
         maps = conditional_agreement(g, data, pairs, edges)
@@ -323,6 +331,9 @@ def estimate(root, args, options, edges):
                        n_training_branches=len(training), float_tolerance=float(g['float_tol']),
                        background_ocn=float(reference['obs_n'][~test].sum()),
                        background_ocs=float(reference['obs_s'][~test].sum()))
+    if args.unrounded_counts:
+        diagnostics['unrounded_counts'] = True
+        diagnostics['positive_at_printed_zero'] = recovered
 
     def collect(label, base, gap, observed_n, observed_s, syn):
         values, fit = adjust(label, base, gap, observed_n, observed_s, syn, maps, x, test,
@@ -343,7 +354,7 @@ def estimate(root, args, options, edges):
     for label in ['codon', 'empirical_all', 'N_moment']:
         factor = None
         if label == 'codon':
-            u = reshape(codon_profiles([*options, '--max_arity', '3'], root))
+            u = codon if args.unrounded_counts else reshape(codon_profiles(projection_args, root))
         elif label == 'empirical_all':
             u = urn_profiles(g, data, g['_asrv_training_ids'], pooled.n_rate)
         else:

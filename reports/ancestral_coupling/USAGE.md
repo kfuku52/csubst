@@ -129,6 +129,26 @@ Its individual ωC values use the CSUBST raw tolerance conventions,
 including possible zeros or infinities. Do not average them to recover
 pooled estimates.
 
+For very small expected counts, particularly when using
+`--profile_odds`, add `--unrounded_counts`. The reference searches print
+17 decimal places and can turn positive means below 5×10⁻¹⁸ into zeros.
+This option recomputes both N and S observations and both models'
+expectations in memory. It checks all six arrays against the CLI tables
+before using the unformatted values. It adds no pseudocount. Parent
+distances, eligible pairs and the raw ωC tolerance are unchanged.
+The run manifest records how often a count printed as zero was positive
+in the combined training and focal pairs. Omitting the option preserves
+the published comparisons using the original CLI tables.
+
+The [precision checks](../ancestral_enzymes/QUALITY.md) cover three
+observed cases. After preparing the enzyme fits, these can also be
+verified with the research command and an independent audit of the
+exported pair and aggregate values.
+
+```sh
+python reports/ancestral_coupling/check_estimate.py --tiny-counts "$work/fits"
+```
+
 | Field | Meaning |
 | --- | --- |
 | `codon`, `empirical_all` | CSUBST codon model and empirical_all urn. Unadjusted N predictions are checked against their CLI outputs. |
