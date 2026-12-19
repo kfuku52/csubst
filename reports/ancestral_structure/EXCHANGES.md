@@ -101,3 +101,76 @@ paired shifts as the margin replay. Give particular attention to
 the relative effects in the rates and contact arms. Require evidence
 of specificity and preservation of the signal before recommending
 an adjustment. No change to CSUBST defaults is planned.
+
+## Implementation and training checks
+
+[Training](fit_exchange.py) found 10,337,529 eligible exchanges per
+baseline on the 37 enzymes. These are overlapping combinations,
+with substantial differences in observed mass among genes.
+[All 1,368 fitted vectors](exchange_weights.tsv) reproduced exactly
+after serialization, including omissions. For each one- or two-variable
+quadratic, [the solver](exchanges.py) compares the interior stationary
+point to the optimum on each edge of the feasible set. It checks
+the first-order optimality gap after fitting. Duplicate G gave
+the same effective coefficient as G. In the following table each
+two-predictor entry gives the two individual weights in order at
+the primary limit of four.
+
+| Predictors | Urn | Codon |
+| --- | ---: | ---: |
+| C | 1.9925 | 2.4837 |
+| G | 2.3327 | 2.4908 |
+| GC | 2.3327, 0 | 2.4908, 0 |
+| GL | 2.0729, 0.6210 | 2.4908, 0 |
+| GR | 2.3327, 0 | 2.4908, 0 |
+| G and VA | 1.4394, 1.1492 | 2.4908, 0 |
+| G and VAP | 1.3657, 1.1242 | 2.4908, 0 |
+| G and VAS | 1.4023, 1.1946 | 2.4908, 0 |
+
+The GC fit put zero weight on C in each of the 37 gene deletions
+under both baselines. It cannot improve the held-out estimates over
+G at this limit. This finding concerns the measured predictor with
+this score. It does not imply absence of physical interactions.
+
+[Numerical checks](check_exchanges.py) compare the pair-based
+enumeration with direct enumeration over four vertices on 33 graphs,
+the gradient and Hessian with finite differences on 16 problems and
+160 constrained optimizations with SLSQP. They also verify invariance
+to multipliers on individual branches, the recovered exchange odds,
+zero mass, missing edges and leave-one-gene-out fits.
+
+## Reproduction
+
+Start with the [five fitted panels and margin inputs](MARGINS.md#reproduction)
+and the [paired rate-model fits](../ancestral_pair_traits/REFITS.md#reproduction).
+Use the same macOS arm64 software environment documented for those
+analyses. The [neighborhood calculations](exchange_inputs.py) rebuild
+the original clade splits, global and contact estimates, and add the
+linear and random controls. The fitted vectors in this directory
+are used by the [evaluator](evaluate_exchange.py).
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_structure
+python "$d/check_exchanges.py"
+for pair in enzymes/fits taxa/other-fits replication/replica-fits outside/outside-fits validation/validation-fits
+do
+    sample=${pair%/*}
+    python "$d/exchange_inputs.py" empirical "$sample" "$work/${pair#*/}" \
+        "$work/margin-$sample" "$work/exchange-$sample"
+done
+python "$d/fit_exchange.py" "$work" "$work/exchange-score"
+cmp "$d/exchange_weights.tsv" "$work/exchange-score/exchange_weights.tsv"
+python "$d/evaluate_exchange.py" empirical "$work" "$work/exchange-summary"
+python "$d/exchange_inputs.py" simulated "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" \
+    "$work/paired" "$work/switch-replays" --jobs 2
+python "$d/evaluate_exchange.py" simulated "$work/paired" "$work/switch-replays" \
+    --out "$work/exchange-recovery"
+```
+
+The commands above re-run the reconstructions. If saved fit
+intermediates are available, `--cache` can reuse them after checking
+alignments, models, projected counts, branch identifiers, generating
+targets and global expectations. The [training audit](exchange_training.tsv)
+gives the number of supported exchanges, total product weight and
+per-gene first and diagonal second-order statistics.
