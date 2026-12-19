@@ -91,3 +91,24 @@ joint score with separate allocation and pair scores.
 [Site and pair shrinkage](ADAPTIVE.md) · [Finite observations](SAMPLING.md)
 
 [Reconstruction and recovery of a genuine signal](REFITS.md)
+
+## Combining the empirical comparisons
+
+After running the primary, [wider](RELAXED.md), [adaptive](ADAPTIVE.md)
+and [direct](../ancestral_pair_traits/README.md) evaluations above,
+combine the compact estimates with the following command.
+
+```sh
+python reports/ancestral_composition/collate.py "$work" "$work/compact"
+```
+
+[collate.py](collate.py) checks the shared references, requires every
+gene and model and recovers the mean differences and counts from the
+rounded per-gene records. Names prefixed with `pair_` are predictions of
+totals alone. Their allocation score relative to the original global
+profile is zero. In the combined table `fixed` is always the mirrored
+background predictor, and VAP is always the original site model. The
+direct study's control using VAP totals is identified with VAP on the
+four metrics it compares. `none` denotes the global-decay reference
+throughout this table. The [all-site check](ALL_SITES.md) uses eligibility
+based on observed parents alone.
