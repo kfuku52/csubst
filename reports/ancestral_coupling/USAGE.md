@@ -33,6 +33,7 @@ Run the independent input and numerical checks with the following command.
 python reports/ancestral_coupling/check_estimate.py --full
 python reports/ancestral_coupling/check_estimate.py --extended
 python reports/ancestral_coupling/check_site_background.py
+python reports/ancestral_coupling/check_packing.py
 python reports/ancestral_coupling/check_odds.py
 ```
 
@@ -161,6 +162,52 @@ and codon models. It detected larger changes in allocation than in
 the near/far contrast. The [conditional analysis](../ancestral_replication/CONDITIONAL.md)
 checks what remains within similar sites. The coefficient and width
 are experimental, especially for the other baseline and context options.
+
+## Site variability and packing
+
+Add `--site_packing --exclude_sister_pair yes` to the coordinate example,
+choosing a fresh output directory. This enables `--site_background`
+and its dependencies. It adds three predictions for each of the ordinary
+codon and empirical_all profiles. The PGK example now has 64 focal
+pairs, 204 background pairs and 54 comparisons. Do not select a method
+by the near/far ratio on the focal branches.
+
+* `packing_VA` uses the variability of parental amino acids at each site
+  and the average at sequence offsets ±1 and ±2 on background pairs.
+* `packing_VAP` adds the negative weighted contact number. It sums
+  inverse squared Cα distances to mapped residues at sequence offsets
+  of at least three. Higher P means a less densely packed environment.
+* `packing_VAS` uses a fixed random permutation of this packing
+  predictor. Each model has its own frozen coefficients.
+
+All three use the same support mask and the same initial `decay_global`.
+For each eligible cell, multiply expected N by the exponential of the
+sum of the centered percentile ranks times their coefficients. Ineligible
+cells have a log multiplier of zero before normalization. The [study
+protocol](../ancestral_composition/PROTOCOL.md) defines the features,
+controls, training and scope. The [coefficients](../ancestral_composition/weights.tsv)
+come from 37 mammalian proteins with sister pairs excluded and the
+ordinary overlap context. When reusing one of those genes, pass e.g.
+`--packing_omit_gene ALDOA` to activate the option with that gene left
+out. The command cannot detect related proteins or select exclusions
+automatically. `run.json` records the coefficient file digest and
+exclusion. Different contexts and sister inclusion are exploratory.
+
+`packing.tsv` includes two ways to normalize the same predicted site
+distribution. They have the same conditional allocation score.
+
+* `fixed_pair_n` rescales **within each pair** to preserve every
+  `decay_global` ωC. Use this column for site predictions alone.
+  Values are then summed by site across the focal pairs.
+* `pooled_n` uses one multiplier over **all focal pairs and sites**.
+  Its pair totals appear in `pairs.tsv.gz`. Pooled ωC is preserved,
+  but both individual ωC and the distance contrast can change.
+
+The independent audit checks the ranks, linear predictors, support,
+site totals and the six additional comparisons. To verify that older
+results are identical, run `check_packing.py --compare OLD NEW` on two
+directories containing matching PGK and PEPC subdirectories, generated
+with `--site_background` and `--site_packing` respectively.
 
 ## Interpretation
 

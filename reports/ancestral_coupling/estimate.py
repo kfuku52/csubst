@@ -57,6 +57,11 @@ def parser():
     cli.add_argument('--site_background', action='store_true',
                      help='Add the fixed 8 Å background site effect and its swap control. Requires coordinates '
                           'and enables --include_decay and --unrounded_counts.')
+    cli.add_argument('--site_packing', action='store_true',
+                     help='Compare frozen variability and packing models for codon and empirical_all. '
+                          'Enables --site_background and writes packing.tsv with pair-preserving site estimates.')
+    cli.add_argument('--packing_omit_gene', metavar='SYMBOL',
+                     help='Apply the frozen coefficients excluding this training gene. Enables --site_packing.')
     cli.add_argument('--profile_odds', action='store_true',
                      help='Limit changes of shape using conditional N/S odds in background pairs.')
     cli.add_argument('--unrounded_counts', action='store_true',
@@ -240,7 +245,7 @@ def cautions(summary):
 
 
 def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None, profile_odds=False,
-           site_model=None, site_tables=None):
+           site_model=None, site_tables=None, packing=None):
     """Fit the same controls for ordinary profiles and the integrated double-event marginals."""
     scale, fitted = fit_bound(base, gap, maps, ~test, (y.sum(axis=1), s, es))
     b = base[test]
@@ -274,11 +279,15 @@ def adjust(label, base, gap, y, s, es, maps, x, test, *, allocation=None, profil
             coefficients.append(dict(baseline=label, model=key, coefficient=decay.beta[0], status='decay',
                                      second=decay.beta[1] if len(features) > 1 else np.nan))
             if site_model is not None and name == 'global':
-                new, settings, table = site_model.apply(label, prediction[test] if profile_odds else prediction,
-                                                         y[test])
+                focal = prediction[test] if profile_odds else prediction
+                new, settings, table = site_model.apply(label, focal, y[test])
                 values.update(new)
                 coefficients.extend(settings)
                 site_tables.append(table)
+                if packing is not None:
+                    extra, config = packing.apply(label, focal, y[test])
+                    values.update(extra)
+                    coefficients.extend(config)
     if profile_odds:
         for kind in (['bounded', 'decay'] if x is not None else ['bounded']):
             prefix = 'decay_' if kind == 'decay' else ''
@@ -305,7 +314,7 @@ def joint_projection(g, data, pairs):
     return joint_sites(model, tips, amino, pairs, missing=missing, eligible=data.eligible)
 
 
-def estimate(root, args, options, edges, *, xyz=None, site_tables=None):
+def estimate(root, args, options, edges, *, xyz=None, site_tables=None, packing_weights=None, packing_tables=None):
     projection_args = [*options, '--max_arity', '3']
     g, data, pooled, n = load(projection_args)
     pairs, test, training, branches = holdout(root, args, g, data.parents)
@@ -321,7 +330,7 @@ def estimate(root, args, options, edges, *, xyz=None, site_tables=None):
         observed = g['_endpoint_tensors']['N'].project('any2spe').toarray()
         y = matches(reshape(observed), pairs)
         np.testing.assert_allclose(y.sum(axis=1), reference['obs_n'], rtol=1.e-9, atol=1.e-12)
-    site_model = None
+    site_model, packing = None, None
     if args.context == 'joint':
         from joint_context import conditional_agreement
         if xyz is None:
@@ -341,6 +350,9 @@ def estimate(root, args, options, edges, *, xyz=None, site_tables=None):
     if xyz is not None:
         from site_background import Background
         site_model = Background.fit(distance, valid, xyz, test)
+        if packing_weights is not None:
+            from site_packing import Packing
+            packing = Packing.fit(distance, valid, xyz, test, site_model, packing_weights, packing_tables)
         del distance, valid
     out = pd.DataFrame(pairs[test], columns=KEY)
     out['dist_bl'] = reference['distance'][test]
@@ -363,7 +375,8 @@ def estimate(root, args, options, edges, *, xyz=None, site_tables=None):
 
     def collect(label, base, gap, observed_n, observed_s, syn):
         values, fit = adjust(label, base, gap, observed_n, observed_s, syn, maps, x, test,
-                             profile_odds=args.profile_odds, site_model=site_model, site_tables=site_tables)
+                             profile_odds=args.profile_odds, site_model=site_model, site_tables=site_tables,
+                             packing=packing)
         coefficients.extend(fit)
         for method, e in values.items():
             result = out.copy()
@@ -414,15 +427,26 @@ def run(args):
         raise ValueError('Coordinate mapping requires --reference_tip.')
     if args.contact_file is not None and args.reference_tip:
         raise ValueError('Supply --reference_tip only when mapping a structure.')
+    if args.packing_omit_gene is not None:
+        args.site_packing = True
+    if args.site_packing:
+        args.site_background = True
     if args.site_background:
         if args.structure_file is None:
-            raise ValueError('--site_background requires --structure_file with full coordinates.')
+            option = '--site_packing' if args.site_packing else '--site_background'
+            raise ValueError(f'{option} requires --structure_file with full coordinates.')
         args.include_decay = True
         args.unrounded_counts = True
     if args.seed < 1:
         raise ValueError('Use a positive seed.')
     sources = filenames(args)
+    packing_weights, packing_tables = None, []
+    if args.site_packing:
+        from site_packing import SOURCE, frozen
+        sources['packing_weights'] = SOURCE
     inputs = {key: digest(path) for key, path in sources.items()}
+    if args.site_packing:
+        packing_weights, packing_info = frozen(args.packing_omit_gene)
     focal = read_labels(args.focal)
     if args.background and set(focal).intersection(read_labels(args.background)):
         raise ValueError('The focal and background branches overlap.')
@@ -445,7 +469,8 @@ def run(args):
         (root / 'projection').mkdir()
         with chdir(root / 'projection'), (root / 'projection.log').open('w') as log, \
                 redirect_stdout(log), redirect_stderr(log):
-            result, coefs, branches, analysis = estimate(root, args, options, edges, xyz=xyz, site_tables=site_tables)
+            result, coefs, branches, analysis = estimate(root, args, options, edges, xyz=xyz, site_tables=site_tables,
+                                                         packing_weights=packing_weights, packing_tables=packing_tables)
         if inputs != {key: digest(path) for key, path in sources.items()}:
             raise ValueError('An input changed during estimation.')
         summary = summarize(result)
@@ -458,6 +483,11 @@ def run(args):
             tables['sites.tsv'] = pd.concat(site_tables, ignore_index=True)
             if not analysis['site_background']['supported_cells']:
                 diagnostics['warnings'].append('No shared mirrored sites. Site adjustments equal global decay.')
+        if args.site_packing:
+            tables['packing.tsv'] = pd.concat(packing_tables, ignore_index=True)
+            analysis['site_packing'] = packing_info
+            if args.context != 'overlap' or args.exclude_sister_pair != 'yes':
+                diagnostics['warnings'].append('Packing weights were trained with overlap context and no sister pairs.')
         ready = root / 'output'
         ready.mkdir()
         for name, table in tables.items():

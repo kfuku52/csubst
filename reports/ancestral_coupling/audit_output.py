@@ -88,11 +88,58 @@ def audit_sites(root, manifest, totals):
         raise ValueError('Unexpected sites.')
 
 
+def audit_packing(root, manifest, totals):
+    info = manifest['site_packing']
+    if (info['directions'] != ['VA', 'VAP', 'VAS'] or info['shuffle_seed'] != 5083
+            or info['training_genes'] != (37 if info['omitted'] is None else 36)
+            or len(manifest['inputs'].get('packing_weights', '')) != 64):
+        raise ValueError('Unexpected packing settings.')
+    data = indexed(rows(root / 'packing.tsv'), ['baseline', 'model', 'site'])
+    weights = indexed((r for r in rows(root / 'coefficients.tsv') if r['model'].startswith('packing_')),
+                      ['baseline', 'model'])
+    original = indexed(rows(root / 'sites.tsv'), ['baseline', 'site'])
+    sites = range(1, manifest['structure']['sites'] + 1)
+    for base in ['codon', 'empirical_all']:
+        for direction in info['directions']:
+            name = 'packing_' + direction
+            fit = weights.pop((base, name))
+            beta = {k: number(fit['packing_' + k]) for k in 'VAPS'}
+            if (fit['status'] != 'frozen' or any(not abs(v) <= math.log(4.) + 1.e-13
+                    or (k not in direction and v != 0.) for k, v in beta.items())):
+                raise ValueError('Invalid packing coefficient.')
+            block = [data.pop((base, name, str(i))) for i in sites]
+            for row in block:
+                ranks = {k: number(row['rank_' + k]) for k in beta}
+                if any(not abs(x) <= .5 for x in ranks.values()):
+                    raise ValueError('Invalid packing rank.')
+                check(row, 'log_tilt', math.fsum(beta[k] * x for k, x in ranks.items()))
+                source = original[base, row['site']]
+                check(row, 'supported_pairs', int(source['focal_pairs']))
+                for col in ['observed_n', 'decay_global']:
+                    check(row, col, number(source[col]))
+                if source['background_pairs'] == '0' and any(ranks.values()):
+                    raise ValueError('Nonzero packing rank without training support.')
+            for field in ['pooled_n', 'fixed_pair_n']:
+                values = [number(row[field]) for row in block]
+                if any(v < 0. or not math.isfinite(v) for v in values):
+                    raise ValueError('Invalid packing prediction.')
+                for method in [name, 'decay_global']:
+                    check(totals[base, method, 'all'], 'ECNany2spe', math.fsum(values))
+    if data or weights:
+        raise ValueError('Unexpected packing records.')
+    return 2 * len(info['directions'])
+
+
 def audit(root):
     manifest = json.loads((root / 'run.json').read_text())
     files = manifest['outputs']
     spatial = 'site_background' in manifest
+    packing = 'site_packing' in manifest
     choices = (FILES | {'mapping.tsv', 'sites.tsv'},) if spatial else (FILES, FILES | {'mapping.tsv'})
+    if packing and spatial:
+        choices = (choices[0] | {'packing.tsv'},)
+    elif packing:
+        raise ValueError('Missing packing prerequisites.')
     if manifest['status'] != 'complete' or set(files) not in choices:
         raise ValueError('Missing or unexpected result files.')
     for name, expected in files.items():
@@ -117,6 +164,8 @@ def audit(root):
     if spatial:
         expected += n_bases * len(SITE_METHODS)
         audit_sites(root, manifest, totals)
+    if packing:
+        expected += audit_packing(root, manifest, totals)
     if count != expected:
         raise ValueError('Wrong comparison count for the requested estimators.')
     iterator = groupby(rows(root / 'pairs.tsv.gz'), key=lambda row: (row['baseline'], row['adjustment']))

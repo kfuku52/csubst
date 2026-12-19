@@ -155,6 +155,10 @@ def pgk(tmp, full, extended):
     invalid(lambda: run(cli.parse_args([*fixed, *labels, *direct[:2], '--outdir', 'tmp'])), '--reference_tip')
     invalid(lambda: run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'tmp', '--site_background'])),
             '--structure_file')
+    invalid(lambda: run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'tmp', '--site_packing'])),
+            '--site_packing requires --structure_file')
+    invalid(lambda: run(cli.parse_args([*fixed, *labels, *direct, '--outdir', 'tmp', '--packing_omit_gene', 'bad'])),
+            'Unknown training gene')
     invalid(lambda: run(cli.parse_args([*fixed, *labels, *edge, '--outdir', 'tmp', '--labels', 'branch_id'])),
             '--background')
     assert not Path('tmp').exists()
@@ -269,11 +273,30 @@ def pgk(tmp, full, extended):
     assert len(selected_sites) == 6 and selected_sites.coefficient.eq(-4.).all()
     assert np.isfinite(selected_sites[['count_gain_global', 'allocation_gain_global']]).all().all()
     assert not np.array_equal(raw_sites.site_background, raw_sites.site_background_swap)
+    packed = run(cli.parse_args([*fixed, *labels, *direct, '--exclude_sister_pair', 'yes',
+                                 '--packing_omit_gene', 'ALDOA', '--outdir', 'packed']))
+    assert audit(Path('packed')) == (len(target), 54)
+    assert packed['site_packing']['training_genes'] == 36 and packed['site_packing']['omitted'] == 'ALDOA'
+    assert packed['site_background'] == spatial['site_background']
+    assert packed['outputs']['sites.tsv'] == spatial['outputs']['sites.tsv']
+    original = pd.read_table('spatial/pairs.tsv.gz')
+    expanded = pd.read_table('packed/pairs.tsv.gz')
+    keep = ~expanded.adjustment.str.startswith('packing_')
+    pd.testing.assert_frame_equal(original, expanded[keep].reset_index(drop=True), check_exact=True)
+    assert set(expanded.loc[~keep, 'baseline']) == {'codon', 'empirical_all'}
+    file = Path('packed/packing.tsv')
+    altered = pd.read_table(file)
+    altered.loc[0, 'log_tilt'] += 1.
+    altered.to_csv(file, sep='\t', index=False)
+    packed['outputs'][file.name] = digest(file)
+    Path('packed/run.json').write_text(json.dumps(packed))
+    invalid(lambda: audit(Path('packed')), 'Inconsistent log_tilt')
     # Check an independently combined route using joint ancestral distances,
     # a separate coding model, and the odds and site comparisons at once.
-    run(cli.parse_args([*fixed, *labels, *direct, '--site_background', '--joint_codon', '--context', 'joint',
-                        '--profile_odds', '--outdir', 'joint_sites']))
-    assert audit(Path('joint_sites')) == (66, 130)
+    combined = run(cli.parse_args([*fixed, *labels, *direct, '--site_packing', '--joint_codon', '--context', 'joint',
+                                   '--profile_odds', '--outdir', 'joint_sites']))
+    assert any('Packing weights' in w for w in combined['structure']['warnings'])
+    assert audit(Path('joint_sites')) == (66, 136)
     # An edited site sum must be caught even if the digest has been replaced.
     file = Path('spatial/sites.tsv')
     raw_sites.loc[0, 'site_background'] += 1.
