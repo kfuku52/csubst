@@ -120,6 +120,19 @@ cmp "$d/summary_floors.tsv" "$work/summary_floors.tsv"
 python "$d/plot_summary.py" "$work/summary_effects.tsv" "$work/figures"
 ```
 
+初期の酵素解析では、GLULとRPEの各1枝対で期待Sが出力時にゼロに丸められた。
+このため[元の比較表](profiles.tsv)で欠測だったUrnの対照5種類のN/Sスコアを、
+[丸め前の再計算](precision_controls.tsv)で補った。IDH1の該当枝対は姉妹枝で
+対象外だった。[当初の品質検証](../ancestral_enzymes/QUALITY.md#unrounded-counts-and-short-edges)
+と同じく、補正に微小な定数は使っていない。変わったのは主解析と少数カウントを
+除いた集計のN/Sスコア各3行だけで、距離差、予測N、図は変わらない。
+酵素群の再推定ディレクトリから復元表を作るには次を実行する。
+
+```sh
+python "$d/precision_controls.py" "$work/fits" "$work/precision_controls.tsv"
+cmp "$d/precision_controls.tsv" "$work/precision_controls.tsv"
+```
+
 表では `global` が接触と同じ利用部位での全配列補正、`all_global` は構造の
 対応範囲に制限されない全配列補正を指す。`combined` は各係数に個別の上限、
 `capped` は合計に同じ上限、`twice` は全配列を2回使った対照。

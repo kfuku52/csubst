@@ -50,8 +50,24 @@ def aligned(panel, matched, unmasked, bands):
     return frame
 
 
-def sources(panels):
+def restore_odds(profiles):
+    """Fill only the scores lost when two positive S expectations printed as zero."""
+    index = [*INDEX, 'model']
+    missing = profiles.odds_gain.isna() & (profiles.panel == 'enzymes')
+    keys = pd.MultiIndex.from_frame(profiles.loc[missing, index])
+    recovered = pd.read_table(HERE / 'precision_controls.tsv').set_index(index)
+    if not recovered.index.is_unique or not keys.is_unique or set(keys) != set(recovered.index):
+        raise ValueError('Precision records must match the undefined enzyme controls exactly.')
+    support = recovered[['observed_s', 'expected_s']].to_numpy()
+    if not np.isfinite(recovered.odds_gain).all() or not np.isfinite(support).all() or (support <= 0.).any():
+        raise ValueError('Invalid recovered support.')
+    profiles.loc[missing, 'odds_gain'] = recovered.loc[keys, 'odds_gain'].to_numpy()
+
+
+def sources(panels, *, unrounded=True):
     original = pd.read_table(HERE / 'profiles.tsv')
+    if unrounded and 'enzymes' in panels:
+        restore_odds(original)
     full = pd.read_table(COMP / 'shrink_genes.tsv')
     bands = pd.read_table(HERE / 'bands.tsv')
     if 'outside' in panels:
@@ -133,10 +149,14 @@ if __name__ == '__main__':
     data, bands = sources(args.panels)
     location = pd.read_table(args.margins / 'margin_sites.tsv')
     result = pd.DataFrame(summarize(data, location))
-    if set(ORIGINAL).intersection(args.panels):
+    archived = [p for p in ORIGINAL if p in args.panels]
+    if archived:
         previous = pd.read_table(HERE / 'effects.tsv')
         previous = previous[~previous.model.str.startswith('pair_')]
-        check_summary(result, previous)
+        if 'enzymes' in archived:
+            historical, _ = sources(archived, unrounded=False)
+            check_summary(pd.DataFrame(summarize(historical, location)), previous)
+        check_summary(result, previous[previous.undefined == 0])
     check_summary(result, pd.read_table(args.margins / 'margin_effects.tsv'), location=True)
     result.to_csv(args.out, sep='\t', index=False, float_format='%.10g', na_rep='NA', mode='x')
     if args.floors:
