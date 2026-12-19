@@ -174,3 +174,15 @@ alignments, models, projected counts, branch identifiers, generating
 targets and global expectations. The [training audit](exchange_training.tsv)
 gives the number of supported exchanges, total product weight and
 per-gene first and diagonal second-order statistics.
+
+## Sensitivity to the quadratic approximation
+
+The zero weight on C could result from taking just one step. Before
+examining the full objective, specify a check on the same training
+exchanges at both limits. Maximize the exact penalized score along
+G, then evaluate the directional derivative for adding C or replacing
+some of G with C at the upper limit. Concavity makes a nonpositive
+maximum feasible derivative sufficient for global optimality. If a
+positive direction remains, fit the two predictors jointly. Repeat
+after deleting each protein. Compare the derivatives at zero with
+the archived sufficient statistics and check against small examples.
