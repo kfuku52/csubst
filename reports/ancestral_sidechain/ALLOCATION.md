@@ -63,3 +63,29 @@ The best observed grid value is a lower bound. Record how many
 leave-one-protein-out training panels rule out positive tilts by the
 derivative check. This evaluates the discretization and does not tune
 the estimator on the left-out observations.
+
+## Reproduction and controls
+
+Run the checks in the [transfer study environment](README.md) after
+both sets of curves have been calculated. The script reads score
+tables only. It needs no further inference.
+
+```sh
+d=reports/ancestral_sidechain
+python "$d/check_bounds.py"
+python "$d/allocation_bounds.py" "$work/control-curves" "$work/smooth-controls" \
+  "$work/control-bounds.tsv" --controls
+python "$d/allocation_bounds.py" "$work/curves" "$work/smooth-curves" "$work/bounds.tsv"
+```
+
+In 512 synthetic mixtures, the analytic intervals contained the directly
+computed derivative and the maximum from bounded numerical optimization
+including both endpoints. The [development averages](allocation_development.tsv)
+over PEPC and PGK had strictly negative initial slopes for the matched
+8 Å Gaussian in both models. In the ordinary urn the interval was
+[−0.00819, −0.00814] and in the codon model [−0.00978, −0.00974].
+These are deterministic bounds on derivatives of the observed score.
+They do not quantify sampling uncertainty. For the N second-moment
+estimate the side-chain neighborhood relative to global divergence
+had a positive initial slope, but using matched noncontacts in place
+of global divergence reversed the sign.

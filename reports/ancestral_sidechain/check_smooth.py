@@ -45,6 +45,8 @@ distance[0, -1] = .8
 toy, offsets = contrasts(distance, np.ones_like(distance, dtype=bool), xyz)
 np.testing.assert_array_equal(offsets, [0, 0, 0, 1, 0, 0, 0])
 np.testing.assert_allclose(toy['hard_8'][0, 3], .4)
+flipped, _ = contrasts(distance[:, ::-1], np.ones_like(distance, dtype=bool), xyz)
+np.testing.assert_allclose(flipped['hard_8'][0, 3], -.4)
 
 # The generating kernel is one of the candidates. Each pair has a separate nuisance multiplier.
 base = rng.uniform(.1, 1., size=shape)
