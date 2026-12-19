@@ -28,7 +28,8 @@ INDEX = ['dataset', 'baseline', 'model']
 
 
 def verify_profiles(table, parameters, bands, panel, genes):
-    expected = MAIN + (ADDITIONAL if panel == 'validation' else [])
+    validation = panel in ['validation', 'validation_outside']
+    expected = MAIN + (ADDITIONAL if validation else [])
     wanted = pd.MultiIndex.from_product([genes, BASES, expected])
     if (table.duplicated(INDEX).any() or set(table.set_index(INDEX).index) != set(wanted)
             or any(set(t.panel) != {panel} for t in (table, bands, parameters))):
@@ -58,7 +59,7 @@ def verify_profiles(table, parameters, bands, panel, genes):
             or (np.abs(x).sum(axis=1) > 1. + 1.e-11).any()
             or (np.linalg.norm(x[smooth], axis=1) > RADIUS + 1.e-11).any()):
         raise ValueError('Invalid slope distribution.')
-    if panel != 'validation':
+    if not validation:
         old = pd.read_table(COMP / 'shrink_genes.tsv')
         check_profiles(table, old[old.panel == panel])
         previous = pd.read_table(HERE / 'bands.tsv')
