@@ -1,0 +1,61 @@
+# Can a signed local effect transfer after removing persistent site differences?
+
+The [two development proteins](ALLOCATION.md) gave negative initial
+allocation slopes for the continuous mirrored 8 Å predictor. A negative
+coefficient assigns **more** N matches where the spatially closer neighbor
+is more divergent. This could reflect persistent variation in evolutionary
+rates near a site. It need not imply that a change in the nearby residue
+caused the focal substitution. Define this follow-up before reading the
+panel summaries. The motivating development proteins stay out of all
+coefficient selection.
+
+Use the [same filtered pairs, whole-sequence baselines and exact offset
+matches](SMOOTH.md). Fix Gaussian width at 8 Å. For each of the standard
+codon and empirical_all references compare the following.
+
+* The proposed nonnegative coefficient grid at this width.
+* Both signs of 1/8, 1/4, 1/2, 1, 2 and 4, together with zero. Prefer
+  smaller magnitude, then the positive sign when scores tie.
+* The same signed search after subtracting each site's mean predictor
+  among eligible background pairs. A pair is eligible at the site if
+  it has the two parental distributions at the focal position and at
+  least one complete matched offset. For each held-out clade combination
+  compute the mean on pairs touching neither clade. Set the centered
+  contrast to zero without support in either set. This removes a
+  constant site effect exactly. It need not remove every rate effect.
+* Repeat both signed searches using the matched random orientation
+  from the smooth comparison. Keep the normalization of the predictions
+  and the all-pair and terminal-only evaluations unchanged.
+
+As in the original study, maximize mean per-gene allocation score on
+all other genes, excluding all copies of the test gene after resampling.
+Use the same 5,000 draws as the smooth comparison. The main question is
+whether the centered signed model improves held-out allocation over its
+orientation control and global decay. Compare the uncentered model with
+the nonnegative fit, its orientation control and global decay. Report
+changes in count score, N/S odds and absolute log near/far ratio as well.
+This exploratory choice of sign and width was informed by the two examples.
+An improvement on the real panel would require an independent replication.
+
+## Orientation diagnostic
+
+At zero tilt, for each pair p and site i form the residual
+
+    R[p,i] = (y[p,i] − y[p,+] B[p,i] / B[p,+]) / y[+,+].
+
+The derivative of allocation gain is the sum of R times the local
+predictor. This derivative is linear in the **orientation** of every
+matched offset because the denominator of the local contrast is
+invariant to swapping its two distances. Compute the signed contributions
+c[i,k] of each offset k at site i, retaining the same orientation across
+all pairs. For the centered derivative apply the transpose of the linear
+centering operation to R before computing the contributions.
+
+Verify the sum of contributions against the direct derivative, its
+realized randomized version against the stored swaps, and the uncentered
+derivative against the [grid bounds](ALLOCATION.md). For independent fair
+swaps at all eligible site-offset combinations, the conditional mean is
+zero and the exact conditional standard deviation is √sum(c²). This
+describes the spread of the orientation control given these data. The
+randomized maps do not preserve a physical protein geometry or define a
+biological sampling distribution. Report no P values for this comparison.
