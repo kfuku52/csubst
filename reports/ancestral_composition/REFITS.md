@@ -49,3 +49,34 @@ comparison follows two earlier examples with the same input tree
 scaffolds. The new replicates give an independent draw of sequences
 conditional on each scaffold. The models, references and two structures
 are shared with earlier work.
+
+## Reproduction
+
+Use the [same software and reference coordinates](ORACLE.md#reproduction)
+and IQ-TREE 3.1.4 on macOS arm64. Use a fresh directory for the simulations.
+The [runner](refit_sites.py) checks both CSUBST output manifests and
+the unrounded counts. It records a source digest, model and version
+information in `panel.json`. Use `--resume` only with that same source
+and software. For a pilot replay, use the retained fits for drift and
+signal at seeds 95001 and 105001 from the [earlier
+experiment](../ancestral_transfer/README.md). The real study does not
+depend on those pilot directories.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+d=reports/ancestral_composition
+python "$d/check_refits.py"
+python "$d/refit_sites.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" "$work/pilot1" --pilot
+python "$d/refit_sites.py" "$work/3ZGE.pdb" "$work/raw/models/2X15.cif.gz" "$work/sites-main" --jobs 3
+python "$d/evaluate_refits.py" "$work/sites-main" "$work/sites-summary"
+```
+
+All four pilot replays agreed with the previously calculated observations,
+expectations in both models and branch distances. [Numerical checks](check_refits.py)
+use known multiplicative band errors, zero counts, a planted shift in
+the generating target and direct paired resampling. They verify the
+mean absolute error of the log contrast and the centered RMS over all
+four bands. The paired difference in predictions between drift and
+signal is compared to the corresponding difference in targets on the
+same draws. Only the distances inferred from the two alignments can
+place a focal pair in different bands.
