@@ -46,3 +46,38 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 work=$(mktemp -d)
 python reports/ancestral_transfer/check_simulation.py "$work/generator.tsv"
 ```
+
+## Recover the counts from tips
+
+[fit_panel.py](fit_panel.py) fits each alignment with IQ-TREE 3.1.4 and
+runs both CSUBST searches. For each refit the urn and codon searches must
+agree on the pair keys, distance and observed N and S counts. The analysis
+also reconstructs observed N counts and empirical_all expectations from
+site-level projections and checks them against the CLI output.
+
+[prediction.py](prediction.py) trains N site and route rates on eligible
+branches excluding the focal tips. The decay fit uses only background
+terminal pairs. Training and focal pairs are disjoint in branch IDs. The
+inferred tree, posterior reconstruction, branch totals and pooled S
+reference still depend on the full alignment. The main effects use
+[the same definitions and supported cells](../ancestral_neighborhood/README.md).
+Two additional global predictors use every supported position outside
+the focal site or its contiguous eighth of the alignment. These are
+sensitivity checks for information reuse.
+
+```sh
+python reports/ancestral_transfer/check_prediction.py
+python reports/ancestral_transfer/fit_panel.py "$work/main" --jobs 4
+```
+
+The runner keeps one compressed NumPy file per alignment, with training
+pairs followed by the focal pairs in `test`. Each file contains the pair
+keys, four count components for both models, fitted and generating distances,
+observed generating counts before reconstruction, slopes, pooled expectations
+and checksums of focal endpoints. The `truth` columns for the focal pairs
+are distance, background N, background S and generating N. Pass `--keep-fits`
+only for small pilots to inspect the full CLI and IQ-TREE artifacts. Use
+`--resume` with the same settings if a job is interrupted. Completed files
+are kept after fitting. Failed fits retain their work directory for diagnosis.
+The runner checks settings, software versions and a digest of source inputs
+before resuming. IQ-TREE and CSUBST each use a single thread per worker.
