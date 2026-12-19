@@ -80,3 +80,46 @@ The script checks that every complete N minus S decomposition equals the
 direct four-count result. It writes the four totals in each band, summary
 statistics and paired reductions. In the per-unit counts file the N and
 ωC columns subtract the generating log contrast for simulations.
+
+## Mammalian enzymes
+
+[Quartile counts](panel_counts.tsv) · [Component summaries](panel_channels.tsv) ·
+[Paired reductions](panel_reductions.tsv)
+
+These are mean signed log contrasts for uncorrected expectations in
+144,039 pairs across all 37 proteins, including sisters. S was held
+constant within each set of adjustments. The empirical_all row uses
+the ordinary urn. The N-only and second-moment rows use background
+branches for the N rates.
+
+| Model | N | S | C | Mean absolute C |
+| --- | ---: | ---: | ---: | ---: |
+| Empirical_all | +0.53384 | +0.07494 | +0.45890 | 0.47489 |
+| N only | +0.44279 | +0.07494 | +0.36785 | 0.42652 |
+| N second moment | +0.48595 | +0.07494 | +0.41101 | 0.46016 |
+| Codon | +0.41864 | +0.11401 | +0.30462 | 0.37979 |
+
+With N-only rates, contact decay reduced absolute N by an average
+0.02416 [0.00810, 0.04044] and absolute C by 0.02764 [0.01150,
+0.04383]. Both shrank for 27 genes. In three cases C decreased
+in magnitude as N increased in magnitude. Adding contacts on top
+of global decay reduced the magnitudes by 0.00486 and 0.00596.
+The comparable decreases in the codon model were 0.01313 and 0.00849.
+The direction of change in N often agreed with C, but the sizes of
+these improvements depend on the S reference.
+
+## Single-rate simulations
+
+[Component errors](single_channels.tsv) · [Paired reductions](single_reductions.tsv)
+
+In the [contact arm](../ancestral_transfer/README.md) the fitted-distance
+mean absolute N error on PEPC was 0.2819 for the N second moment, 0.2493
+with contacts and 0.2558 with global decay. The corresponding errors
+of C were 0.3533, 0.2994 and 0.2805. Here the rankings of the two
+corrections change with the outcome. Contacts reduced N error by
+0.00645 [−0.01474, 0.02837] relative to global decay while increasing C
+error by 0.01892 [−0.00216, 0.03934]. Neither comparison resolved a
+difference. Fourteen of the 96 seeds had lower C error and higher N
+error with contacts than without the correction. In PGK this happened
+in nine seeds. PGK mean N error increased by 0.01210 with contacts,
+even as mean C error fell by 0.00234.
