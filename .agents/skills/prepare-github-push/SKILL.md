@@ -1,20 +1,34 @@
 ---
 name: prepare-github-push
-description: Prepare or execute a requested GitHub push or release. Use for push or release preparation, not history inspection or general planning.
+description: Prepare or execute a requested GitHub push or release, including versioning and delivery checks.
 ---
 
-# Prepare a GitHub Push
+# Prepare a GitHub push
 
-Inspect the worktree, current branch, upstream, intended remote, and commits to be pushed. Preserve unrelated user changes. Update remote state when it affects the push decision without discarding local work.
+## Delivery scope
 
-Use the requested destination, outgoing commit range, repository instructions, and delivery entrypoint as inputs. Record the destination branch's pre-push SHA after refreshing it, and use that fixed revision when the entrypoint needs a comparison base. Retain it for post-push verification; a remote-tracking branch may advance to the pushed commit and hide the changes from version checks.
+Verify the worktree, upstream, destination and outgoing commits. Keep the task
+branch unless directed otherwise. Use the default branch for new work. A request
+to prepare stops at a verified candidate. Publish only the requested commits
+and refs. Tags, releases and pull requests require their own authorization.
 
-Follow the repository's version scheme before a GitHub push, even when the user did not separately request a version change. Use the artifact-specific scheme when the repository has more than one; use Semantic Versioning only when no scheme exists. Keep local-only commits unversioned until a push is actually intended, and include related metadata or changelog updates only when the repository's established release process requires them.
+## Acceptance before publication
 
-Use the repository's delivery check entrypoint as the source of required checks; do not maintain a separate test list in this skill. Run checks appropriate to the change and all repository-required delivery checks. After success, expand or repeat checks only for new changes, failures, or unresolved concerns. Review the final diff and outgoing commits so the push contains the intended changes and no credentials, generated debris, or unrelated files.
+- Refresh the destination and record its pre-push SHA for all base comparisons,
+  including after the tracking ref advances.
+- Apply the repository's version scheme for a GitHub push. Use the relevant
+  artifact version, or Semantic Versioning if no scheme exists. Local-only
+  commits need no bump. Follow repository requirements for metadata and changelogs.
+- Run required delivery checks on the final candidate. Diagnose failures, repair
+  in scope and recheck. Hold publication while a required check or prerequisite
+  is unresolved. Review the diff and outgoing history for unintended files,
+  unrelated edits and credentials.
+- Honor direct-push exceptions only for their stated actor and scope. Do not
+  force, alter protection or invent a branch or PR to bypass rejection.
 
-If a required dependency, base revision, credential, or check is unavailable or fails, stop publication and report the failing command and missing prerequisite. Do not substitute a weaker check. The deliverable is the reviewed change plus a verification record identifying the base and checks run; distinguish executed checks, static inspection, and checks blocked by the environment.
+## Result
 
-Preserve the established task branch and follow explicit user branch instructions. Prefer the default branch only when no task branch is established; do not create or switch branches solely for publication. Follow explicit repository-specific direct-push exceptions only for their stated actor and scope. Such an exception does not authorize force pushes, protection changes, or other bypasses. Otherwise, if protection rejects a requested direct push, report the exact blocker.
-
-Push only the intended commits and refs. Create or publish a tag, release, or pull request only when the user requested it. Report the destination, resulting commit and version, checks run, and any remote action that could not be completed.
+For an authorized push, compare the remote ref with the intended commit.
+Inspect remote state before retrying an interrupted write. Report destination,
+base, version, verified commit, checks and unresolved items. Distinguish local
+checks from CI and downstream deployment.

@@ -1,7 +1,7 @@
 {
-  "content_sha256": "0b8fb90abb747a08fd063c31652e2e878a115d786d7609dd4ec21b3d35e59d72",
+  "content_sha256": "b3f413ace466b2404f217034eb7ca9f693e6185f45be0c1da6fe5912485f8751",
   "name": "prepare-github-push",
   "schema_version": 1,
   "source_url": "https://github.com/kfuku52/kf-agent-policy",
-  "version": "4"
+  "version": "5"
 }

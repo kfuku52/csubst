@@ -1,7 +1,7 @@
 {
-  "content_sha256": "6cb78d1eefee3ed3163ea5c1cde140a3279b456ef6b29316435ec7a4efaecd3e",
+  "content_sha256": "37774c1d52f78655fb70ee8dfac222301a080d0bf5e9e0d757668991011b0a2d",
   "name": "benchmark-performance",
   "schema_version": 1,
   "source_url": "https://github.com/kfuku52/kf-agent-policy",
-  "version": "3"
+  "version": "4"
 }

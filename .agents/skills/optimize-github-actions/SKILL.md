@@ -1,14 +1,20 @@
 ---
 name: optimize-github-actions
-description: Review or change GitHub Actions workflows and their CI behavior. Use for workflow edits or Actions optimization, not unrelated CI systems.
+description: Review or improve GitHub Actions workflows, CI coverage and runner usage.
 ---
 
-# Optimize GitHub Actions
+# GitHub Actions
 
-Before editing a workflow, identify its event matrix, required checks, permissions, runner requirements, and any downstream workflow or release dependency. Preserve the coverage the repository relies on while removing work that does not contribute to that coverage.
+Map the relevant events, required checks, runner needs, permissions and downstream
+consumers. For a review, identify concrete risks or waste. For edits, preserve
+required coverage and release behavior while addressing the requested change.
 
-Avoid duplicate push and pull-request runs for the same change. Cancel superseded validation when it is safe, combine short jobs when isolation is unnecessary, and retain artifacts only as long as their consumer needs them. Use platform-specific runners only for coverage that requires that platform, and gate expensive jobs by relevant paths, schedules, releases, or manual dispatch where this preserves required validation.
+Consider overlapping push and PR runs, superseded jobs, path filters, platform
+coverage, job isolation and artifact consumers where they affect the goal.
+Cancel work only when safe. Never run untrusted PR code on a self-hosted runner.
+Limit credentials to the steps that use them and preserve write gates unless
+a policy change is explicitly authorized.
 
-Never execute untrusted pull-request code on a self-hosted runner. Keep permissions and credentials scoped to the steps that need them, and preserve existing write gates unless the user explicitly requests a security or release-policy change.
-
-Validate both workflow syntax and event behavior. Exercise important conditions or inspect the parsed workflow rather than relying only on text matching. Report the coverage retained, runner work removed or gated, checks run, and any event that still requires manual verification.
+Validate syntax and exercise or inspect the parsed event conditions, including
+events that must skip writes. Correct discrepancies and check again. Report
+coverage, any runner savings, evidence and conditions still awaiting a live run.
