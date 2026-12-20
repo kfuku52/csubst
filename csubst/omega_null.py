@@ -241,7 +241,7 @@ def add_fixed_pvalues(cb, ON_tensor, OS_tensor, g):
         for start in range(0, budget, 128):
             counts = []
             for channel, tensor in [('N', ON_tensor), ('S', OS_tensor)]:
-                local = dict(draw_g, random_seed=randomness.derive_seed(seed, sub, channel, start), _random_stream_counters={})
+                local: dict[str, object] = dict(draw_g, random_seed=randomness.derive_seed(seed, sub, channel, start), _random_stream_counters={})
                 col = 'OC'+channel+sub
                 counts.append(omega._get_mode_permutation_count_matrix(
                     ids, tensor, sub, channel, 128, local,
