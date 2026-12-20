@@ -78,6 +78,8 @@ class Tree:
 
     def events(self, states):
         parents = states[self.parents]
+        # -1 denotes the root's missing incoming edge, not a tip index.
+        parents[0] = states[0]
         change = self.aa[states] != self.aa[parents]
         return change, (~change) & (states != parents)
 
