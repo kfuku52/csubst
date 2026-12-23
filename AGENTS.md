@@ -1,4 +1,4 @@
-<!-- BEGIN KF AGENT POLICY: source=https://github.com/kfuku52/kf-agent-policy; version=14; sha256=797b50c1d11bb656731d0e3ea2f4d5f47d56bd715badc5aabe89fe00d8f36369 -->
+<!-- BEGIN KF AGENT POLICY: source=https://github.com/kfuku52/kf-agent-policy; version=15; sha256=5b1ab97e403fd5da6de89933816e78c124a0d6d6cfc52d395f8639cf4d33824d -->
 # Common agent policy
 
 Repository-specific instructions refine or override these defaults.
@@ -25,6 +25,14 @@ without asking for approval of intermediate steps.
   with no authorized way forward.
 - Finish by checking each deliverable and reviewing the diff. Report results,
   evidence and any unmet criteria, including skipped checks and blockers.
+
+## Document editing
+
+In Word and similar editors, use the application's default user name for new
+tracked changes and comments, with configured initials as-is where supported,
+unless explicitly directed otherwise. Never guess missing values or use the
+assistant's name as a fallback. Preserve attribution for the original creator
+and existing reviewers. Verify attribution in the saved document.
 
 ## Repository constraints
 
