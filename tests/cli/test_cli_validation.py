@@ -185,10 +185,19 @@ def test_empirical_n_site_rates_help_and_choices():
     proc, _ = _run_cli('search', '--help')
     assert proc.returncode == 0
     assert '--urn_n_site_rates n|ns' in proc.stdout
+    assert '--urn_estimator independent|pooled' in proc.stdout
+    assert 'independently (default)' in ' '.join(proc.stdout.split())
     assert 'nonsynonymous mass alone' in ' '.join(proc.stdout.split())
     proc, error = _run_cli('search', '--urn_n_site_rates', 's')
     assert proc.returncode == 2
     assert '--urn_n_site_rates' in error and 'invalid choice' in error
+    proc, error = _run_cli('search', '--urn_estimator', 'other')
+    assert proc.returncode == 2
+    assert '--urn_estimator' in error and 'invalid choice' in error
+    proc, error = _run_cli('search', '--expectation_method', 'urn', '--urn_estimator', 'independent',
+                           '--urn_n_site_rates', 'n')
+    assert proc.returncode == 2
+    assert '--urn_estimator independent cannot be combined with --urn_n_site_rates' in error
 
 
 @pytest.mark.parametrize('method_args', [[], ['--expectation_method', 'codon_model']])

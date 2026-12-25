@@ -461,7 +461,12 @@ def test_empirical_urn_stream_retains_learning_totals_and_observed_counts(tmp_pa
         assert isinstance(a, ProjectedSubstitutionTensor)
         assert isinstance(a, PairwiseSubstitutionSummary) == (arity == 2)
         assert set(a.pairwise if arity == 2 else a.projections) == set(stats)
-        for saved, reduced in zip(empirical_urn._event_totals(a, routes), empirical_urn._event_totals(b, routes)):
+        syn_routes = kind == 'S' and mode == 'empirical_all'
+        if syn_routes:
+            assert a.event_totals.shape == (len(ids), *a.shape[2:])
+            assert not a.event_totals.flags.writeable
+        for saved, reduced in zip(empirical_urn._event_totals(a, routes, syn_routes=syn_routes),
+                                  empirical_urn._event_totals(b, routes, syn_routes=syn_routes)):
             np.testing.assert_allclose(saved, reduced, atol=1e-14)
         np.testing.assert_array_equal(a.eligible, b.eligible)
         pd.testing.assert_frame_equal(substitution.get_cb(pairs, a, streamed, 'OC' + kind, stats),
@@ -812,6 +817,18 @@ def test_n_site_rate_mode_invalidates_empirical_fit_and_diagnostics(tmp_path, mo
              output_stats=['any2spe'])
     endpoint_io.prepare(g)
     before = g['_endpoint_input_fingerprint']
+    if mode == 'empirical_all':
+        g.update(urn_estimator='independent', _empirical_urn_fit=object(), _empirical_urn_s_uniform_weight=.3)
+        endpoint_io.prepare(g)
+        assert g['_endpoint_input_fingerprint'] == before
+        assert '_empirical_urn_fit' in g
+        g['urn_estimator'] = 'pooled'
+        endpoint_io.prepare(g)
+        assert g['_endpoint_input_fingerprint'] != before
+        assert not any(key.startswith('_empirical_urn_') for key in g)
+        assert g['_endpoint_tensors']['S'].event_totals.ndim == 3
+        before = g['_endpoint_input_fingerprint']
+        del g['urn_estimator']
     g.update(urn_n_site_rates='n', _empirical_urn_fit=object(),
              _empirical_urn_uniform_weight=.5, _empirical_urn_folds=[1])
     endpoint_io.prepare(g)

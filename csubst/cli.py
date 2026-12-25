@@ -507,11 +507,15 @@ def _add_search_subcommand_args(parser, show_advanced=False):
                              'integer draw sizes in randomization for --calc_omegaC_pvalue. '
                              '"round" reproduces legacy behavior; "stochastic" applies per-iteration '
                              'stochastic rounding; "floor"/"ceil" provide deterministic lower/upper bounds.')
+    parser.add_argument('--urn_estimator', metavar='independent|pooled', choices=['independent', 'pooled'],
+                        default=argparse.SUPPRESS,
+                        help='For the empirical_all urn (including eligible auto), fit N and S site and route '
+                             'rates independently (default), or use the earlier pooled estimator. '
+                             'Omit both estimator options to allow auto to fall back to each.')
     parser.add_argument('--urn_n_site_rates', metavar='n|ns', choices=['n', 'ns'], default=argparse.SUPPRESS,
-                        help='For N allocation, fit to nonsynonymous mass alone (n, default) or reuse the previous '
-                             'N+S profile (ns) on the same training branches. Route exposure and S weights '
-                             'always use N+S. Either explicit value requires --expectation_method urn with '
-                             'empirical_all or empirical. Omit this option to allow --asrv auto to fall back to each.')
+                        help='Select the pooled estimator for empirical_all or set the N allocation profile for '
+                             'held-out empirical pairs. Use nonsynonymous mass alone (n, 1.19.16) or N+S '
+                             '(ns, 1.19.15). Incompatible with --urn_estimator independent.')
     parser.add_argument('--asrv', metavar='auto|empirical_all|empirical|no|pool|sn|each|file|file_each', default='auto', type=str,
                         choices=['auto', 'empirical_all', 'empirical', 'no', 'pool', 'sn', 'each', 'file', 'file_each'],
                         help='default=%(default)s: Select site weighting for urn expectations. '

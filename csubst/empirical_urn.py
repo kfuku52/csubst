@@ -110,18 +110,27 @@ def _fit_site_rates(counts, eligible, site_counts, support, lengths):
     return (1. - weight) * (per_site / per_site.mean()) + weight, weight
 
 
-def _event_totals(tensor, routes):
+def _event_totals(tensor, routes, *, syn_routes=False):
     """Reduce one sparse branch at a time, without a dense event tensor."""
     if getattr(tensor, 'event_totals', None) is not None:
-        return tensor.branch_site, tensor.event_totals
+        totals = tensor.event_totals
+        if syn_routes and totals.ndim != 4:
+            raise ValueError('Independent urn requires source-resolved synonymous totals. Rebuild the endpoints.')
+        if not syn_routes and totals.ndim == 4:
+            totals = totals.sum(axis=2)
+        return tensor.branch_site, totals
     nb, ns, ng, na, nd = tensor.shape
     site = np.zeros((nb, ns))
     shape = (na, nd) if routes else (ng, nd)
+    if syn_routes:
+        shape = (ng, na, nd)
     totals = np.zeros((nb, *shape))
     for b, s, group, source, dest, weight in tensor.iter_branch_coordinates():
         site[b] = np.bincount(s, weights=weight, minlength=ns)
         first = source if routes else group
-        totals[b] = np.bincount(first * nd + dest, weights=weight, minlength=tensor.num_state_to * shape[0]).reshape(shape)
+        if syn_routes:
+            first = group * na + source
+        totals[b] = np.bincount(first * nd + dest, weights=weight, minlength=totals[b].size).reshape(shape)
     return site, totals
 
 
@@ -240,13 +249,15 @@ class _BranchData:
     aa_parent: np.ndarray
     aa_rows: np.ndarray
     effort: np.ndarray
-    ns_counts: np.ndarray
+    ns_counts: np.ndarray | None
     route_totals: np.ndarray
     syn_totals: np.ndarray
     regions: list | None = None
     _: KW_ONLY
     n_counts: np.ndarray | None = None
+    s_counts: np.ndarray | None = None
     lengths: np.ndarray | None = None
+    fit_key: tuple = ()
 
     def __post_init__(self):
         if self.lengths is None:
@@ -257,8 +268,15 @@ class _BranchData:
         return 'n' if self.n_counts is not None else 'ns'
 
 
+def _fit_key(g):
+    return (asrv.urn_estimator(g), asrv.urn_n_site_rates(g), g.get('urn_n_regions'),
+            g.get('omega_pvalue_rounding', 'stochastic'), g.get('urn_wallenius_expectation', 'auto'))
+
+
 def _branch_data(g, nonsyn, syn):
-    n_site_rates = asrv.urn_n_site_rates(g)
+    key = _fit_key(g)
+    estimator, n_site_rates, *_ = key
+    independent = estimator == 'independent'
     eligible = np.asarray(nonsyn.eligible, dtype=bool)
     nodes = tuple(g['tree'].traverse())
     parents = np.zeros(len(nodes), dtype=int)
@@ -269,10 +287,11 @@ def _branch_data(g, nonsyn, syn):
             parents[i] = int(ete.get_prop(node.up, 'numerical_label'))
             in_scope[i] = not ete.is_root(node.up)
     n_sites, route_totals = _event_totals(nonsyn, routes=True)
-    s_sites, syn_totals = _event_totals(syn, routes=False)
-    ns_counts = n_sites + s_sites
+    s_sites, syn_totals = _event_totals(syn, routes=False, syn_routes=independent)
+    ns_counts = None if independent else n_sites + s_sites
     lengths = eligible.sum(axis=1)
-    effort = np.divide(ns_counts.sum(axis=1), lengths, out=np.zeros(len(eligible)), where=lengths > 0)
+    mass = n_sites if independent else ns_counts
+    effort = np.divide(mass.sum(axis=1), lengths, out=np.zeros(len(eligible)), where=lengths > 0)
     groups = [np.asarray(g['synonymous_indices'][a], dtype=int) for a in g['amino_acid_orders']]
     state = g['state_cdn']
     aa_membership = np.zeros((state.shape[2], len(groups)))
@@ -287,7 +306,8 @@ def _branch_data(g, nonsyn, syn):
     return _BranchData(parents, in_scope, groups, eligible, aa_parent, aa_rows, effort,
                        ns_counts, route_totals, syn_totals,
                        regions=_regional_n_counts(g, n_sites) if g.get('urn_n_regions') else None,
-                       n_counts=n_sites if n_site_rates == 'n' else None, lengths=lengths)
+                       n_counts=n_sites if n_site_rates == 'n' else None, s_counts=s_sites if independent else None,
+                       lengths=lengths, fit_key=key)
 
 
 @dataclass
@@ -300,24 +320,27 @@ class _Rates:
     uniform: float
     s_draw_totals: np.ndarray | None = None
     cache: _InclusionCache | None = None
+    s_routes: list[np.ndarray] | None = None
+    s_uniform: float | None = None
 
 
-def _parent_exposure(data, train, ns_rate, eligible):
+def _parent_exposure(data, train, site_rate, eligible):
     # Retain the site reduction within each branch and reduce across all
     # branches only once. Bound the advanced-indexing copy to about 16 MiB.
     rows = data.aa_rows[train]
     step = max(1, (16 * 1024**2) // max(1, data.aa_parent[0].nbytes))
     if len(rows) <= step:
-        return np.einsum('b,bs,bsa->a', data.effort[train], ns_rate * eligible,
+        return np.einsum('b,bs,bsa->a', data.effort[train], site_rate * eligible,
                          data.aa_parent[rows], optimize=True)
     exposure = np.empty((len(train), data.aa_parent.shape[2]))
     for start in range(0, len(rows), step):
         sl = slice(start, start + step)
-        np.einsum('bsa,bs->ba', data.aa_parent[rows[sl]], ns_rate * eligible[sl], out=exposure[sl])
+        np.einsum('bsa,bs->ba', data.aa_parent[rows[sl]], site_rate * eligible[sl], out=exposure[sl])
     return data.effort[train] @ exposure
 
 
 def _fit(data, train):
+    """Historical N+S route exposure for pooled and held-out estimators."""
     mass = data.ns_counts[train]
     eligible = data.eligible[train]
     lengths = data.lengths[train]
@@ -340,6 +363,43 @@ def _fit(data, train):
     return _Rates(n_rate, s_rate / s_rate.mean(), routes, count, exposure, float(uniform))
 
 
+def _codon_opportunity(state, data, train, site_rate):
+    # First reduce sites to codon exposures, without materializing a copy of
+    # the branch-by-site-by-codon state tensor for all training branches.
+    codon_exposure = np.empty((len(train), state.shape[2]))
+    for i, b in enumerate(train):
+        codon_exposure[i] = (site_rate * data.eligible[b]) @ state[data.parents[b]]
+    return codon_exposure
+
+
+def _fit_independent(state, data, train):
+    """Fit each channel once, using its own events for site rates and effort."""
+    eligible = data.eligible[train]
+    n_rate, n_uniform = fit_site_rates(data.n_counts[train], eligible)
+    s_rate, s_uniform = fit_site_rates(data.s_counts[train], eligible)
+    exposure = _parent_exposure(data, train, n_rate, eligible)
+    count = data.route_totals[train].sum(axis=0)
+    routes = _route_rates(count, exposure)
+
+    # Reduce sites before training codon routes. The prior pools destinations
+    # within a family, but the branch total is shared across all families.
+    opportunity = _codon_opportunity(state, data, train, s_rate)
+    observed = data.syn_totals[train]
+    total = observed.sum(axis=(1, 2, 3))
+    s_exposure = (total / data.lengths[train]) @ opportunity
+    s_count = observed.sum(axis=0)
+    s_routes = []
+    draws = np.zeros(data.syn_totals.shape[:3])
+    for i, group in enumerate(data.groups):
+        size = len(group)
+        route = _route_rates(s_count[i, :size, :size], s_exposure[group])
+        s_routes.append(route)
+        draws[train, i, :size] = opportunity[:, group] @ route
+    draws[train] = _allocate_branch_totals(draws[train], total, 'S')
+    return _Rates(n_rate, s_rate, routes, count, exposure, float(n_uniform),
+                  s_draw_totals=draws, s_routes=s_routes, s_uniform=float(s_uniform))
+
+
 def _pool_s_destinations(state, data, train, site_rate):
     """Allocate each branch's observed S total using pooled counts per opportunity."""
     observed = data.syn_totals[train]
@@ -347,11 +407,7 @@ def _pool_s_destinations(state, data, train, site_rate):
     draws = np.zeros_like(data.syn_totals)
     if not total.any():
         return draws
-    # First reduce sites to codon exposures, without materializing a copy of
-    # the branch-by-site-by-codon state tensor for all training branches.
-    codon_exposure = np.empty((len(train), state.shape[2]))
-    for i, b in enumerate(train):
-        codon_exposure[i] = (site_rate * data.eligible[b]) @ state[data.parents[b]]
+    codon_exposure = _codon_opportunity(state, data, train, site_rate)
     opportunity = np.zeros_like(observed)
     for i, group in enumerate(data.groups):
         if len(group) > 1:
@@ -370,15 +426,20 @@ def fit_all_branches(g, nonsyn, syn):
     data = _branch_data(g, nonsyn, syn)
     train = np.flatnonzero(data.in_scope & (data.lengths > 0))
     g['_asrv_training_ids'] = train
-    rates = _fit(data, train) if train.size else None
-    if rates is not None:
-        rates.s_draw_totals = _pool_s_destinations(g['state_cdn'], data, train, rates.s_rate)
+    rates = None
+    if train.size:
+        if data.s_counts is not None:
+            rates = _fit_independent(g['state_cdn'], data, train)
+        else:
+            rates = _fit(data, train)
+            rates.s_draw_totals = _pool_s_destinations(g['state_cdn'], data, train, rates.s_rate)
         if g.get('search_strategy') == 'site_index' and data.regions is None:
             destinations = rates.routes.shape[1] + sum(len(group) for group in data.groups if len(group) > 1)
             cache = _InclusionCache(len(rates.s_rate), destinations)
             if cache.limit:
                 rates.cache = cache
     g['_empirical_urn_uniform_weight'] = rates.uniform if rates is not None else None
+    g['_empirical_urn_s_uniform_weight'] = rates.s_uniform if rates is not None else None
     return data, rates
 
 
@@ -414,7 +475,8 @@ def _score(g, combos, select, data, rates, stats, out):
             continue
         # Gather whole site vectors rather than indexing each scalar separately.
         parent = by_codon[parent_ids, group].transpose(0, 2, 1)
-        s_weights = (parent @ (1. - np.eye(len(group)))) * s_rate[:, :, None]
+        routes = rates.s_routes[i] if rates.s_routes is not None else (1. - np.eye(len(group)))
+        s_weights = (parent @ routes) * s_rate[:, :, None]
         _add_group_overlaps(s_counts, local, s_weights, s_draws[ids, i, :len(group)], g,
                             rates.cache, ids, i)
     for kind, values in (('N', n_counts), ('S', s_counts)):
@@ -423,20 +485,20 @@ def _score(g, combos, select, data, rates, stats, out):
 
 
 def expected_counts(g, pairs, nonsyn, syn, stats):
-    """Estimate EC with one pooled fit, or the original held-out pair folds."""
+    """Estimate EC with one all-branch fit, or the original held-out pair folds."""
     combos = pairs  # Keep the original pairs= keyword for pairwise callers.
     stats = tuple(stats)
-    pooled = g.get('asrv') == 'empirical_all'
-    if combos.ndim != 2 or combos.shape[1] < 2 or (not pooled and combos.shape[1] != 2):
+    all_branches = g.get('asrv') == 'empirical_all'
+    if combos.ndim != 2 or combos.shape[1] < 2 or (not all_branches and combos.shape[1] != 2):
         raise ValueError('Empirical urn expects branch combinations (pairs only for cross-fitting).')
     if not set(stats).issubset(SUPPORTED_STATS):
         raise ValueError('Empirical urn expects destination-based statistics.')
     out = {'EC' + kind + stat: np.full(len(combos), np.nan) for kind in ('N', 'S') for stat in stats}
     if not len(combos):
         return out
-    if pooled:
+    if all_branches:
         prepared = g.get('_empirical_urn_fit')
-        if prepared is not None and prepared[0].n_site_rates != asrv.urn_n_site_rates(g):
+        if prepared is not None and prepared[0].fit_key != _fit_key(g):
             prepared = g['_empirical_urn_fit'] = fit_all_branches(g, nonsyn, syn)
         data, rates = prepared if prepared is not None else fit_all_branches(g, nonsyn, syn)
         select = data.in_scope[combos].all(axis=1)

@@ -5,7 +5,7 @@ totals, ancestral-state estimates, filtering and recoding can all depend on
 the same alignment. Conditional randomization under those fitted quantities
 does not establish false-positive control for the entire analysis.
 
-The ordinary search expectation is `codon_model`. A fixed amino-acid
+Search defaults to `--expectation_method codon_model`. A fixed amino-acid
 grouping tests convergence to that group. Consult the effective `asrv`
 and the urn settings in `csubst_urn_provenance.json` for every urn run.
 
@@ -13,7 +13,7 @@ and the urn settings in `csubst_urn_provenance.json` for every urn run.
 
 With `--expectation_method urn`, the default `--asrv auto` selects
 `empirical_all` for joint codon expectations under the Wallenius urn with
-`any2spe`, `any2any`, or `any2dif` output. This fits one shared profile to
+`any2spe`, `any2any`, or `any2dif` output. This fits site and route rates on
 all eligible branches, **including the evaluated branches**, for K=2 and
 higher arities. The root and its immediate children do not contribute to
 training or receive expected counts. Adding a higher arity or selecting a
@@ -22,45 +22,46 @@ foreground does not change the training population.
 The optional pairwise mode `--asrv empirical` assigns each branch to one
 of four folds by its ID modulo four. A pair uses only branches outside
 its members' folds. Under `auto`, source-specific statistics, marginal
-ASR, recoding, other urn laws, count P values, long-tail calibration and
-custom site-weight settings select `each`. Explicitly requesting an
-incompatible empirical mode raises an error.
+ASR, recoding, other urn laws, count P values, long-tail calibration,
+`--asrv_report yes` and custom site-weight settings select `each`. Explicitly
+requesting an incompatible empirical mode raises an error.
 
-In both empirical modes, `--urn_n_site_rates` selects the site profile
-used to allocate nonsynonymous (N) mass across sites and destinations.
+### Independent N and S fits
 
-- `n` (default since 1.19.16) fits this profile from N endpoint mass alone.
-- `ns` reuses the combined N+S profile, reproducing the 1.19.15 estimator
-  without a second fit.
+Starting with version 1.19.17, `--urn_estimator independent` is the
+default for `empirical_all`.
+Nonsynonymous (N) and synonymous (S) events share the fitted codon
+posteriors and eligibility masks. Given those inputs, each channel uses
+only its own observed masses for the following calculations.
 
-Explicitly requesting either `n` or `ns` requires `--expectation_method urn`
-with `empirical_all` (including compatible `auto`) or `empirical`. Both
-values raise an error with `codon_model`, a nonempirical mode such as
-`--asrv each`, or an `auto` run that would fall back to `each` (for
-example, `--urn_model fisher`). Omit the option to keep automatic fallback.
+1. Fit a site rate `r[j]` from the mean event mass over training branches
+   eligible at site `j`. Normalize the profile to mean one and mix it with
+   a uniform profile. Choose the mixture weight by leave-one-branch-out
+   log scoring, separately for N and S. Sites without training support
+   receive the mean supported rate. A channel with no events or only one
+   training branch uses uniform rates.
+2. For branch `b`, divide its observed total `T[b]` by its number of
+   eligible sites `L[b]`. For source state `a`, the parental opportunity is
+   `E[a] = sum_b (T[b] / L[b]) sum_j r[j] P[b,j,a]`, summing only over
+   eligible sites on training branches with `L[b] > 0`. Here `P` is the
+   parent state probability.
+3. Fit routes from the training counts `C[a,d]` of changes from `a` to
+   destination `d`. Use one amino-acid matrix for N and a separate codon
+   matrix within each synonymous family for S. Within each matrix, the
+   destination rate is `q[d] = sum_a C[a,d] / sum_(a != d) E[a]`, or zero
+   without opportunity. The 0.5-count prior gives the off-diagonal rate
+   `R[a,d] = (C[a,d] + 0.5) q[d] / (E[a] q[d] + 0.5)`. Set the diagonal
+   to zero. This is a single fit with no further correction or route
+   cross-validation.
+4. At eligible sites, use weights `r[j] sum_a P[b,j,a] R[a,d]`. All other
+   weights are zero. Sum weights over sites for each destination and
+   allocate the branch's observed total in proportion to these sums.
+   For S the allocation spans **all synonymous families together**.
+   A zero total gives zero draws.
 
-Each profile uses the same eligible training branches and masks. In
-`empirical`, both fits exclude the pair's folds. Each site mean uses
-only branches eligible at that site. The mixture with uniform weights
-is chosen separately for each profile by leave-one-training-branch-out
-log scoring. Sites without training support receive the mean supported
-rate. A profile with no training mass or only one branch is uniform.
-
-In both settings, branch effort and parental amino-acid exposure for the
-route fit still use N+S. Empirical parent-to-destination rates retain the
-0.5-count destination-pooled prior. N allocation combines these rates
-with the selected site profile and parental probabilities. Synonymous (S)
-weights retain the N+S site means with a 0.5-count per-site prior and
-parental codon compatibility. Switching this option leaves ECS unchanged.
-
-In `empirical_all`, **each branch keeps its own observed N and S totals**.
-These totals are sums of joint endpoint posterior probabilities and can be
-fractional. For N, sum the site weights for each destination amino acid on
-the branch. Allocate the branch's observed N total in proportion to these
-sums across destinations. A branch with zero observed N mass receives zero
-N draws. Thus ECN asks how much overlap is expected given the amount of
-amino-acid change on each branch. Constraints that relax at the same sites
-on several branches can still change where the observed events occur.
+Both totals can be fractional because they sum joint endpoint posterior
+probabilities. Conditioning on each branch's observed amount of change
+still allows shared constraints to affect where events occur.
 
 For a prespecified domain, `--urn_n_regions 1-100,201-300` fits the
 `empirical_all` N expectation conditional on each branch's observed N mass
@@ -72,19 +73,42 @@ then overlap expectations are summed across regions. S retains its whole-branch
 fit. Choosing intervals after inspecting the hits changes the interpretation.
 The default pools the whole sequence. See the [regional simulation panel](../reports/branch_search_review/README.md).
 
-For S, the branch total includes all synonymous families. Destination rates
-are fully pooled across eligible branches. For a branch `b` and destination
-codon `d`, the opportunity
-`U[b,d]` sums the S site weights times the parental probability of another
-synonymous codon at eligible sites. If `S[b]` is the branch's observed S mass
-and `L[b]` its number of eligible sites, the rate for `d` is its observed
-tree-wide mass divided by `sum_b [(S[b] / L[b]) * U[b,d]]`. Allocate `S[b]`
-in proportion to `U[b,d]` times these rates. A destination with no training
-mass receives zero draws. This fit is reused at each arity. The pairwise
-cross-fitted `empirical` mode uses observed branch-by-destination S masses
-and predicts N totals from branch N+S mass and amino-acid opportunities.
-It scales the predicted N mass to the observed N mass across training branches.
+### Reproducing earlier estimates
+
+| Option for `empirical_all` | Estimator | N allocation profile |
+| --- | --- | --- |
+| Neither option, or `--urn_estimator independent` | Independent, 1.19.17 onward | N |
+| `--urn_n_site_rates n` or `--urn_estimator pooled` | Pooled, 1.19.16 | N |
+| `--urn_n_site_rates ns` | Pooled, 1.19.15 | N+S |
+
+An explicit `--urn_n_site_rates` selects the pooled fit even when its
+value is `n`. Either value can accompany `--urn_estimator pooled` and
+conflicts with `--urn_estimator independent`. The estimator selector
+requires `empirical_all` or compatible `auto`. Both options require
+`--expectation_method urn` and reject fallback to `each`. Omit both
+options and `--urn_n_regions` to allow automatic fallback.
+
+The pooled fit uses N+S for N branch effort and route exposure, with the
+same 0.5-count route prior. It fits the selected N allocation profile by
+leave-one-branch-out scoring. S uses N+S site means scaled by the training
+branch count with a 0.5-count per-site prior. Switching between `n` and
+`ns` leaves ECS unchanged. For each destination codon `d`, sum the S site
+weights times the parental probability of another synonymous codon over
+eligible sites to obtain `U[b,d]`. Divide the count for `d` across eligible
+training branches by `sum_b (S[b] / L[b]) U[b,d]` to obtain its rate.
+Allocate each branch's observed S total across destinations in proportion
+to `U[b,d]` times these rates.
+
+The held-out `--asrv empirical` pair model keeps its historical
+`--urn_n_site_rates n` default and also accepts `ns`. It excludes the pair's
+folds when fitting the profiles, uses observed branch-by-destination S
+masses and predicts N totals from branch N+S mass and amino-acid
+opportunities. It scales these predictions by the observed training N mass
+divided by `sum_(a,d) E[a] R[a,d]`, using N+S route exposure even for `n`.
+The scale factor is zero if the denominator is zero.
 [PEPC accuracy and timing comparison](../reports/omega_low_count_20261116/PEPC_FULL_POOLING.md)
+
+### Overlaps and provenance
 
 For each site and destination, the K-way overlap is the product of the K
 branches’ Wallenius inclusion probabilities.
@@ -95,12 +119,13 @@ branches for a pair's held-out folds, the corresponding expected counts
 are unavailable. The ASR conditions on the entire alignment and the fitted
 codon model. Folds affect the learning of urn weights and N totals.
 Provenance records the training scope and eligible branch IDs.
-In `csubst_urn_provenance.json`, `empirical_urn.n_site_rates` identifies
-the allocation profile. Its fitted `uniform_weight` is recorded once for
-`empirical_all` or in each entry of `folds` for `empirical`.
-`route_exposure_site_rates` and `s_site_rates` identify the combined
-mass used by the other estimators. Historical comparisons below predate
-the N-only default.
+In `csubst_urn_provenance.json`, `empirical_urn.estimator` identifies the
+effective fit. `n_site_rates`, `route_exposure_site_rates` and `s_site_rates`
+record the N allocation, N exposure and S profiles. `uniform_weight`
+records the N mixture once for `empirical_all` or per entry of `folds`
+for `empirical`. The independent fit also records `s_uniform_weight`,
+`s_route_exposure_site_rates` and `s_route_scope`. The historical comparisons
+below predate the independent default.
 Including evaluated branches can absorb some of their signal into the
 expected counts; see the [PEPC all-branch comparison](../reports/omega_low_count_20261116/PEPC_ALL_BRANCH_URN.md).
 [PEPC estimator study](../reports/omega_low_count_20261116/URN_ECN_BIAS.md)
@@ -139,8 +164,9 @@ training sets and per-site alpha. See [structure weighting](STRUCTURE_WEIGHTING.
 not a claim of independence or proof of calibration. A site-rate file fitted
 to the tested alignment is also data-dependent.
 
-With joint endpoint posteriors, each S or N urn uses the eligible branch-sites
-of its corresponding substitution tensor. Fully ambiguous tips with no
+With joint endpoint posteriors, `empirical_all` and `empirical` use the N
+eligibility mask for both channels. Other urns use the eligible branch-sites
+of the corresponding S or N substitution tensor. Fully ambiguous tips with no
 observation likelihood information cannot receive urn weight on their terminal
 branches. Event thresholds change the retained mass and branch totals.
 

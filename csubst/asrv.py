@@ -36,11 +36,34 @@ def urn_n_site_rates(g):
     return mode
 
 
-def _reject_explicit_n_site_rates(g, reason=''):
-    rates = g.get('urn_n_site_rates')
-    if rates is None or (rates == 'n' and g.get('_urn_n_site_rates_defaulted')):
+def _explicit_n_site_rates(g):
+    return 'urn_n_site_rates' in g and not (
+        g.get('_urn_n_site_rates_defaulted') and urn_n_site_rates(g) == 'n')
+
+
+def urn_estimator(g):
+    """Resolve omitted selectors even for direct callers and reused benchmark configs."""
+    legacy = _explicit_n_site_rates(g)
+    if 'urn_estimator' not in g:
+        return 'pooled' if legacy or g.get('asrv') == 'empirical' else 'independent'
+    estimator = str(g['urn_estimator']).strip().lower()
+    if estimator not in ('independent', 'pooled'):
+        raise ValueError('--urn_estimator must be independent or pooled.')
+    if g.get('asrv', 'auto') not in ('auto', 'empirical_all'):
+        raise ValueError('--urn_estimator requires the empirical_all urn.')
+    if estimator == 'independent' and legacy:
+        raise ValueError('--urn_estimator independent cannot be combined with --urn_n_site_rates.')
+    return estimator
+
+
+def _reject_explicit_urn_options(g, reason=''):
+    if 'urn_estimator' in g:
+        message = '--urn_estimator requires --expectation_method urn with empirical_all.'
+    elif _explicit_n_site_rates(g):
+        message = (f"--urn_n_site_rates {g['urn_n_site_rates']} requires --expectation_method urn "
+                   "with empirical_all or empirical.")
+    else:
         return
-    message = f'--urn_n_site_rates {rates} requires --expectation_method urn with empirical_all or empirical.'
     raise ValueError(message + (' ' + reason if reason else ''))
 
 
@@ -48,12 +71,14 @@ def validate_options(g):
     g['asrv_training_branches'] = parse_training_branches(g.get('asrv_training_branches', 'all'))
     if 'urn_n_site_rates' in g:
         g['urn_n_site_rates'] = urn_n_site_rates(g)
-        if g.get('expectation_method') != 'urn' or g.get('asrv', 'auto') not in ('auto', *EMPIRICAL_MODES):
-            _reject_explicit_n_site_rates(g)
     elif g.get('expectation_method') == 'urn':
         # Benchmark configurations copy and revalidate the resolved defaults.
         g['urn_n_site_rates'] = 'n'
         g['_urn_n_site_rates_defaulted'] = True
+    if g.get('expectation_method') != 'urn' or g.get('asrv', 'auto') not in ('auto', *EMPIRICAL_MODES):
+        _reject_explicit_urn_options(g)
+    if 'urn_estimator' in g:
+        g['urn_estimator'] = urn_estimator(g)
     if g.get('urn_n_regions'):
         if g.get('expectation_method') != 'urn' or g.get('asrv') not in ('empirical_all', 'auto'):
             raise ValueError('--urn_n_regions requires the empirical_all urn.')
@@ -96,10 +121,10 @@ def validate_options(g):
 def effective_mode(g):
     requested = g.get('asrv', 'each')
     if requested != 'auto' and requested not in EMPIRICAL_MODES:
-        _reject_explicit_n_site_rates(g)
+        _reject_explicit_urn_options(g)
         return requested
     if g.get('expectation_method', 'codon_model') != 'urn':
-        _reject_explicit_n_site_rates(g)
+        _reject_explicit_urn_options(g)
         if requested in EMPIRICAL_MODES:
             raise ValueError('--asrv {} requires --expectation_method urn.'.format(requested))
         return 'each'
@@ -122,9 +147,10 @@ def effective_mode(g):
             or g.get('asrv_dirichlet_alpha', 1.) != 1.):
         reasons.append('its own training and site-weight regularization')
     if not reasons:
+        urn_estimator(g)
         return 'empirical' if requested == 'empirical' else 'empirical_all'
     message = 'Empirical urn requires ' + '; '.join(reasons) + '.'
-    _reject_explicit_n_site_rates(g, message)
+    _reject_explicit_urn_options(g, message)
     if requested in EMPIRICAL_MODES or g.get('urn_n_regions'):
         raise ValueError(message + ' Use --asrv each for the legacy urn.')
     print('Automatic ASRV resolved to each. ' + message, flush=True)
@@ -305,24 +331,38 @@ def write_provenance(g, path):
     if g.get('asrv') in EMPIRICAL_MODES:
         from csubst import empirical_urn
         cross_fit = g['asrv'] == 'empirical'
+        estimator = urn_estimator(g)
+        independent = estimator == 'independent'
+        if cross_fit:
+            n_draws = 'pooled_branch_n_plus_s'
+            s_draws = 'observed_destination_mass'
+        elif independent:
+            n_draws = 'observed_branch_n_with_n_route_rates'
+            s_draws = 'observed_branch_s_with_s_route_rates'
+        else:
+            n_draws = 'observed_branch_n_with_pooled_route_rates'
+            s_draws = 'observed_branch_s_with_pooled_destination_rates'
         payload['empirical_urn'] = {
+            'estimator': estimator,
             'training_scope': 'outside_pair_folds' if cross_fit else 'all_eligible_branches',
             'branch_fold_count': empirical_urn.FOLD_COUNT if cross_fit else 0,
             'fold_assignment': 'branch_id_modulo_fold_count' if cross_fit else None,
             'site_regularization': 'leave_one_training_branch_out_log_score',
             'n_site_rates': urn_n_site_rates(g),
-            'route_exposure_site_rates': 'ns',
-            's_site_rates': 'ns',
+            'route_exposure_site_rates': 'n' if independent else 'ns',
+            's_site_rates': 's' if independent else 'ns',
             'route_prior_count': empirical_urn.ROUTE_PRIOR_COUNT,
-            'n_draw_totals': ('pooled_branch_n_plus_s' if cross_fit
-                              else ('observed_branch_region_n' if g.get('urn_n_regions')
-                                    else 'observed_branch_n_with_pooled_route_rates')),
-            's_draw_totals': ('observed_destination_mass' if cross_fit
-                              else 'observed_branch_s_with_pooled_destination_rates'),
+            'n_draw_totals': 'observed_branch_region_n' if g.get('urn_n_regions') else n_draws,
+            's_draw_totals': s_draws,
             'folds': g.get('_empirical_urn_folds', []) if cross_fit else [],
         }
         if not cross_fit:
             payload['empirical_urn']['uniform_weight'] = g.get('_empirical_urn_uniform_weight')
+        if independent:
+            payload['empirical_urn'].update(
+                s_route_exposure_site_rates='s', s_route_scope='within_synonymous_family',
+                s_uniform_weight=g.get('_empirical_urn_s_uniform_weight'),
+            )
     if g.get('asrv_posterior_draws'):
         payload['site_rate_posterior'] = {
             'draws': g['asrv_posterior_draws'],

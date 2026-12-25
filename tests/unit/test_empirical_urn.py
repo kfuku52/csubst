@@ -136,7 +136,7 @@ def test_n_only_replaces_all_branch_allocation_after_combined_fit(tmp_path, monk
     expected = empirical_urn.expected_counts(dict(g, _empirical_urn_fit=reference), combos, nonsyn, syn, stats)
 
     # Changing the mode must also invalidate profiles cached by the previous fit.
-    del g['urn_n_site_rates']
+    g['urn_n_site_rates'] = 'n'
     actual = empirical_urn.expected_counts(g, combos, nonsyn, syn, stats)
     current = g['_empirical_urn_fit'][1]
     np.testing.assert_array_equal(current.n_rate, n_rate)
@@ -149,6 +149,7 @@ def test_n_only_replaces_all_branch_allocation_after_combined_fit(tmp_path, monk
     path = tmp_path / 'urn.json'
     asrv.write_provenance(g, path)
     record = json.loads(path.read_text())['empirical_urn']
+    assert record['estimator'] == 'pooled'
     assert record['n_site_rates'] == 'n'
     assert record['uniform_weight'] == current.uniform == weight
     assert record['route_exposure_site_rates'] == record['s_site_rates'] == 'ns'
@@ -357,13 +358,14 @@ def test_max_k_pair_has_identical_overlap_in_sparse_and_dense_blocks():
     np.testing.assert_array_equal(score(pairs)[:len(sparse)], score(sparse))
 
 
-@pytest.mark.parametrize('mode', ['n', 'ns'])
+@pytest.mark.parametrize('mode', ['independent', 'n', 'ns'])
 def test_regional_n_preserves_s_and_accounts_for_removed_alignment_sites(mode):
     g, ids, n, s = _example()
-    g.update(asrv='empirical_all', urn_n_site_rates=mode,
-             site_index_alignment=np.array([0, 2, 5, 7]), num_input_site=9)
+    g.update(asrv='empirical_all', site_index_alignment=np.array([0, 2, 5, 7]), num_input_site=9)
+    if mode != 'independent':
+        g['urn_n_site_rates'] = mode
     pairs = np.array([[ids['A'], ids['E']]])
-    if mode == 'n':
+    if mode != 'ns':
         # With identical N profiles, regional and whole-branch conditioning coincide.
         n[ids['A'], 0, 0, 0, 1] = .1
         n[ids['A'], 1, 0, 1, 0] = .4

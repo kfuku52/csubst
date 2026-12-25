@@ -84,9 +84,12 @@ See [input, output, and rerun behavior](docs/CLI_SAFETY.md) for path resolution
 and preservation of earlier results.
 
 Search defaults to `--expectation_method codon_model`. With
-`--expectation_method urn`, the [empirical urns](docs/URN_CALIBRATION.md#default-empirical-urn)
-now fit site rates for nonsynonymous (N) allocation from N mass alone.
-Use `--urn_n_site_rates ns` to reproduce the N+S allocation used in 1.19.15.
+`--expectation_method urn`, eligible searches use the
+[empirical_all urn](docs/URN_CALIBRATION.md#default-empirical-urn) at every K.
+Its default `--urn_estimator independent` fits site and substitution rates
+separately for nonsynonymous (N) and synonymous (S) changes. To reproduce
+the earlier pooled estimators, use `--urn_n_site_rates n` for 1.19.16 or
+`--urn_n_site_rates ns` for 1.19.15.
 
 ## Usage
 

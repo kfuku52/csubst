@@ -78,6 +78,7 @@ class ModelConfig(TypedDict, total=False):
     expected_state_backend: str
     nonsyn_recode: str
     nonsyn_recode_training_alignment: str
+    urn_estimator: str
     urn_n_site_rates: str
     urn_n_regions: str
     asrv_training_branches: str
@@ -123,6 +124,7 @@ class AnalysisState(TypedDict, total=False):
     _empirical_urn_fit: tuple[Any, Any]
     _site_index_bound: Any
     _empirical_urn_uniform_weight: float | None
+    _empirical_urn_s_uniform_weight: float | None
     _empirical_urn_folds: list[dict[str, Any]]
     EN_reducer: dict[str, Any]
     ES_reducer: dict[str, Any]

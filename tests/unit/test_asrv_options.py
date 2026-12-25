@@ -9,6 +9,7 @@ def test_n_site_rate_default_preserves_codon_model_and_auto_resolution(command):
     parser = cli._build_parser()
     default = param.get_global_parameters(parser.parse_args([command]))
     assert (default['expectation_method'], default['asrv']) == ('codon_model', 'each')
+    assert 'urn_estimator' not in default
     asrv.validate_options(default)
     for options, mode in [([], 'empirical_all'), (['--asrv', 'empirical'], 'empirical'),
                           (['--asrv', 'each'], 'each'), (['--urn_model', 'fisher'], 'each')]:
@@ -17,6 +18,8 @@ def test_n_site_rate_default_preserves_codon_model_and_auto_resolution(command):
         assert (result['asrv'], result['urn_n_site_rates']) == (mode, 'n')
         asrv.validate_options(result)
         assert asrv.effective_mode(result) == mode
+        if mode in asrv.EMPIRICAL_MODES:
+            assert asrv.urn_estimator(result) == ('independent' if mode == 'empirical_all' else 'pooled')
 
 
 def test_n_site_rates_do_not_leak_into_unrelated_commands():
@@ -33,6 +36,50 @@ def test_empirical_n_site_rates(mode, rates):
     result = param.get_global_parameters(args)
     assert result['asrv'] == ('empirical_all' if mode == 'auto' else mode)
     assert result['urn_n_site_rates'] == rates
+    assert asrv.urn_estimator(result) == 'pooled'
+
+
+@pytest.mark.parametrize('extra,estimator,rates', [
+    ([], 'independent', 'n'),
+    (['--urn_estimator', 'independent'], 'independent', 'n'),
+    (['--urn_estimator', 'pooled'], 'pooled', 'n'),
+    (['--urn_estimator', 'pooled', '--urn_n_site_rates', 'ns'], 'pooled', 'ns'),
+])
+@pytest.mark.parametrize('mode', ['auto', 'empirical_all'])
+def test_estimator_across_arities_and_revalidation(extra, estimator, rates, mode):
+    args = cli._build_parser().parse_args([
+        'search', '--expectation_method', 'urn', '--asrv', mode, '--max_arity', '5',
+        '--urn_n_regions', '1-2', '--output_stat', 'any2dif', *extra,
+    ])
+    g = param.get_global_parameters(args)
+    assert g['asrv'] == 'empirical_all'
+    assert asrv.urn_estimator(g) == estimator
+    assert g['urn_n_site_rates'] == rates
+    asrv.validate_options(g)
+    assert asrv.urn_estimator(g) == estimator
+
+
+@pytest.mark.parametrize('estimator', ['independent', 'pooled'])
+@pytest.mark.parametrize('extra,reason', [
+    ([], '--expectation_method urn'),
+    (['--expectation_method', 'urn', '--asrv', 'each'], 'empirical_all'),
+    (['--expectation_method', 'urn', '--asrv', 'empirical'], 'empirical_all'),
+    (['--expectation_method', 'urn', '--urn_model', 'fisher'], 'Wallenius'),
+    (['--expectation_method', 'urn', '--output_stat', 'spe2spe'], 'any2any/any2spe/any2dif'),
+])
+def test_explicit_estimator_rejects_incompatible_runs(estimator, extra, reason):
+    args = cli._build_parser().parse_args(['search', '--urn_estimator', estimator, *extra])
+    with pytest.raises(ValueError, match='--urn_estimator .*' + reason):
+        param.get_global_parameters(args)
+
+
+@pytest.mark.parametrize('rates', ['n', 'ns'])
+def test_explicit_independent_rejects_legacy_selector(rates):
+    args = cli._build_parser().parse_args([
+        'search', '--expectation_method', 'urn', '--urn_estimator', 'independent', '--urn_n_site_rates', rates,
+    ])
+    with pytest.raises(ValueError, match='--urn_estimator independent .*--urn_n_site_rates'):
+        param.get_global_parameters(args)
 
 
 @pytest.mark.parametrize('rates', ['n', 'ns'])
@@ -75,6 +122,8 @@ def test_n_site_rates_validation_for_direct_callers():
     assert g['urn_n_site_rates'] == 'ns'
     with pytest.raises(ValueError, match='--urn_n_site_rates'):
         param.get_global_parameters(make_args(expectation_method='urn', urn_n_site_rates='s'))
+    with pytest.raises(ValueError, match='--urn_estimator'):
+        asrv.validate_options(dict(asrv='auto', expectation_method='urn', urn_estimator='other'))
 
 
 @pytest.mark.parametrize('extra, expected', [

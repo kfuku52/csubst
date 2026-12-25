@@ -161,10 +161,11 @@ In search, `zero_sub_mass` filtering uses joint mass before thresholds. Filterin
 invalidates cached tensors/projections and rebuilds them on the retained axis.
 
 `urn` consumes the observed weights through its fitted count null.
-The [empirical urns](URN_CALIBRATION.md#default-empirical-urn) use N endpoint
-mass by default for N site allocation. Selecting `--urn_n_site_rates ns`
-uses N+S for that profile. Both choices use the same joint endpoint
-probabilities and eligibility masks.
+The default [empirical_all urn](URN_CALIBRATION.md#default-empirical-urn)
+uses N endpoint mass for N site and amino-acid route rates, and S endpoint
+mass for S site and within-family codon route rates. The historical
+`--urn_n_site_rates n` and `ns` estimators use the same joint endpoint
+probabilities and eligibility masks, with pooled N+S information in the fit.
 Neither urn nor the model prediction is a complete ASR-pipeline bootstrap.
 Thresholding posterior events is data-dependent selection; the analytical
 prediction does not calibrate that selection. Scan exposure and scan P-value
@@ -253,9 +254,12 @@ the engine forms the conditional child distribution for the affected site
 before weighting it by the parent posterior.
 
 Eligible empirical urn searches retain branch-site masses and event totals
-alongside the observed projections. Both site-rate choices can also use
-the full sparse events. Search consumers needing full events or additional
-summaries include `spe2spe` outside the bounded arity-2 route, CS/CBS
+alongside the observed projections. The independent estimator sums each
+block's synonymous events by branch, family, source codon and destination
+codon, even for `any2any` alone. These totals have no site axis. All
+estimators can also use full sparse events. Search consumers needing full
+events or additional summaries include `spe2spe` outside the bounded
+arity-2 route, CS/CBS
 tables, positive `min_sub_pp`, other urns,
 P-values, long-tail calibration, epistasis, ASRV diagnostics, and restricted ASRV
 training branches. Observed and predictive events are accumulated directly

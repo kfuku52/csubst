@@ -496,9 +496,9 @@ def _build(g, structural=False):
               f'{runtime.format_byte_size(workspace_bytes)} '
               f'({len(rates):,} fitted rate(s), up to {min(num_site, block_size):,} sites per block).', flush=True)
     empirical = g.get('asrv') in asrv.EMPIRICAL_MODES
-    # The empirical urn trains synonymous destination rates even for an
-    # any2any-only report.
-    syn_observed_stats = observed_stats | {'any2spe'} if empirical else observed_stats
+    syn_routes = empirical and asrv.urn_estimator(g) == 'independent'
+    # Only the historical estimators train on destination marginals.
+    syn_observed_stats = observed_stats | {'any2spe'} if empirical and not syn_routes else observed_stats
     if ('spe2spe' in selected_stats or g.get('asrv') == 'empirical') and not pairwise:
         projected = False
     direct = projected and 'AA' not in kinds and 'spe2spe' not in selected_stats and not empirical
@@ -542,7 +542,10 @@ def _build(g, structural=False):
                 if pairwise or empirical:
                     branch_sites[kind] = np.zeros((n, num_site))
                 if empirical:
-                    urn_totals[kind] = np.zeros((n, ns, ns) if kind == 'N' else (n, ng, ns))
+                    if kind == 'N':
+                        urn_totals[kind] = np.zeros((n, ns, ns))
+                    else:
+                        urn_totals[kind] = np.zeros((n, ng, ns, ns) if syn_routes else (n, ng, ns))
                 if g.get('b', False):
                     maxima[kind] = (np.zeros((n, num_site)), np.zeros((n, num_site), dtype=np.int32),
                                     np.zeros((n, num_site), dtype=np.int32))
@@ -598,6 +601,8 @@ def _build(g, structural=False):
                         if kind in urn_totals:
                             if kind == 'N':
                                 urn_totals[kind][node] += events[:, 0].sum(axis=0, dtype=np.float64)
+                            elif syn_routes:
+                                urn_totals[kind][node] += events.sum(axis=0, dtype=np.float64)
                             else:
                                 urn_totals[kind][node] += projections['any2spe'].sum(axis=0, dtype=np.float64)
                     for stat, accumulator in obuilders[kind].items():
@@ -711,6 +716,7 @@ def _input_fingerprint(g):
         digest.update(str((key, g.get(key))).encode())
     if g.get('asrv') in asrv.EMPIRICAL_MODES:
         digest.update(b'empirical_urn_event_totals' if g['asrv'] == 'empirical' else b'all_branch_urn_event_totals')
+        digest.update(asrv.urn_estimator(g).encode())
         digest.update(asrv.urn_n_site_rates(g).encode())
     if g.get('pair_posterior') == 'joint':
         digest.update(b'joint_observed_any2spe')
@@ -775,7 +781,7 @@ def invalidate(g):
     for key in ('_endpoint_tensors', '_endpoint_reducers', '_endpoint_manifest', '_endpoint_input_fingerprint', 'EN_reducer', 'ES_reducer'):
         g.pop(key, None)
     for key in ('_asrv_rate_categories', '_asrv_rate_posterior', '_empirical_urn_fit',
-                '_empirical_urn_uniform_weight', '_empirical_urn_folds'):
+                '_empirical_urn_uniform_weight', '_empirical_urn_s_uniform_weight', '_empirical_urn_folds'):
         g.pop(key, None)
 
 
