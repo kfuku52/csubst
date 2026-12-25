@@ -181,6 +181,16 @@ def _run_cli_subprocess(*args):
     return proc, log_text
 
 
+def test_empirical_n_site_rates_help_and_choices():
+    proc, _ = _run_cli('search', '--help')
+    assert proc.returncode == 0
+    assert '--urn_n_site_rates n|ns' in proc.stdout
+    assert 'nonsynonymous mass alone' in ' '.join(proc.stdout.split())
+    proc, error = _run_cli('search', '--urn_n_site_rates', 's')
+    assert proc.returncode == 2
+    assert '--urn_n_site_rates' in error and 'invalid choice' in error
+
+
 @pytest.mark.parametrize('method_args', [[], ['--expectation_method', 'codon_model']])
 def test_3di_codon_expectations_fail_cleanly_before_inference(method_args):
     proc, log_text = _run_cli(

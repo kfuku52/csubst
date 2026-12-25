@@ -805,6 +805,24 @@ def test_spool_rejects_short_read_instead_of_broadcasting_first_value(payload):
             builder.finish()
 
 
+@pytest.mark.parametrize('mode', ['empirical_all', 'empirical'])
+def test_n_site_rate_mode_invalidates_empirical_fit_and_diagnostics(tmp_path, mode):
+    g, _ = toy_context(tmp_path)
+    g.update(subcommand='search', expectation_method='urn', asrv=mode, max_arity=2,
+             output_stats=['any2spe'])
+    endpoint_io.prepare(g)
+    before = g['_endpoint_input_fingerprint']
+    g.update(urn_n_site_rates='n', _empirical_urn_fit=object(),
+             _empirical_urn_uniform_weight=.5, _empirical_urn_folds=[1])
+    endpoint_io.prepare(g)
+    assert g['_endpoint_input_fingerprint'] == before
+    assert '_empirical_urn_fit' in g
+    g['urn_n_site_rates'] = 'ns'
+    endpoint_io.prepare(g)
+    assert g['_endpoint_input_fingerprint'] != before
+    assert not any(key.startswith('_empirical_urn_') for key in g)
+
+
 def test_invalidation_drops_urn_fit_for_previous_endpoint_inputs():
     g = dict(_empirical_urn_fit=object(), _empirical_urn_uniform_weight=.3, _empirical_urn_folds=[1])
     endpoint_io.invalidate(g)

@@ -1,7 +1,80 @@
 import pytest
 
 from factories import make_args
-from csubst import cli, param
+from csubst import asrv, cli, param
+
+
+@pytest.mark.parametrize('command', ['search', 'analyze'])
+def test_n_site_rate_default_preserves_codon_model_and_auto_resolution(command):
+    parser = cli._build_parser()
+    default = param.get_global_parameters(parser.parse_args([command]))
+    assert (default['expectation_method'], default['asrv']) == ('codon_model', 'each')
+    asrv.validate_options(default)
+    for options, mode in [([], 'empirical_all'), (['--asrv', 'empirical'], 'empirical'),
+                          (['--asrv', 'each'], 'each'), (['--urn_model', 'fisher'], 'each')]:
+        args = parser.parse_args([command, '--expectation_method', 'urn', *options])
+        result = param.get_global_parameters(args)
+        assert (result['asrv'], result['urn_n_site_rates']) == (mode, 'n')
+        asrv.validate_options(result)
+        assert asrv.effective_mode(result) == mode
+
+
+def test_n_site_rates_do_not_leak_into_unrelated_commands():
+    args = cli._build_parser().parse_args(['simulate'])
+    assert 'urn_n_site_rates' not in param.get_global_parameters(args)
+
+
+@pytest.mark.parametrize('mode', ['auto', 'empirical_all', 'empirical'])
+@pytest.mark.parametrize('rates', ['n', 'ns'])
+def test_empirical_n_site_rates(mode, rates):
+    args = cli._build_parser().parse_args([
+        'search', '--expectation_method', 'urn', '--asrv', mode, '--urn_n_site_rates', rates,
+    ])
+    result = param.get_global_parameters(args)
+    assert result['asrv'] == ('empirical_all' if mode == 'auto' else mode)
+    assert result['urn_n_site_rates'] == rates
+
+
+@pytest.mark.parametrize('rates', ['n', 'ns'])
+@pytest.mark.parametrize('options,reason', [
+    ([], '--expectation_method urn'),
+    (['--expectation_method', 'codon_model'], '--expectation_method urn'),
+    (['--expectation_method', 'urn', '--asrv', 'each'], 'empirical_all or empirical'),
+    (['--expectation_method', 'urn', '--urn_model', 'fisher'], 'Wallenius'),
+    (['--expectation_method', 'urn', '--output_stat', 'spe2spe'], 'any2any/any2spe/any2dif'),
+])
+def test_explicit_n_site_rates_cannot_be_silently_ignored(options, reason, rates):
+    args = cli._build_parser().parse_args(['search', '--urn_n_site_rates', rates, *options])
+    with pytest.raises(ValueError, match=f'--urn_n_site_rates {rates} .*{reason}'):
+        param.get_global_parameters(args)
+
+
+@pytest.mark.parametrize('rates', [None, 'n', 'ns'])
+@pytest.mark.parametrize('changes', [
+    dict(expectation_method='codon_model'), dict(asrv='each'), dict(urn_model='fisher'),
+])
+def test_reused_configs_preserve_explicit_n_site_rates(rates, changes):
+    g = dict(asrv='auto', expectation_method='urn')
+    if rates is not None:
+        g['urn_n_site_rates'] = rates
+    asrv.validate_options(g)
+    assert asrv.effective_mode(g) == 'empirical_all'
+    assert asrv.urn_n_site_rates(g) == (rates or 'n')
+    updated = dict(g, **changes)
+    if rates is None:
+        assert asrv.effective_mode(updated) == 'each'
+        asrv.validate_options(updated)
+    else:
+        with pytest.raises(ValueError, match=f'--urn_n_site_rates {rates} '):
+            asrv.effective_mode(updated)
+
+
+def test_n_site_rates_validation_for_direct_callers():
+    g = dict(asrv='auto', expectation_method='urn', urn_n_site_rates=' NS ')
+    asrv.validate_options(g)
+    assert g['urn_n_site_rates'] == 'ns'
+    with pytest.raises(ValueError, match='--urn_n_site_rates'):
+        param.get_global_parameters(make_args(expectation_method='urn', urn_n_site_rates='s'))
 
 
 @pytest.mark.parametrize('extra, expected', [

@@ -29,8 +29,31 @@ def parse_training_branches(value):
     return ','.join(str(i) for i in sorted(ids))
 
 
+def urn_n_site_rates(g):
+    mode = str(g.get('urn_n_site_rates', 'n')).strip().lower()
+    if mode not in ('n', 'ns'):
+        raise ValueError('--urn_n_site_rates must be n or ns.')
+    return mode
+
+
+def _reject_explicit_n_site_rates(g, reason=''):
+    rates = g.get('urn_n_site_rates')
+    if rates is None or (rates == 'n' and g.get('_urn_n_site_rates_defaulted')):
+        return
+    message = f'--urn_n_site_rates {rates} requires --expectation_method urn with empirical_all or empirical.'
+    raise ValueError(message + (' ' + reason if reason else ''))
+
+
 def validate_options(g):
     g['asrv_training_branches'] = parse_training_branches(g.get('asrv_training_branches', 'all'))
+    if 'urn_n_site_rates' in g:
+        g['urn_n_site_rates'] = urn_n_site_rates(g)
+        if g.get('expectation_method') != 'urn' or g.get('asrv', 'auto') not in ('auto', *EMPIRICAL_MODES):
+            _reject_explicit_n_site_rates(g)
+    elif g.get('expectation_method') == 'urn':
+        # Benchmark configurations copy and revalidate the resolved defaults.
+        g['urn_n_site_rates'] = 'n'
+        g['_urn_n_site_rates_defaulted'] = True
     if g.get('urn_n_regions'):
         if g.get('expectation_method') != 'urn' or g.get('asrv') not in ('empirical_all', 'auto'):
             raise ValueError('--urn_n_regions requires the empirical_all urn.')
@@ -73,8 +96,10 @@ def validate_options(g):
 def effective_mode(g):
     requested = g.get('asrv', 'each')
     if requested != 'auto' and requested not in EMPIRICAL_MODES:
+        _reject_explicit_n_site_rates(g)
         return requested
     if g.get('expectation_method', 'codon_model') != 'urn':
+        _reject_explicit_n_site_rates(g)
         if requested in EMPIRICAL_MODES:
             raise ValueError('--asrv {} requires --expectation_method urn.'.format(requested))
         return 'each'
@@ -99,6 +124,7 @@ def effective_mode(g):
     if not reasons:
         return 'empirical' if requested == 'empirical' else 'empirical_all'
     message = 'Empirical urn requires ' + '; '.join(reasons) + '.'
+    _reject_explicit_n_site_rates(g, message)
     if requested in EMPIRICAL_MODES or g.get('urn_n_regions'):
         raise ValueError(message + ' Use --asrv each for the legacy urn.')
     print('Automatic ASRV resolved to each. ' + message, flush=True)
@@ -284,6 +310,9 @@ def write_provenance(g, path):
             'branch_fold_count': empirical_urn.FOLD_COUNT if cross_fit else 0,
             'fold_assignment': 'branch_id_modulo_fold_count' if cross_fit else None,
             'site_regularization': 'leave_one_training_branch_out_log_score',
+            'n_site_rates': urn_n_site_rates(g),
+            'route_exposure_site_rates': 'ns',
+            's_site_rates': 'ns',
             'route_prior_count': empirical_urn.ROUTE_PRIOR_COUNT,
             'n_draw_totals': ('pooled_branch_n_plus_s' if cross_fit
                               else ('observed_branch_region_n' if g.get('urn_n_regions')

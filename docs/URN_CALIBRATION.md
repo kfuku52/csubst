@@ -26,13 +26,32 @@ ASR, recoding, other urn laws, count P values, long-tail calibration and
 custom site-weight settings select `each`. Explicitly requesting an
 incompatible empirical mode raises an error.
 
-Each training branch's N+S endpoint masses contribute to a site-rate
-profile. The mixture with uniform site weights is fitted by
-leave-one-training-branch-out log scoring. N weights combine these
-rates with empirical parent-to-destination amino-acid rates learned
-with a 0.5-count destination-pooled prior. Synonymous site weights combine
-parental codon compatibility with the empirical site profile based on a
-0.5-count per-site prior.
+In both empirical modes, `--urn_n_site_rates` selects the site profile
+used to allocate nonsynonymous (N) mass across sites and destinations.
+
+- `n` (default since 1.19.16) fits this profile from N endpoint mass alone.
+- `ns` reuses the combined N+S profile, reproducing the 1.19.15 estimator
+  without a second fit.
+
+Explicitly requesting either `n` or `ns` requires `--expectation_method urn`
+with `empirical_all` (including compatible `auto`) or `empirical`. Both
+values raise an error with `codon_model`, a nonempirical mode such as
+`--asrv each`, or an `auto` run that would fall back to `each` (for
+example, `--urn_model fisher`). Omit the option to keep automatic fallback.
+
+Each profile uses the same eligible training branches and masks. In
+`empirical`, both fits exclude the pair's folds. Each site mean uses
+only branches eligible at that site. The mixture with uniform weights
+is chosen separately for each profile by leave-one-training-branch-out
+log scoring. Sites without training support receive the mean supported
+rate. A profile with no training mass or only one branch is uniform.
+
+In both settings, branch effort and parental amino-acid exposure for the
+route fit still use N+S. Empirical parent-to-destination rates retain the
+0.5-count destination-pooled prior. N allocation combines these rates
+with the selected site profile and parental probabilities. Synonymous (S)
+weights retain the N+S site means with a 0.5-count per-site prior and
+parental codon compatibility. Switching this option leaves ECS unchanged.
 
 In `empirical_all`, **each branch keeps its own observed N and S totals**.
 These totals are sums of joint endpoint posterior probabilities and can be
@@ -75,8 +94,13 @@ over destination combinations within the same substitution group, so
 branches for a pair's held-out folds, the corresponding expected counts
 are unavailable. The ASR conditions on the entire alignment and the fitted
 codon model. Folds affect the learning of urn weights and N totals.
-Provenance records the training scope, eligible branch IDs and either a
-single fitted uniform weight or diagnostics for the held-out folds.
+Provenance records the training scope and eligible branch IDs.
+In `csubst_urn_provenance.json`, `empirical_urn.n_site_rates` identifies
+the allocation profile. Its fitted `uniform_weight` is recorded once for
+`empirical_all` or in each entry of `folds` for `empirical`.
+`route_exposure_site_rates` and `s_site_rates` identify the combined
+mass used by the other estimators. Historical comparisons below predate
+the N-only default.
 Including evaluated branches can absorb some of their signal into the
 expected counts; see the [PEPC all-branch comparison](../reports/omega_low_count_20261116/PEPC_ALL_BRANCH_URN.md).
 [PEPC estimator study](../reports/omega_low_count_20261116/URN_ECN_BIAS.md)

@@ -78,6 +78,7 @@ class ModelConfig(TypedDict, total=False):
     expected_state_backend: str
     nonsyn_recode: str
     nonsyn_recode_training_alignment: str
+    urn_n_site_rates: str
     urn_n_regions: str
     asrv_training_branches: str
     asrv_concentration: float | None

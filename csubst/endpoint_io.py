@@ -711,6 +711,7 @@ def _input_fingerprint(g):
         digest.update(str((key, g.get(key))).encode())
     if g.get('asrv') in asrv.EMPIRICAL_MODES:
         digest.update(b'empirical_urn_event_totals' if g['asrv'] == 'empirical' else b'all_branch_urn_event_totals')
+        digest.update(asrv.urn_n_site_rates(g).encode())
     if g.get('pair_posterior') == 'joint':
         digest.update(b'joint_observed_any2spe')
     return digest.hexdigest()

@@ -160,7 +160,11 @@ parsed model and data. Existing thresholds remove events without renormalizing.
 In search, `zero_sub_mass` filtering uses joint mass before thresholds. Filtering
 invalidates cached tensors/projections and rebuilds them on the retained axis.
 
-`urn` consumes the new observed weights through its existing fitted count null.
+`urn` consumes the observed weights through its fitted count null.
+The [empirical urns](URN_CALIBRATION.md#default-empirical-urn) use N endpoint
+mass by default for N site allocation. Selecting `--urn_n_site_rates ns`
+uses N+S for that profile. Both choices use the same joint endpoint
+probabilities and eligibility masks.
 Neither urn nor the model prediction is a complete ASR-pipeline bootstrap.
 Thresholding posterior events is data-dependent selection; the analytical
 prediction does not calibrate that selection. Scan exposure and scan P-value
@@ -248,8 +252,11 @@ When division by a tiny child message would overflow during the forward pass,
 the engine forms the conditional child distribution for the affected site
 before weighting it by the parent posterior.
 
-Search consumers needing full events or additional summaries retain the full sparse
-representation: `spe2spe` outside the bounded arity-2 route, CS/CBS tables, positive `min_sub_pp`, urn,
+Eligible empirical urn searches retain branch-site masses and event totals
+alongside the observed projections. Both site-rate choices can also use
+the full sparse events. Search consumers needing full events or additional
+summaries include `spe2spe` outside the bounded arity-2 route, CS/CBS
+tables, positive `min_sub_pp`, other urns,
 P-values, long-tail calibration, epistasis, ASRV diagnostics, and restricted ASRV
 training branches. Observed and predictive events are accumulated directly
 in the requested S/N/AA event spaces using native accumulation.

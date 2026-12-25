@@ -1,7 +1,7 @@
 """Destination profiles for all-branch and cross-fitted codon urns."""
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 
 import re
 from itertools import combinations_with_replacement
@@ -9,7 +9,7 @@ from itertools import combinations_with_replacement
 import numpy as np
 from scipy.optimize import minimize_scalar
 
-from csubst import ete, omega
+from csubst import asrv, ete, omega
 
 
 FOLD_COUNT = 4
@@ -51,9 +51,10 @@ def _regional_n_counts(g, counts):
 def fit_site_rates(counts, eligible):
     """Choose a mixture with the uniform profile by leave-one-branch-out scoring."""
     eligible = np.asarray(eligible, dtype=bool)
-    site_counts = counts.sum(axis=0)
-    support = eligible.sum(axis=0)
-    per_site = np.divide(site_counts, support, out=np.zeros_like(site_counts), where=support > 0)
+    return _fit_site_rates(counts, eligible, counts.sum(axis=0), eligible.sum(axis=0), eligible.sum(axis=1))
+
+
+def _fit_site_rates(counts, eligible, site_counts, support, lengths):
     if len(counts) < 2 or not site_counts.any():
         return np.ones(counts.shape[1]), 1.
     # Correct for missing branch-sites in both the training profile and the
@@ -66,30 +67,45 @@ def fit_site_rates(counts, eligible):
     reference[:, support <= 1] = 0.
     reference /= np.maximum(support - 1, 1)
     total = reference.sum(axis=1, keepdims=True)
-    lengths = eligible.sum(axis=1, keepdims=True)
     uniform = 1. / np.maximum(lengths, 1)
     np.divide(reference, total, where=total > 0, out=reference)
-    used = (counts > 0.) & eligible
-    validation_counts = counts[used]
-    baseline = np.broadcast_to(uniform, counts.shape)[used]
-    empirical = reference[used]
-    if (total == 0).any():
-        empty = np.broadcast_to(total == 0, counts.shape)[used]
-        empirical[empty] = baseline[empty]
+    empty = total[:, 0] == 0
+    if empty.any():
+        reference[empty] = uniform[empty, None]
+    used = counts > 0.
+    used &= eligible
+    if used.all():
+        validation_counts = counts.ravel()
+        empirical = reference.ravel()
+        baseline = uniform[0]
+    else:
+        validation_counts = counts[used]
+        empirical = reference[used]
+        baseline = np.repeat(uniform, used.sum(axis=1))
     del reference, used
 
+    # Only the pure empirical endpoint can have zero probability. Keep
+    # the original arithmetic and reduction order for the validation score.
+    p = np.empty(validation_counts.size, dtype=np.result_type(empirical, np.float64))
+    scaled = np.empty_like(baseline)
+
     def loss(weight):
-        p = (1. - weight) * empirical + weight * baseline
-        if (p <= 0.).any():
-            return np.inf
-        return -float(validation_counts @ np.log(p))
+        np.multiply(1. - weight, empirical, out=p)
+        np.multiply(weight, baseline, out=scaled)
+        np.add(p, scaled, out=p)
+        np.log(p, out=p)
+        return -float(validation_counts @ p)
 
     result = minimize_scalar(loss, bounds=(0., 1.), method='bounded', options={'xatol': 1e-7})
     if not result.success:
         raise ValueError('Could not fit empirical urn site weights.')
-    weight = min((0., result.x, 1.), key=loss)
+    empirical_loss = np.inf if (empirical <= 0.).any() else loss(0.)
+    # The bounded solver has already evaluated result.x. Preserve the
+    # preference for zero, then the interior optimum, then one on ties.
+    weight = (0., result.x, 1.)[np.argmin((empirical_loss, result.fun, loss(1.)))]
     # Extrapolate at sites with no observed training branches using the
     # mean over sites supported by training data.
+    per_site = np.divide(site_counts, support, out=np.zeros_like(site_counts), where=support > 0)
     per_site[support == 0] = per_site[support > 0].mean()
     return (1. - weight) * (per_site / per_site.mean()) + weight, weight
 
@@ -228,10 +244,22 @@ class _BranchData:
     route_totals: np.ndarray
     syn_totals: np.ndarray
     regions: list | None = None
+    _: KW_ONLY
+    n_counts: np.ndarray | None = None
+    lengths: np.ndarray | None = None
+
+    def __post_init__(self):
+        if self.lengths is None:
+            self.lengths = self.eligible.sum(axis=1)
+
+    @property
+    def n_site_rates(self):
+        return 'n' if self.n_counts is not None else 'ns'
 
 
 def _branch_data(g, nonsyn, syn):
-    eligible = np.asarray(nonsyn.eligible)
+    n_site_rates = asrv.urn_n_site_rates(g)
+    eligible = np.asarray(nonsyn.eligible, dtype=bool)
     nodes = tuple(g['tree'].traverse())
     parents = np.zeros(len(nodes), dtype=int)
     in_scope = np.zeros(len(nodes), dtype=bool)
@@ -243,8 +271,8 @@ def _branch_data(g, nonsyn, syn):
     n_sites, route_totals = _event_totals(nonsyn, routes=True)
     s_sites, syn_totals = _event_totals(syn, routes=False)
     ns_counts = n_sites + s_sites
-    effort = np.divide(ns_counts.sum(axis=1), eligible.sum(axis=1), out=np.zeros(len(eligible)),
-                       where=eligible.any(axis=1))
+    lengths = eligible.sum(axis=1)
+    effort = np.divide(ns_counts.sum(axis=1), lengths, out=np.zeros(len(eligible)), where=lengths > 0)
     groups = [np.asarray(g['synonymous_indices'][a], dtype=int) for a in g['amino_acid_orders']]
     state = g['state_cdn']
     aa_membership = np.zeros((state.shape[2], len(groups)))
@@ -258,7 +286,8 @@ def _branch_data(g, nonsyn, syn):
         np.matmul(state[parent], aa_membership, out=aa_parent[row])
     return _BranchData(parents, in_scope, groups, eligible, aa_parent, aa_rows, effort,
                        ns_counts, route_totals, syn_totals,
-                       _regional_n_counts(g, n_sites) if g.get('urn_n_regions') else None)
+                       regions=_regional_n_counts(g, n_sites) if g.get('urn_n_regions') else None,
+                       n_counts=n_sites if n_site_rates == 'n' else None, lengths=lengths)
 
 
 @dataclass
@@ -273,32 +302,41 @@ class _Rates:
     cache: _InclusionCache | None = None
 
 
-def _parent_exposure(data, train, n_rate, eligible):
+def _parent_exposure(data, train, ns_rate, eligible):
     # Retain the site reduction within each branch and reduce across all
     # branches only once. Bound the advanced-indexing copy to about 16 MiB.
     rows = data.aa_rows[train]
     step = max(1, (16 * 1024**2) // max(1, data.aa_parent[0].nbytes))
     if len(rows) <= step:
-        return np.einsum('b,bs,bsa->a', data.effort[train], n_rate * eligible,
+        return np.einsum('b,bs,bsa->a', data.effort[train], ns_rate * eligible,
                          data.aa_parent[rows], optimize=True)
     exposure = np.empty((len(train), data.aa_parent.shape[2]))
     for start in range(0, len(rows), step):
         sl = slice(start, start + step)
-        np.einsum('bsa,bs->ba', data.aa_parent[rows[sl]], n_rate * eligible[sl], out=exposure[sl])
+        np.einsum('bsa,bs->ba', data.aa_parent[rows[sl]], ns_rate * eligible[sl], out=exposure[sl])
     return data.effort[train] @ exposure
 
 
 def _fit(data, train):
     mass = data.ns_counts[train]
     eligible = data.eligible[train]
-    n_rate, uniform = fit_site_rates(mass, eligible)
-    exposure = _parent_exposure(data, train, n_rate, eligible)
+    lengths = data.lengths[train]
+    support = eligible.sum(axis=0)
+    ns_sum = mass.sum(axis=0)
+    ns_rate, uniform = _fit_site_rates(mass, eligible, ns_sum, support, lengths)
+    del mass
+    exposure = _parent_exposure(data, train, ns_rate, eligible)
     count = data.route_totals[train].sum(axis=0)
     routes = _route_rates(count, exposure)
     # Keep the S estimator used in the ECN study, including its fixed prior.
-    support = eligible.sum(axis=0)
-    s_rate = np.divide(mass.sum(axis=0) * len(train), support,
-                       out=np.zeros_like(n_rate), where=support > 0) + 0.5
+    s_rate = np.divide(ns_sum * len(train), support,
+                       out=np.zeros_like(ns_rate), where=support > 0) + 0.5
+    # Only the N allocation profile changes. The route fit above and
+    # the effort used to predict held-out N totals always use N+S.
+    n_rate = ns_rate
+    if data.n_counts is not None:
+        n_mass = data.n_counts[train]
+        n_rate, uniform = _fit_site_rates(n_mass, eligible, n_mass.sum(axis=0), support, lengths)
     return _Rates(n_rate, s_rate / s_rate.mean(), routes, count, exposure, float(uniform))
 
 
@@ -318,7 +356,7 @@ def _pool_s_destinations(state, data, train, site_rate):
     for i, group in enumerate(data.groups):
         if len(group) > 1:
             opportunity[:, i, :len(group)] = codon_exposure[:, group] @ (1. - np.eye(len(group)))
-    effort = total / data.eligible[train].sum(axis=1)
+    effort = total / data.lengths[train]
     exposure = np.einsum('b,bgd->gd', effort, opportunity)
     mass = observed.sum(axis=0)
     if ((mass > 0.) & (exposure == 0.)).any():
@@ -330,7 +368,7 @@ def _pool_s_destinations(state, data, train, site_rate):
 
 def fit_all_branches(g, nonsyn, syn):
     data = _branch_data(g, nonsyn, syn)
-    train = np.flatnonzero(data.in_scope & data.eligible.any(axis=1))
+    train = np.flatnonzero(data.in_scope & (data.lengths > 0))
     g['_asrv_training_ids'] = train
     rates = _fit(data, train) if train.size else None
     if rates is not None:
@@ -398,6 +436,8 @@ def expected_counts(g, pairs, nonsyn, syn, stats):
         return out
     if pooled:
         prepared = g.get('_empirical_urn_fit')
+        if prepared is not None and prepared[0].n_site_rates != asrv.urn_n_site_rates(g):
+            prepared = g['_empirical_urn_fit'] = fit_all_branches(g, nonsyn, syn)
         data, rates = prepared if prepared is not None else fit_all_branches(g, nonsyn, syn)
         select = data.in_scope[combos].all(axis=1)
         if rates is not None and select.any():
@@ -406,7 +446,7 @@ def expected_counts(g, pairs, nonsyn, syn, stats):
 
     data = _branch_data(g, nonsyn, syn)
     valid = data.in_scope[combos].all(axis=1)
-    training_ids = np.flatnonzero(data.in_scope & data.eligible.any(axis=1))
+    training_ids = np.flatnonzero(data.in_scope & (data.lengths > 0))
     g['_asrv_training_ids'] = training_ids
     folds = np.sort(combos % FOLD_COUNT, axis=1)
     diagnostics = []

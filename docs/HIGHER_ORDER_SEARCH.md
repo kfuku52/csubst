@@ -159,6 +159,12 @@ combination at every K was eligible in the earlier search. The original
 draw order, stem IDs and multiplicities are retained in `cb_max_k.tsv` and
 the permutation test. The savings depend on how often assignments overlap.
 
+With `empirical_all`, the same N allocation profile is reused at every K.
+The [empirical urn default](URN_CALIBRATION.md#default-empirical-urn)
+uses N alone. Use `--urn_n_site_rates ns` for the earlier N+S profile.
+Start a fresh search when changing this option because previous winners
+and checkpoints depend on the fitted expectations.
+
 For a reproducible software example, run the following in a fresh directory.
 The first 12 PEPC tips are arbitrary separate lineages for this example.
 

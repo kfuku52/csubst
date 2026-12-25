@@ -83,6 +83,11 @@ The main result is `csubst_search/csubst_cb_2.tsv`; check
 See [input, output, and rerun behavior](docs/CLI_SAFETY.md) for path resolution
 and preservation of earlier results.
 
+Search defaults to `--expectation_method codon_model`. With
+`--expectation_method urn`, the [empirical urns](docs/URN_CALIBRATION.md#default-empirical-urn)
+now fit site rates for nonsynonymous (N) allocation from N mass alone.
+Use `--urn_n_site_rates ns` to reproduce the N+S allocation used in 1.19.15.
+
 ## Usage
 
 Display commands and options:
