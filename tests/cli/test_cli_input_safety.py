@@ -114,6 +114,60 @@ def test_simulate_log_collision_preserves_expected_omega(tmp_path, parse_error):
     assert 'Output must not overwrite log --log_file' in result.stderr
 
 
+@pytest.mark.parametrize('kind,force,message', [
+    ('hardlink', 'yes', 'hard-linked'),
+    ('hardlink', 'no', '--force yes'),
+    ('file', None, '--force yes'),
+    ('directory', 'yes', 'not a regular file'),
+    ('symlink', 'yes', 'not a regular file'),
+])
+def test_dataset_rejects_existing_destination_before_logging(tmp_path, kind, force, message):
+    log = tmp_path / 'run.log'
+    log.write_bytes(b'previous log\n')
+    tree = tmp_path / 'tree.nwk'
+    other = tmp_path / 'other'
+    if kind == 'directory':
+        tree.mkdir()
+    elif kind == 'symlink':
+        tree.symlink_to(other)
+    else:
+        tree.write_bytes(b'original tree\n')
+        if kind == 'hardlink':
+            other.hardlink_to(tree)
+    before = set(tmp_path.rglob('*'))
+    args = ['--log_file', str(log), 'dataset', '--name', 'PGK']
+    if force is not None:
+        args += ['--force', force]
+    result = run_csubst(args, tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert message in result.stderr and tree.name in result.stderr
+    assert 'Traceback' not in result.stderr
+    assert log.read_bytes() == b'previous log\n'
+    assert set(tmp_path.rglob('*')) == before
+    if kind == 'directory':
+        assert tree.is_dir()
+    elif kind == 'symlink':
+        assert tree.readlink() == other
+    else:
+        assert tree.read_bytes() == b'original tree\n'
+        if kind == 'hardlink':
+            assert tree.samefile(other)
+
+
+@pytest.mark.parametrize('force', ['yes', 'invalid'])
+def test_dataset_checks_log_alias_before_other_invalid_destinations(tmp_path, force):
+    (tmp_path / 'alignment.fa.gz').mkdir()
+    tree = tmp_path / 'tree.nwk'
+    tree.write_bytes(b'original tree\n')
+    log = tmp_path / 'run.log'
+    log.hardlink_to(tree)
+    result = run_csubst(['--log_file', str(log), 'dataset', '--force', force], tmp_path)
+    assert result.returncode == 2
+    assert 'Output must not overwrite log --log_file' in result.stderr
+    assert 'Traceback' not in result.stderr
+    assert tree.read_bytes() == log.read_bytes() == b'original tree\n'
+
+
 def test_all_failed_benchmarks_exit_nonzero_and_keep_summary(tmp_path):
     result = run_csubst(['benchmark', '--alignment_file', 'missing.fa',
                          '--rooted_tree_file', 'missing.nwk'], tmp_path)

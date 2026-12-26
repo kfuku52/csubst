@@ -8,9 +8,7 @@ from csubst import main_dataset
 from csubst import runtime
 
 
-@pytest.mark.parametrize("kind", ["file", "directory", "symlink"])
-@pytest.mark.parametrize("force", [False, True])
-def test_dataset_preflights_generated_manifest(tmp_path, kind, force):
+def _prepare_dataset_with_manifest(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     for name, content in {
@@ -25,7 +23,13 @@ def test_dataset_preflights_generated_manifest(tmp_path, kind, force):
     iqtree = out / "csubst_iqtree"
     iqtree.mkdir()
     prefix = runtime.infer_iqtree_output_prefix(out / "alignment.fa.gz", iqtree, base_dir=out)
-    manifest = Path(prefix + ".state.csubst-manifest.json")
+    return source, out, Path(prefix + ".state.csubst-manifest.json")
+
+
+@pytest.mark.parametrize("kind", ["file", "directory", "symlink"])
+@pytest.mark.parametrize("force", [False, True])
+def test_dataset_preflights_generated_manifest(tmp_path, kind, force):
+    source, out, manifest = _prepare_dataset_with_manifest(tmp_path)
     if kind == "file":
         manifest.write_text("previous")
     elif kind == "directory":
@@ -46,6 +50,27 @@ def test_dataset_preflights_generated_manifest(tmp_path, kind, force):
             assert manifest.is_symlink()
         else:
             assert manifest.is_dir()
+
+
+@pytest.mark.parametrize("target", ["tree.nwk", "alignment.fa.gz", "manifest"])
+@pytest.mark.parametrize("force", [False, True])
+def test_dataset_preflights_hard_links(tmp_path, capsys, target, force):
+    source, out, manifest = _prepare_dataset_with_manifest(tmp_path)
+    (source / "PGK.a.txt").write_text("first")
+    destination = manifest if target == "manifest" else out / target
+    unrelated = tmp_path / "unrelated.txt"
+    unrelated.write_bytes(b"keep me")
+    destination.hardlink_to(unrelated)
+
+    message = "hard-linked" if force else "--force yes"
+    with pytest.raises(FileExistsError, match=message) as exc:
+        main_dataset._copy_dataset_files("PGK", source, out, force=force)
+
+    assert destination.name in str(exc.value)
+    assert unrelated.read_bytes() == b"keep me"
+    assert destination.samefile(unrelated)
+    assert [path for path in out.rglob("*") if path.is_file()] == [destination]
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize(

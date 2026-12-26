@@ -74,6 +74,27 @@ def dataset_output_paths(name, output_dir='.', iqtree_outdir=None):
     return _dataset_destinations(copy_plan, output_dir, iqtree_prefix)
 
 
+def _validate_existing_destinations(destinations, *, force, output_dir='.'):
+    existing = [path for path in destinations if os.path.lexists(path)]
+    unsafe_existing = [
+        path for path in existing if os.path.islink(path) or not os.path.isfile(path)
+    ]
+    if unsafe_existing:
+        raise FileExistsError(
+            'Dataset destination exists but is not a regular file: {}'.format(
+                unsafe_existing[0]
+            )
+        )
+    if existing and not bool(force):
+        examples = ', '.join(os.path.relpath(path, start=output_dir) for path in existing[:10])
+        raise FileExistsError(
+            'Dataset output already exists ({}). Use --force yes to overwrite.'.format(examples)
+        )
+    for path in existing:
+        if os.stat(path).st_nlink > 1:
+            raise FileExistsError(f'Refusing to overwrite hard-linked dataset destination: {path}')
+
+
 def _copy_dataset_files(name, dir_dataset, output_dir='.', iqtree_outdir=None, force=False):
     name = str(name)
     output_dir = os.path.abspath(str(output_dir))
@@ -96,21 +117,7 @@ def _copy_dataset_files(name, dir_dataset, output_dir='.', iqtree_outdir=None, f
     destinations = _dataset_destinations(copy_plan, output_dir, iqtree_prefix)
     for path in destinations:
         output_safety.validate_destination(path)
-    existing = [path for path in destinations if os.path.lexists(path)]
-    unsafe_existing = [
-        path for path in existing if os.path.islink(path) or not os.path.isfile(path)
-    ]
-    if unsafe_existing:
-        raise FileExistsError(
-            'Dataset destination exists but is not a regular file: {}'.format(
-                unsafe_existing[0]
-            )
-        )
-    if existing and not bool(force):
-        examples = ', '.join(os.path.relpath(path, start=output_dir) for path in existing[:10])
-        raise FileExistsError(
-            'Dataset output already exists ({}). Use --force yes to overwrite.'.format(examples)
-        )
+    _validate_existing_destinations(destinations, force=force, output_dir=output_dir)
     for path_from, path_to, operation in copy_plan:
         relative = os.path.relpath(path_to, start=output_dir)
         print(f"Copying {name} file: {relative}")

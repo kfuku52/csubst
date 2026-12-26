@@ -107,10 +107,14 @@ def validate_output_destinations(layout, args, protected):
     if command == 'dataset':
         from csubst import main_dataset
 
-        for path in main_dataset.dataset_output_paths(
+        destinations = main_dataset.dataset_output_paths(
             getattr(args, 'name', 'PGK'), iqtree_outdir=getattr(args, 'iqtree_outdir', None),
-        ):
+        )
+        for path in destinations:
             output_safety.check_destination(path, protected)
+        # A parse error can leave --force unset. Always protect the log above.
+        if hasattr(args, 'force'):
+            main_dataset._validate_existing_destinations(destinations, force=args.force)
     elif command == 'doctor':
         suffixes.extend(['doctor_summary.tsv', 'doctor_summary.json'])
         if getattr(args, 'output_manifest', True):

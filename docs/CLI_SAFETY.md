@@ -96,7 +96,9 @@ move the fitted inputs.
 `dataset --name PGK` writes `alignment.fa.gz`, `tree.nwk`, `foreground.txt`,
 and bundled IQ-TREE intermediate files with a provenance manifest. Repeating
 it in the same directory refuses existing destinations unless `--force yes`
-is supplied. This is different from the search history behavior above.
+is supplied. Even with `--force yes`, `dataset` stops before copying any files
+if a destination, including the provenance manifest, has multiple hard links.
+This is different from the search history behavior above.
 
 For analysis, inferred IQ-TREE files are reused only when all five files
 (`.iqtree`, `.log`, `.rate`, `.state`, `.treefile`), provenance, and model are
