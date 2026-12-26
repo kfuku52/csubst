@@ -61,3 +61,8 @@ def _sequence_cache_worker(cache_path, start_event, sequence):
 
 def _starmap_add_mul(a, b):
     return (a + b) * 2
+
+
+def _write_and_report_pid(func, *args):
+    func(*args)
+    return os.getpid()

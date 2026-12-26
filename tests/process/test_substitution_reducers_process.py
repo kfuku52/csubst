@@ -7,12 +7,8 @@ import pandas as pd
 import pytest
 
 from csubst import substitution
+from process_workers import _write_and_report_pid
 from sparse_fixtures import toy_reducer_tensor
-
-
-def _write_and_report_pid(func, *args):
-    func(*args)
-    return os.getpid()
 
 
 @pytest.mark.process
