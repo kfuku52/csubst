@@ -12,8 +12,8 @@ from csubst import structural_alphabet
 from csubst import tree
 
 
-def _build_test_tree():
-    tr = tree.add_numerical_node_labels(ete.PhyloNode("(A:1,B:1)R;", format=1))
+def _build_test_tree(root_name="R"):
+    tr = tree.add_numerical_node_labels(ete.PhyloNode(f"(A:1,B:1){root_name};", format=1))
     node_by_name = {node.name: int(ete.get_prop(node, "numerical_label")) for node in tr.traverse()}
     return tr, node_by_name
 
@@ -262,6 +262,91 @@ def test_read_direct_3di_state_tensor_accepts_morph_state_columns(tmp_path, num_
     state_path.write_text("\n".join("\t".join(row[:3] + row[4:]) for row in lines) + "\n")
     with pytest.raises(ValueError, match="missing probability columns for observed"):
         structural_alphabet._read_direct_3di_state_tensor(g, paths, tip_3di_by_name)
+
+
+_STATE_HEADER = "Node\tSite\tState\tp_0\tp_1\n"
+
+
+def _read_direct_state(state_path, root_name="R"):
+    rooted, ids = _build_test_tree(root_name)
+    treefile = state_path.with_name("direct.treefile")
+    tree.write_tree(rooted, outfile=str(treefile), add_numerical_label=False)
+    tensor, _ = structural_alphabet._read_direct_3di_state_tensor(
+        {"rooted_tree": rooted},
+        {"treefile": treefile, "state": state_path, "state_symbol_mode": "morph"},
+        {"A": "AC", "B": "CA"},
+    )
+    return {name: tensor[index] for name, index in ids.items()}
+
+
+@pytest.mark.parametrize("name", ["001", "NA", "null", "1e3"])
+def test_direct_3di_preserves_literal_node_names(tmp_path, name):
+    path = tmp_path / "direct.state"
+    path.write_text(_STATE_HEADER + f"{name}\t2\t0\t0.8\t0.2\n{name}\t1\t1\t0.1\t0.9\n")
+    states = _read_direct_state(path, name)
+    np.testing.assert_array_equal(states[name][:, :2], [[0.1, 0.9], [0.8, 0.2]])
+
+
+def test_direct_3di_only_assigns_internal_nodes(tmp_path):
+    path = tmp_path / "direct.state"
+    path.write_text(
+        _STATE_HEADER
+        + "R\t1\t1\t0\t1\nR\t2\t0\t1\t0\n"
+        + "A\t1\t1\t0\t1\nA\t2\t0\t1\t0\n"
+        + "unknown\t1\t0\t1\t0\nunknown\t2\t1\t0\t1\n"
+    )
+    states = _read_direct_state(path)
+    np.testing.assert_array_equal(states["A"], np.eye(2, 20))
+    np.testing.assert_array_equal(states["R"], np.eye(2, 20)[::-1])
+
+
+@pytest.mark.parametrize("missing", ["?", "???"])
+def test_direct_3di_quoted_compressed_state_and_missing_rows(tmp_path, missing):
+    path = tmp_path / "direct.state.gz"
+    text = (
+        '\ufeff# IQ-TREE\n"Node"\tSite\tState\t"p_1"\tp_0\n'
+        f'"R#1"\t2e0\t{missing}\t0.2\t0.2\n'
+        '# comment\tignored\n\n'
+        '"R#1"\t"1.0000000000005"\t1\t"9e-1"\t0.1 # ignored\ttoo\n'
+    )
+    path.write_bytes(gzip.compress(text.encode()))
+    states = _read_direct_state(path, "R#1")
+    np.testing.assert_array_equal(states["R#1"][0, :2], [0.1, 0.9])
+    np.testing.assert_array_equal(states["R#1"][1], 0)
+
+
+@pytest.mark.parametrize("row,cause", [
+    ("R\x00X\t{}\t1\t0.1\t0.9", "NUL"),
+    ("R\t{}\x009\t1\t0.1\t0.9", "NUL"),
+    ('R\t{}\t1\t0.1\t"0.9\x009"', "NUL"),
+    ("R\t{}\t1\t0.1", "expected 5 fields, found 4"),
+    ("R\t{}\t1\t0.1\t0.9\textra", "expected 5 fields, found 6"),
+])
+def test_direct_3di_rejects_malformed_rows(tmp_path, row, cause):
+    path = tmp_path / "bad.state"
+    path.write_text(_STATE_HEADER + row.format(1) + "\n" + row.format(2) + "\n")
+    with pytest.raises(ValueError, match=cause) as error:
+        _read_direct_state(path)
+    assert str(path) in str(error.value)
+
+
+_STATE_GZIP = gzip.compress((_STATE_HEADER + "R\t1\t1\t0\t1\nR\t2\t0\t1\t0\n").encode())
+
+
+@pytest.mark.parametrize("data", [
+    pytest.param(b"", id="empty"),
+    pytest.param(b"not gzip", id="bad-header"),
+    pytest.param(_STATE_GZIP[:-1], id="truncated"),
+    pytest.param(_STATE_GZIP[:-8] + bytes(4) + _STATE_GZIP[-4:], id="bad-crc"),
+])
+def test_direct_3di_rejects_malformed_gzip(tmp_path, data):
+    path = tmp_path / "bad.state.gz"
+    path.write_bytes(data)
+    with pytest.raises(ValueError) as error:
+        _read_direct_state(path)
+    assert str(path) in str(error.value)
+    assert error.value.__cause__ is not None
+    assert str(error.value.__cause__) in str(error.value)
 
 
 def test_run_iqtree_direct_3di_uses_morph_and_remaps_gtr20(tmp_path, monkeypatch):

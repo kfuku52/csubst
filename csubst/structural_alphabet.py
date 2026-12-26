@@ -1,7 +1,9 @@
 from collections import OrderedDict
+import gzip
 import hashlib
 import os
 import sys
+import zlib
 
 import numpy as np
 import pandas as pd
@@ -13,6 +15,7 @@ from csubst import resource_cache
 from csubst import runtime
 from csubst import sequence
 from csubst import tree
+from csubst import tsv
 
 
 _THREEDI_STATE_ORDERS = np.array(list("ACDEFGHIKLMNPQRSTVWY"), dtype=object)
@@ -954,7 +957,13 @@ def _read_direct_3di_state_tensor(g, paths, tip_3di_by_name, selected_branch_ids
         state_orders=state_orders,
         dtype=out_dtype,
     )
-    state_table = pd.read_csv(paths["state"], sep="\t", index_col=False, header=0, comment="#")
+    state_path = paths["state"]
+    try:
+        with pd.io.common.get_handle(state_path, "r", encoding="utf-8-sig", compression="infer") as source:
+            # Preserve labels such as 001 and NA while pandas infers numeric columns as usual.
+            state_table = pd.read_csv(tsv.CheckedReader(source.handle), sep="\t", converters={"Node": str})
+    except (ValueError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
+        raise ValueError(f"Invalid direct 3Di .state file {state_path}: {exc}") from exc
     if state_table.shape[0] == 0:
         raise ValueError("Direct 3Di .state file contains no ancestral state rows.")
     required_columns = ["Node", "Site", "State"]
@@ -1016,9 +1025,11 @@ def _read_direct_3di_state_tensor(g, paths, tip_3di_by_name, selected_branch_ids
             )
         )
     site_index_by_label = {int(site_label): i for i, site_label in enumerate(unique_sites.tolist())}
-    node_name_to_id = dict()
-    for node in direct_tree.traverse():
-        node_name_to_id[str(node.name)] = int(ete.get_prop(node, "numerical_label"))
+    node_name_to_id = {
+        str(node.name): int(ete.get_prop(node, "numerical_label"))
+        for node in direct_tree.traverse()
+        if not ete.is_leaf(node)
+    }
     expected_internal_names = {
         str(node.name)
         for node in direct_tree.traverse()
@@ -1057,7 +1068,6 @@ def _read_direct_3di_state_tensor(g, paths, tip_3di_by_name, selected_branch_ids
         dtype=np.int64,
         count=row_node_names.shape[0],
     )
-    is_valid_row = row_node_ids >= 0
     state_col_names = list(col_to_state.keys())
     state_matrix = state_table.loc[:, state_col_names].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
     if (not np.isfinite(state_matrix).all()) or np.any(state_matrix < 0):
@@ -1067,8 +1077,7 @@ def _read_direct_3di_state_tensor(g, paths, tip_3di_by_name, selected_branch_ids
     bad_sums = (~missing_state_rows) & (np.abs(probability_sums - 1.0) > 1e-3)
     if bad_sums.any():
         raise ValueError("Direct .state probability rows should sum to 1.")
-    if missing_state_rows.any():
-        state_matrix[missing_state_rows, :] = 0
+    is_valid_row = (row_node_ids >= 0) & ~missing_state_rows
     for col_idx, col in enumerate(state_col_names):
         values = state_matrix[:, col_idx]
         if not np.any(values):

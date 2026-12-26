@@ -1,4 +1,89 @@
-"""Bounded-memory TSV output using pandas' compiled CSV writer."""
+"""TSV input and output for pandas."""
+
+from collections.abc import Iterable, Iterator
+import re
+
+
+_UNQUOTED = re.compile(r'[^\t#\r\n]*')
+_QUOTED = re.compile(r'[^"]*(?:""[^"]*)*')
+
+
+def _records(handle: Iterable[str]) -> Iterator[tuple[int, list[str]]]:
+    """Keep raw TSV fields, including quoted tabs, newlines and # characters."""
+    row = []
+    quoted: list[str] = []
+    for number, line in enumerate(handle, 1):
+        if '\x00' in line:
+            raise ValueError(f'NUL byte on line {number}.')
+        if not quoted and '"' not in line:
+            text = line.partition('#')[0].rstrip('\r\n')
+            if text.strip(' '):
+                yield number, text.split('\t')
+            continue
+        if not quoted and line.lstrip(' ').startswith('#'):
+            continue
+        pos = 0
+        while True:
+            start = pos
+            if quoted or line.startswith('"', pos):
+                part = _QUOTED.match(line, pos if quoted else pos + 1)
+                assert part is not None  # Both field patterns can match the empty string.
+                if part.end() == len(line):  # The quoted field continues on the next line.
+                    quoted.append(line[pos:])
+                    break
+                pos = part.end() + 1
+                while pos < len(line) and line[pos] == ' ':
+                    pos += 1
+                if pos < len(line) and line[pos] not in '\t#\r\n':
+                    raise ValueError(f'Unexpected text after closing quote on line {number}.')
+                quoted.append(line[start:pos])
+                row.append(''.join(quoted))
+                quoted.clear()
+            else:
+                part = _UNQUOTED.match(line, pos)
+                assert part is not None
+                pos = part.end()
+                row.append(line[start:pos])
+            if pos == len(line) or line[pos] != '\t':
+                yield number, row
+                row = []
+                break
+            pos += 1
+    if quoted:
+        raise ValueError(f'Unterminated quoted field at line {number}.')
+
+
+class CheckedReader:
+    """Stream quoted TSV records to pandas, checking widths before any column selection."""
+
+    def __init__(self, handle):
+        self.records = _records(handle)
+        _, header = next(self.records, (0, []))
+        self.width = len(header)
+        names, self.positions = self._select_columns(header)
+        self.pending = '\t'.join(names) + '\n'
+
+    def _select_columns(self, header: list[str]) -> tuple[Iterable[str], list[int] | None]:
+        return header, None
+
+    def read(self, size=-1):
+        lines = [self.pending]
+        length = len(self.pending)
+        while size < 0 or length < size:
+            record = next(self.records, None)
+            if record is None:
+                break
+            number, row = record
+            if len(row) != self.width:
+                raise ValueError(f'Line {number}: expected {self.width} fields, found {len(row)}.')
+            if self.positions is not None:
+                row = [row[i] for i in self.positions]
+            line = '\t'.join(row) + '\n'
+            lines.append(line)
+            length += len(line)
+        text = ''.join(lines)
+        self.pending = text[size:] if size >= 0 else ''
+        return text[:size] if size >= 0 else text
 
 
 def write_dataframe(

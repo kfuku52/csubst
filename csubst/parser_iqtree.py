@@ -25,6 +25,7 @@ from csubst import runtime
 from csubst import sequence
 from csubst import sequence_io
 from csubst import tree
+from csubst import tsv
 from csubst import ete
 from csubst._extensions import load_optional_extension
 
@@ -692,63 +693,14 @@ def read_state_header(g):
     return g
 
 
-_RATE_UNQUOTED = re.compile(r'[^\t#\r\n]*')
-_RATE_QUOTED = re.compile(r'[^"]*(?:""[^"]*)*')
-
-
-def _rate_records(handle):
-    """Keep raw TSV fields, including quoted tabs, newlines and # characters."""
-    row = []
-    quoted = []
-    for number, line in enumerate(handle, 1):
-        if '\x00' in line:
-            raise ValueError(f'NUL byte on line {number}.')
-        if not quoted and '"' not in line:
-            text = line.partition('#')[0].rstrip('\r\n')
-            if text.strip(' '):
-                yield number, text.split('\t')
-            continue
-        if not quoted and line.lstrip(' ').startswith('#'):
-            continue
-        pos = 0
-        while True:
-            start = pos
-            if quoted or line.startswith('"', pos):
-                part = _RATE_QUOTED.match(line, pos if quoted else pos + 1)
-                if part.end() == len(line):  # The quoted field continues on the next line.
-                    quoted.append(line[pos:])
-                    break
-                pos = part.end() + 1
-                while pos < len(line) and line[pos] == ' ':
-                    pos += 1
-                if pos < len(line) and line[pos] not in '\t#\r\n':
-                    raise ValueError(f'Unexpected text after closing quote on line {number}.')
-                quoted.append(line[start:pos])
-                row.append(''.join(quoted))
-                quoted.clear()
-            else:
-                pos = _RATE_UNQUOTED.match(line, pos).end()
-                row.append(line[start:pos])
-            if pos == len(line) or line[pos] != '\t':
-                yield number, row
-                row = []
-                break
-            pos += 1
-    if quoted:
-        raise ValueError(f'Unterminated quoted field at line {number}.')
-
-
-class _RateTableReader:
+class _RateTableReader(tsv.CheckedReader):
     """Check the full row width but pass only the original site and rate fields to pandas."""
 
-    def __init__(self, handle):
-        self.records = _rate_records(handle)
-        _, header = next(self.records, (0, []))
+    def _select_columns(self, header):
         if not header:
             raise ValueError('Missing site-rate header.')
-        self.width = len(header)
         self.columns = {}
-        self.positions = []
+        positions = []
         for index, field in enumerate(header):
             name = field.strip()
             if field.startswith('"'):
@@ -759,29 +711,12 @@ class _RateTableReader:
             if key in self.columns:
                 raise ValueError(f'Duplicate {name} column in site-rate header.')
             self.columns[key] = name
-            self.positions.append(index)
+            positions.append(index)
         if 'site' not in self.columns:
             raise ValueError('Unable to find Site column in header.')
         if 'rate' not in self.columns and 'c_rate' not in self.columns:
             raise ValueError('Unable to find site-rate column ("C_Rate" or "Rate") in header.')
-        self.pending = '\t'.join(self.columns.values()) + '\n'
-
-    def read(self, size=-1):
-        lines = [self.pending]
-        length = len(self.pending)
-        while size < 0 or length < size:
-            record = next(self.records, None)
-            if record is None:
-                break
-            number, row = record
-            if len(row) != self.width:
-                raise ValueError(f'Line {number}: expected {self.width} fields, found {len(row)}.')
-            line = '\t'.join(row[i] for i in self.positions) + '\n'
-            lines.append(line)
-            length += len(line)
-        text = ''.join(lines)
-        self.pending = text[size:] if size >= 0 else ''
-        return text[:size] if size >= 0 else text
+        return self.columns.values(), positions
 
 
 def read_rate(g):

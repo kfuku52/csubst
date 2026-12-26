@@ -264,6 +264,12 @@ If CSUBST encounters gzip corruption while reading an IQ-TREE `.state.gz`
 header or streaming its rows, the CLI reports the path and cause and exits
 with status 2. Header-only reads do not scan the rest of the file.
 
+Direct 3Di reconstruction matches each `Node` in a `.state` file literally,
+including names such as `001` and `NA`. Only internal nodes receive ancestral
+probabilities. Tip observations come from the alignment. CSUBST reports the
+file path and cause for NUL bytes, rows with fewer or more fields than the
+header, and corrupt gzip data.
+
 When reading an IQ-TREE checkpoint (`.ckp.gz`) for a fitted codon model,
 hybrid omega audit, or direct 3Di model, the CLI reports the path and cause
 of gzip corruption and exits with status 2. This includes zero-byte files.
