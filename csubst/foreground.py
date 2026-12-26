@@ -2,10 +2,10 @@ import numpy as np
 import pandas as pd
 
 import copy
-import itertools
 import re
 import sys
 import time
+from collections import Counter
 
 from csubst import combination
 from csubst import omega
@@ -611,21 +611,32 @@ def get_lineage_color_list():
     ]
     return lineage_colors
 
+def _compile_foreground_matcher(pattern):
+    return re.compile(pattern).fullmatch
+
+
 def get_fg_leaf_names(lineages, trait_name, g):
     fg_leaf_names = []
-    all_leaf_names = ete.get_leaf_names(g['tree'])
-    for i in np.arange(len(lineages)):
-        fg_leaf_names.append([])
-        is_lineage = (g['fg_df'].loc[:, trait_name] == lineages[i])
-        lineage_regex_names = g['fg_df'].loc[is_lineage, :].loc[:, 'name'].unique().tolist()
-        iter = itertools.product(all_leaf_names, lineage_regex_names)
-        lineage_leaf_names = [ln for ln, lr in iter if re.match('^' + lr + '$', ln)]
-        for lln in lineage_leaf_names:
-            match_leaves = [ln for ln in all_leaf_names if lln == ln]
-            if len(match_leaves) == 1:
-                fg_leaf_names[i].append(match_leaves[0])
+    leaf_counts = Counter(ete.get_leaf_names(g['tree']))
+    for lineage in lineages:
+        is_lineage = g['fg_df'][trait_name] == lineage
+        matchers = []
+        for pattern in g['fg_df'].loc[is_lineage, 'name'].unique():
+            try:
+                matchers.append(_compile_foreground_matcher(pattern))
+            except re.error as exc:
+                raise ValueError(
+                    f'Invalid --foreground regex "{pattern}" for trait "{trait_name}", lineage "{lineage}": {exc}'
+                ) from exc
+        lineage_leaf_names = []
+        for name, count in leaf_counts.items():
+            if not any(matches(name) for matches in matchers):
+                continue
+            if count == 1:
+                lineage_leaf_names.append(name)
             else:
-                print('The foreground leaf name cannot be identified:', lln, match_leaves)
+                print('The foreground leaf name cannot be identified:', name, [name] * count)
+        fg_leaf_names.append(lineage_leaf_names)
     return fg_leaf_names
 
 def annotate_lineage_foreground(lineages, trait_name, g):

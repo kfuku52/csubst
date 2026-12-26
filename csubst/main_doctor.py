@@ -223,7 +223,7 @@ def _summarize_foreground(rows, g, tree_summary):
     for trait_name in trait_names:
         trait_values = fg_df.loc[:, trait_name]
         is_foreground = ~trait_values.map(foreground._is_background_trait_value)
-        trait_patterns = fg_df.loc[is_foreground, "name"].astype(str).tolist()
+        trait_patterns = fg_df.loc[is_foreground, "name"].astype(str).unique().tolist()
         if len(trait_patterns) == 0:
             _warn(rows, "foreground_trait_" + str(trait_name), 'Trait "{}" had no non-zero foreground rows.'.format(trait_name), path=fg_path)
             continue
@@ -232,11 +232,11 @@ def _summarize_foreground(rows, g, tree_summary):
         invalid_patterns = list()
         for pattern in trait_patterns:
             try:
-                regex = re.compile("^" + pattern + "$")
+                matches_leaf = foreground._compile_foreground_matcher(pattern)
             except re.error as exc:
                 invalid_patterns.append("{} ({})".format(pattern, exc))
                 continue
-            matches = [leaf_name for leaf_name in leaf_names if regex.match(leaf_name)]
+            matches = [leaf_name for leaf_name in leaf_names if matches_leaf(leaf_name)]
             if len(matches) == 0:
                 unmatched_patterns.append(pattern)
                 continue

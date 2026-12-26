@@ -180,3 +180,39 @@ def test_main_doctor_treats_string_zero_foreground_rows_as_background(tmp_path):
     row = df.loc[df["check_name"] == "foreground_trait_traitA_matches", :].iloc[0]
     assert row["status"] == "pass"
     assert "matched 1 leaves" in row["message"]
+
+
+@pytest.mark.parametrize("rows, count", [
+    ("1\ts|s2\n", 1),
+    ("1\t(?i)S1\n", 1),
+    ("1\ts[12]\n1\ts1\n2\ts1\n", 2),
+])
+def test_doctor_counts_distinct_whole_leaf_matches(tmp_path, rows, count):
+    _write_doctor_inputs(tmp_path)
+    (tmp_path / "foreground.txt").write_text(rows + "0\t[\n", encoding="utf-8")
+
+    main_doctor.main_doctor(_base_doctor_config(tmp_path))
+
+    df = pd.read_csv(tmp_path / "doctor/csubst_doctor_summary.tsv", sep="\t").set_index("check_name")
+    row = df.loc["foreground_trait_PLACEHOLDER_matches"]
+    assert row["status"] == "pass"
+    assert f"matched {count} leaves" in row["message"]
+    assert "foreground_trait_PLACEHOLDER_regex" not in df.index
+
+
+def test_doctor_reports_invalid_regex_and_unmatched_patterns_together(tmp_path):
+    _write_doctor_inputs(tmp_path)
+    path = tmp_path / "foreground.txt"
+    path.write_text("name\ttraitA\n[\t1\ns1\t1\n*\t2\ns3\t2\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Doctor checks found issues"):
+        main_doctor.main_doctor(_base_doctor_config(tmp_path, fg_format=2))
+
+    df = pd.read_csv(tmp_path / "doctor/csubst_doctor_summary.tsv", sep="\t").set_index("check_name")
+    error = df.loc["foreground_trait_traitA_regex"]
+    assert error["status"] == "fail" and error["path"] == str(path)
+    assert "[ (unterminated character set at position 0)" in error["message"]
+    assert "* (nothing to repeat at position 0)" in error["message"]
+    matches = df.loc["foreground_trait_traitA_matches"]
+    assert matches["status"] == "warn"
+    assert "matched 1 leaves but had unmatched patterns: s3" in matches["message"]

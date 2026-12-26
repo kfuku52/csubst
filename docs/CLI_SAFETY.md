@@ -111,6 +111,11 @@ column of `--fg_format 1` and the first column of `--fg_format 2`. Names such
 as `001`, `NA`, `null`, `1e3`, and `True` keep their spelling. Empty names
 are invalid. In lineage columns, zero and missing values still mean background.
 
+Foreground selection and `doctor` require each regular expression to match
+the entire tree leaf name. For example, `A|B` matches only `A` and `B`, and
+`(?i)a` matches either `A` or `a`. Overlapping patterns in one lineage select
+each leaf once.
+
 `dataset --name PGK` writes `alignment.fa.gz`, `tree.nwk`, `foreground.txt`,
 and bundled IQ-TREE intermediate files with a provenance manifest. Repeating
 it in the same directory refuses existing destinations unless `--force yes`

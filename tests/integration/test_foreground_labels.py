@@ -56,6 +56,47 @@ def test_foreground_file_preserves_name_patterns(tmp_path, fg_format, pattern, t
     assert result["fg_ids"][trait].tolist() == [labels[tip]]
 
 
+@pytest.mark.parametrize("rows, expected", [
+    ("A|B\tL1\n", [["B", "A"]]),
+    ("(?i)a\tL1\n", [["A"]]),
+    ("A\tL1\n[AB]\tL1\nB\tL2\n", [["B", "A"], ["B"]]),
+])
+def test_foreground_matches_whole_leaves_once_per_lineage(tmp_path, rows, expected):
+    path = tmp_path / "foreground.tsv"
+    path.write_text("name\ttrait\n" + rows + "[\t0\n", encoding="utf-8")
+    tr = tree.add_numerical_node_labels(ete.PhyloNode("((B:1,AB:1):1,(A:1,BA:1):1);", format=1))
+    g = dict(foreground=str(path), fg_format=2, tree=tr, fg_stem_only=True)
+
+    result = foreground.get_foreground_branch(g, write=False)
+
+    assert result["fg_leaf_names"]["trait"] == expected
+    labels = {node.name: ete.get_prop(node, "numerical_label") for node in ete.get_leaves(tr)}
+    assert result["fg_ids"]["trait"].tolist() == sorted({labels[name] for group in expected for name in group})
+
+
+def test_foreground_reports_invalid_regex_even_after_match_all(tmp_path):
+    path = tmp_path / "foreground.tsv"
+    path.write_text("name\ttraitA\n.*\tL1\n[\tL1\n", encoding="utf-8")
+    tr = tree.add_numerical_node_labels(ete.PhyloNode("(A:1,B:1);", format=1))
+    g = dict(foreground=str(path), fg_format=2, tree=tr, fg_stem_only=True)
+
+    with pytest.raises(ValueError) as exc:
+        foreground.get_foreground_branch(g, write=False)
+
+    message = str(exc.value)
+    assert "foreground" in message and "traitA" in message and "L1" in message
+    assert "[" in message and "unterminated character set" in message
+
+
+def test_foreground_reports_duplicate_tree_leaves(capsys):
+    g = {
+        "tree": ete.PhyloNode("((A:1,A:1):1,B:1);", format=1),
+        "fg_df": pd.DataFrame({"name": ["[AB]", "A"], "trait": [1, 1]}),
+    }
+    assert foreground.get_fg_leaf_names([1], "trait", g) == [["B"]]
+    assert "The foreground leaf name cannot be identified: A ['A', 'A']" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("fg_format, contents", [(1, "1\t\n"), (2, "name\ttrait\n\t1\n")])
 def test_read_foreground_file_rejects_empty_sequence_name(tmp_path, fg_format, contents):
     path = tmp_path / "foreground.tsv"
