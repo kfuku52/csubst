@@ -90,6 +90,7 @@ def input_paths(
                 yield 'input --' + dest, candidate
                 if dest == 'iqtree_state':
                     yield 'input IQ-TREE checkpoint', candidate.removesuffix('.state') + '.ckp.gz'
+                    yield output_safety.iqtree_manifest_input(candidate)
                 if dest in local_search_config.DATABASE_PATH_OPTIONS:
                     for filename in local_search_config.database_files(dest, candidate):
                         yield 'input --' + dest, filename

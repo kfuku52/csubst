@@ -94,6 +94,63 @@ def test_scan_fit_passes_seed_and_retains_checkpoint_for_precise_models(tmp_path
     assert created[0].exists()  # GY sidecars are shared by every estimator and command.
 
 
+@pytest.mark.parametrize('model', ['GY+F', 'ECMK07_GY0K+F+R4'])
+@pytest.mark.parametrize('collision', [None, 'foreground', 'log', 'other_manifest'])
+def test_fit_can_only_replace_its_own_manifest(tmp_path, monkeypatch, model, collision):
+    from pathlib import Path
+
+    from csubst import cli, cli_io, iqtree_fit, output_safety, resource_cache, runtime
+
+    monkeypatch.chdir(tmp_path)
+    alignment = tmp_path / 'input.fa'
+    alignment.write_text('>A\nAAA\n>B\nAAC\n')
+    prefix = runtime.infer_iqtree_output_prefix(alignment, create_dir=True)
+    manifest = Path(prefix + '.state.csubst-manifest.json')
+    manifest.write_text('previous provenance')
+    state = Path(prefix + '.state')
+    state.write_text('previous state')
+    argv = ['search', '--alignment_file', str(alignment), '--iqtree_model', model]
+    log = tmp_path / 'run.log'
+    if collision == 'foreground':
+        (tmp_path / 'foreground.txt').hardlink_to(manifest)
+        argv += ['--foreground', 'foreground.txt']
+    elif collision == 'log':
+        log.symlink_to(manifest)
+    elif collision == 'other_manifest':
+        argv += ['--full_cds_alignment_file', 'other.fa']
+        other_prefix = runtime.infer_iqtree_output_prefix('other.fa')
+        Path(other_prefix + '.state.csubst-manifest.json').hardlink_to(manifest)
+
+    def fake_fit(command):
+        target = command[command.index('--prefix') + 1]
+        for ext in (*parser_iqtree._FIT_EXTENSIONS, 'ckp.gz'):
+            Path(target + '.' + ext).write_text('new fit')
+        return 0
+
+    monkeypatch.setattr(runtime, 'run_subprocess_tee', fake_fit)
+    monkeypatch.setattr(iqtree_fit, 'audit_hybrid_omega', lambda g: None)
+    parser = cli._build_parser()
+    args = parser.parse_args(argv)
+    protected = list(cli_io.input_paths(parser, args, argv))
+    protected.append(('log --log_file', str(log)))
+    g = dict(vars(args), rooted_tree=ete.PhyloNode('(A:.1,B:.2)R;', format=1))
+    with output_safety.output_context(protected):
+        if collision is None:
+            with pytest.raises(ValueError, match='input IQ-TREE provenance manifest'):
+                resource_cache.atomic_write_text(manifest, 'unrelated output')
+            parser_iqtree.run_iqtree_ancestral(g)
+            assert parser_iqtree.is_iqtree_manifest_compatible(g) == (True, '')
+            assert state.read_text() == 'new fit'
+        else:
+            with pytest.raises(ValueError, match='Output must not overwrite'):
+                parser_iqtree.run_iqtree_ancestral(g)
+            assert state.read_text() == 'previous state'
+            # The atomic writer must also reject a collision at publication.
+            with pytest.raises(ValueError, match='Output must not overwrite'):
+                parser_iqtree._write_iqtree_manifest(g)
+            assert manifest.read_text() == 'previous provenance'
+
+
 @pytest.mark.parametrize('retry_gain', [None, 0., 10.])
 def test_guarded_fit_publishes_only_a_verified_improvement(tmp_path, monkeypatch, retry_gain):
     from pathlib import Path

@@ -15,6 +15,13 @@ class _OutputState(TypedDict):
 _active: ContextVar[_OutputState | None] = ContextVar('csubst_output_safety', default=None)
 
 
+def iqtree_manifest_input(state_path):
+    # Multiple states can be protected together. A fit's mutable label must
+    # not exempt an alias of a different state's manifest.
+    state_path = os.path.abspath(state_path)
+    return f'input IQ-TREE provenance manifest for {state_path}', state_path + '.csubst-manifest.json'
+
+
 def same_path(left, right):
     if os.path.realpath(left) == os.path.realpath(right):
         return True

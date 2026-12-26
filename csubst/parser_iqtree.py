@@ -376,7 +376,7 @@ def _infer_iqtree_output_prefix_from_alignment(alignment_file):
     return runtime.infer_iqtree_output_prefix(alignment_file=alignment_file)
 
 
-def _get_iqtree_manifest_path(g):
+def _get_iqtree_manifest_input(g):
     state_path = str(g.get('path_iqtree_state', '')).strip()
     if state_path == '':
         prefix = runtime.infer_iqtree_output_prefix(
@@ -384,7 +384,11 @@ def _get_iqtree_manifest_path(g):
             iqtree_outdir=g.get('iqtree_outdir', 'csubst_iqtree'),
         )
         state_path = prefix + '.state'
-    return os.path.abspath(state_path) + '.csubst-manifest.json'
+    return output_safety.iqtree_manifest_input(state_path)
+
+
+def _get_iqtree_manifest_path(g):
+    return _get_iqtree_manifest_input(g)[1]
 
 
 def _sha256_alignment_content(alignment_path):
@@ -439,13 +443,13 @@ def is_iqtree_manifest_compatible(g):
 
 
 def _write_iqtree_manifest(g):
-    manifest_path = _get_iqtree_manifest_path(g)
+    label, manifest_path = _get_iqtree_manifest_input(g)
     payload = json.dumps(
         _build_iqtree_manifest_context(g),
         sort_keys=True,
         indent=2,
     ) + '\n'
-    resource_cache.atomic_write_text(manifest_path, payload)
+    resource_cache.atomic_write_text(manifest_path, payload, mutable_input_label=label)
     return manifest_path
 
 
@@ -510,6 +514,12 @@ def _set_fit_paths(g, prefix):
     g.update({'path_iqtree_' + ext: prefix + '.' + ext for ext in _FIT_EXTENSIONS})
 
 
+def _validate_fit_manifest_destination(prefix):
+    label, manifest = output_safety.iqtree_manifest_input(prefix + '.state')
+    output_safety.validate_destination(manifest, mutable_input_label=label)
+    return Path(manifest)
+
+
 def _run_guarded_hybrid(g, command, prefix, previous_check):
     from csubst import iqtree_fit
 
@@ -555,9 +565,8 @@ def _run_guarded_hybrid(g, command, prefix, previous_check):
                 output_safety.validate_destination(path, mutable_input_label=mutable.get(name))
                 if path.exists() and not path.is_file():
                     raise ValueError('IQ-TREE output is not a regular file: {}'.format(path))
+            manifest = _validate_fit_manifest_destination(prefix)
             _set_fit_paths(g, prefix)
-            manifest = Path(_get_iqtree_manifest_path(g))
-            output_safety.validate_destination(manifest)
             manifest.unlink(missing_ok=True)
             for name, path in destinations.items():
                 os.replace(staged[name], path)
@@ -600,6 +609,9 @@ def run_iqtree_ancestral(g, force_notree_run=False, previous_omega_check=None):
         if iqtree_fit.checks_hybrid_omega(g):
             _run_guarded_hybrid(g, command, iqtree_prefix, previous_omega_check)
             return None
+        # Ordinary fits write directly to the shared prefix. Check before
+        # IQ-TREE can replace states still described by the old manifest.
+        _validate_fit_manifest_destination(iqtree_prefix)
         _run_iqtree(command)
         _set_fit_paths(g, iqtree_prefix)
         _write_iqtree_manifest(g)

@@ -8,6 +8,11 @@ collision exits with status 2 and leaves the input unchanged. Use a separate
 log filename; do not redirect the shell's stdout/stderr onto an input file,
 because shell redirection happens before CSUBST can check it.
 
+For an explicit `--iqtree_state` or an inferred state, CSUBST also protects
+the matching checkpoint and `<state-path>.csubst-manifest.json` from log and
+output collisions. A new IQ-TREE fit can replace its own provenance manifest
+only if the destination does not alias another protected input or the CLI log.
+
 Doctor checks all report destinations before opening its log. Dataset checks
 its generated files and provenance manifest before opening its log, including
 with `--force yes` and on parse errors. Search reserves

@@ -67,6 +67,60 @@ def test_log_collision_preserves_iqtree_checkpoint(tmp_path):
     assert '--log_file must not overwrite input IQ-TREE checkpoint' in result.stderr
 
 
+@pytest.mark.parametrize('state_source', ['explicit', 'inferred'])
+@pytest.mark.parametrize('alias', ['same', 'symlink', 'hardlink'])
+@pytest.mark.parametrize('parse_error', [False, True])
+def test_log_collision_preserves_iqtree_manifest(tmp_path, state_source, alias, parse_error):
+    from csubst.runtime import infer_iqtree_output_prefix
+
+    alignment = tmp_path / 'input.fa'
+    alignment.write_text('>A\nATGGCT\n>B\nATGGCC\n')
+    tree = tmp_path / 'tree.nwk'
+    tree.write_text('(A:0.1,B:0.1);')
+    args = ['doctor', '--alignment_file', alignment.name, '--rooted_tree_file', tree.name,
+            '--check_iqtree_exe', 'no']
+    if state_source == 'explicit':
+        state = tmp_path / 'custom.states'
+        args.append('--iqtree_state=' + state.name)
+    else:
+        iqtree_dir = tmp_path / 'fits'
+        iqtree_dir.mkdir()
+        args += ['--iqtree_outdir', str(iqtree_dir)]
+        state = Path(infer_iqtree_output_prefix(alignment, iqtree_dir, base_dir=tmp_path) + '.state')
+    manifest = Path(str(state) + '.csubst-manifest.json')
+    original = b'{"format": "csubst-iqtree-v2"}\n'
+    manifest.write_bytes(original)
+    log = manifest if alias == 'same' else tmp_path / 'alias.log'
+    if alias == 'symlink':
+        log.symlink_to(manifest)
+    elif alias == 'hardlink':
+        log.hardlink_to(manifest)
+    if parse_error:
+        args[1:1] = ['--threads', 'invalid']
+    result = run_csubst([*args, '--log_file', str(log)], tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert manifest.read_bytes() == log.read_bytes() == original
+    assert '--log_file must not overwrite input IQ-TREE provenance manifest' in result.stderr
+    if parse_error:
+        assert 'argument --threads' in result.stderr
+    assert 'Traceback' not in result.stderr
+
+
+def test_doctor_output_cannot_overwrite_iqtree_manifest(tmp_path):
+    (tmp_path / 'input.fa').write_text('>A\nATGGCT\n>B\nATGGCC\n')
+    (tmp_path / 'tree.nwk').write_text('(A:0.1,B:0.1);')
+    manifest = tmp_path / 'fit.state.csubst-manifest.json'
+    manifest.write_bytes(b'previous provenance\n')
+    summary = tmp_path / 'csubst_doctor_summary.json'
+    summary.hardlink_to(manifest)
+    result = run_csubst(['doctor', '--alignment_file', 'input.fa', '--rooted_tree_file', 'tree.nwk',
+                         '--check_iqtree_exe', 'no', '--iqtree_state', 'fit.state', '--outdir', str(tmp_path)], tmp_path)
+    assert result.returncode == 2
+    assert 'Output must not overwrite input IQ-TREE provenance manifest' in result.stderr
+    assert manifest.read_bytes() == summary.read_bytes() == b'previous provenance\n'
+    assert not (tmp_path / 'csubst.log').exists()
+
+
 @pytest.mark.parametrize('option,suffix', [('blastp_db', '.00.psq'), ('mmseqs_db', '_h.index')])
 def test_log_collision_preserves_local_database_sidecar(tmp_path, option, suffix):
     prefix = tmp_path / 'local database'
