@@ -55,6 +55,17 @@ def _plot_inputs(args):
     return args.benchmark_plot_inputs
 
 
+def _iqtree_state_companions(state_path: str) -> Iterator[tuple[str, str]]:
+    # Compressing just the .state file can leave both original companions in place.
+    states = [state_path]
+    stem, extension = os.path.splitext(state_path)
+    if extension.lower() == '.gz' and stem.endswith('.state'):
+        states.append(stem)
+    for state in states:
+        yield 'input IQ-TREE checkpoint', state.removesuffix('.state') + '.ckp.gz'
+        yield output_safety.iqtree_manifest_input(state)
+
+
 def input_paths(
     parser: argparse.ArgumentParser, args: argparse.Namespace,
     argv: Sequence[str],
@@ -132,8 +143,7 @@ def input_paths(
             for candidate in candidates:
                 yield 'input --' + dest, candidate
                 if dest == 'iqtree_state':
-                    yield 'input IQ-TREE checkpoint', candidate.removesuffix('.state') + '.ckp.gz'
-                    yield output_safety.iqtree_manifest_input(candidate)
+                    yield from _iqtree_state_companions(candidate)
                 if dest in local_search_config.DATABASE_PATH_OPTIONS:
                     for filename in local_search_config.database_files(dest, candidate):
                         yield 'input --' + dest, filename

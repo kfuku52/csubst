@@ -282,6 +282,36 @@ def test_log_collision_preserves_iqtree_checkpoint(tmp_path):
     assert '--log_file must not overwrite input IQ-TREE checkpoint' in result.stderr
 
 
+@pytest.mark.parametrize('companion', ['fit.ckp.gz', 'fit.state.csubst-manifest.json',
+                                       'fit.state.gz.ckp.gz', 'fit.state.gz.csubst-manifest.json'])
+def test_log_collision_preserves_gzip_state_companions(tmp_path, companion):
+    (tmp_path / 'input.fa').write_text('>A\nATGGCT\n>B\nATGGCC\n')
+    (tmp_path / 'tree.nwk').write_text('(A:0.1,B:0.1);')
+    (tmp_path / 'fit.state.gz').write_bytes(gzip.compress(b'states\n'))
+    log = tmp_path / companion
+    log.write_bytes(b'previous fit\n')
+    result = run_csubst(['doctor', '--alignment_file', 'input.fa', '--rooted_tree_file', 'tree.nwk',
+                         '--check_iqtree_exe', 'no', '--iqtree_state', 'fit.state.gz',
+                         '--log_file', str(log)], tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert '--log_file must not overwrite input IQ-TREE' in result.stderr
+    assert log.read_bytes() == b'previous fit\n'
+
+
+@pytest.mark.parametrize('companion', ['fit.ckp.gz', 'fit.state.csubst-manifest.json'])
+def test_parse_error_preserves_gzip_state_companion_alias(tmp_path, companion):
+    source = tmp_path / companion
+    source.write_bytes(b'previous fit\n')
+    log = tmp_path / 'alias.log'
+    log.symlink_to(source)
+    result = run_csubst(['doctor', '--threads', 'invalid', '--iqtree_state=fit.state.Gz',
+                         '--check_iqtree_exe', 'no', '--log_file', str(log)], tmp_path)
+    assert result.returncode == 2
+    assert 'argument --threads' in result.stderr
+    assert '--log_file must not overwrite input IQ-TREE' in result.stderr
+    assert source.read_bytes() == log.read_bytes() == b'previous fit\n'
+
+
 @pytest.mark.parametrize('state_source', ['explicit', 'inferred'])
 @pytest.mark.parametrize('alias', ['same', 'symlink', 'hardlink'])
 @pytest.mark.parametrize('parse_error', [False, True])
@@ -322,7 +352,8 @@ def test_log_collision_preserves_iqtree_manifest(tmp_path, state_source, alias, 
 
 
 @pytest.mark.parametrize('alignment', ['input.fa', '   '])
-def test_doctor_output_cannot_overwrite_iqtree_manifest(tmp_path, alignment):
+@pytest.mark.parametrize('state', ['fit.state', 'fit.state.gZ'])
+def test_doctor_output_cannot_overwrite_iqtree_manifest(tmp_path, alignment, state):
     (tmp_path / 'input.fa').write_text('>A\nATGGCT\n>B\nATGGCC\n')
     (tmp_path / 'tree.nwk').write_text('(A:0.1,B:0.1);')
     manifest = tmp_path / 'fit.state.csubst-manifest.json'
@@ -330,7 +361,7 @@ def test_doctor_output_cannot_overwrite_iqtree_manifest(tmp_path, alignment):
     summary = tmp_path / 'csubst_doctor_summary.json'
     summary.hardlink_to(manifest)
     result = run_csubst(['doctor', '--alignment_file', alignment, '--rooted_tree_file', 'tree.nwk',
-                         '--check_iqtree_exe', 'no', '--iqtree_state', 'fit.state', '--outdir', str(tmp_path)], tmp_path)
+                         '--check_iqtree_exe', 'no', '--iqtree_state', state, '--outdir', str(tmp_path)], tmp_path)
     assert result.returncode == 2
     assert 'Output must not overwrite input IQ-TREE provenance manifest' in result.stderr
     assert manifest.read_bytes() == summary.read_bytes() == b'previous provenance\n'
