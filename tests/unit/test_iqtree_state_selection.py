@@ -7,6 +7,11 @@ from csubst import tree
 from csubst import ete
 
 
+@pytest.fixture(autouse=True)
+def _isolate_state_tensor_memmap(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
+
+
 def _make_state_tensor_g(tmp_path, alignment_text):
     alignment_file = tmp_path / "toy.fa"
     state_file = tmp_path / "toy.state.tsv"

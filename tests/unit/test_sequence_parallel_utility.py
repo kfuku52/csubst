@@ -135,7 +135,8 @@ def test_cdn2nsy_state_sums_recoded_codon_groups():
     np.testing.assert_allclose(out, expected, atol=1e-12)
 
 
-def test_cdn2pep_state_selected_branch_ids_keeps_global_branch_index():
+def test_cdn2pep_state_selected_branch_ids_keeps_global_branch_index(monkeypatch, tmp_path):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
     g = {
         "amino_acid_orders": np.array(["K", "N"]),
         "synonymous_indices": {"K": [0, 1], "N": [2]},
