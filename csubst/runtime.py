@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 import weakref
 from collections.abc import MutableMapping
 from contextlib import contextmanager, suppress
@@ -463,13 +464,20 @@ def _set_staged_metadata(fd, staged, mode, *, times=None):
 
 
 @contextmanager
-def atomic_output_file(destination):
+def atomic_output_file(destination, *, creation_mode=None):
     """Yield a staging descriptor and path, then publish on successful exit.
 
-    This context owns the descriptor. Wrap it with closefd=False.
+    This context owns the descriptor. Wrap it with closefd=False. Staging is
+    private by default. An explicit creation mode is subject to the umask.
     """
     parent = os.path.dirname(destination) or "."
-    fd, staged = tempfile.mkstemp(prefix=".csubst-", suffix=".tmp", dir=parent)
+    if creation_mode is None:
+        fd, staged = tempfile.mkstemp(prefix=".csubst-", suffix=".tmp", dir=parent)
+    else:
+        # mkstemp always requests 0600. Let the OS apply the umask at creation.
+        staged = os.path.join(parent, f".csubst-{uuid.uuid4().hex}.tmp")
+        flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        fd = os.open(staged, flags, creation_mode)
     original = None
     try:
         try:

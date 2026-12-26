@@ -1,10 +1,14 @@
 import gzip
 import json
+import os
 from pathlib import Path
+import shutil
+import stat
 
 import pytest
 
 from csubst import main_dataset
+from csubst import output_safety
 from csubst import runtime
 
 
@@ -150,6 +154,185 @@ def test_copy_dataset_preflights_all_destinations(tmp_path, capsys, existing_kin
             assert existing.is_dir()
         else:
             assert existing.is_symlink()
+
+
+@pytest.mark.parametrize("name, target", [("alignment.fa", "alignment.fa.gz"), ("tree.nwk", "tree.nwk")])
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_dataset_failed_copy_preserves_destination(tmp_path, monkeypatch, name, target, force, error):
+    (tmp_path / ("PGK." + name)).write_bytes(b"new content")
+    out = tmp_path / "out"
+    out.mkdir()
+    destination = out / target
+    if force:
+        destination.write_bytes(b"previous")
+    unrelated = out / ".csubst-unrelated.tmp"
+    unrelated.write_bytes(b"keep")
+
+    def fail_copy(src, dst):
+        dst.write(src.read(3))
+        raise error("interrupted copy")
+
+    monkeypatch.setattr(shutil, "copyfileobj", fail_copy)
+    with pytest.raises(error, match="interrupted copy"):
+        main_dataset._copy_dataset_files("PGK", tmp_path, out, force=force)
+
+    expected = {unrelated, out / "csubst_iqtree"}
+    if force:
+        assert destination.read_bytes() == b"previous"
+        expected.add(destination)
+    assert set(out.rglob("*")) == expected
+    assert unrelated.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("kind, message", [
+    ("file", "--force yes"),
+    ("symlink", "not a regular file"),
+    ("hardlink", "hard-linked"),
+    ("log", "must not overwrite log"),
+])
+def test_dataset_rechecks_destination_after_copy(tmp_path, monkeypatch, kind, message):
+    (tmp_path / "PGK.alignment.fa").write_bytes(b">A\nAAA\n")
+    out = tmp_path / "out"
+    out.mkdir()
+    destination = out / "alignment.fa.gz"
+    other = tmp_path / "other"
+    other.write_bytes(b"keep")
+    log = tmp_path / "run.log"
+    copy = shutil.copyfileobj
+
+    def create_conflict(src, dst):
+        copy(src, dst)
+        if kind == "file":
+            destination.write_bytes(b"late")
+        elif kind == "symlink":
+            destination.symlink_to(other)
+        elif kind == "hardlink":
+            destination.hardlink_to(other)
+        else:
+            log.symlink_to(destination)
+
+    monkeypatch.setattr(shutil, "copyfileobj", create_conflict)
+    with output_safety.output_context([("log --log_file", log)]):
+        with pytest.raises(ValueError if kind == "log" else FileExistsError, match=message):
+            main_dataset._copy_dataset_files("PGK", tmp_path, out, force=kind != "file")
+
+    assert other.read_bytes() == b"keep"
+    assert not list(out.rglob("*.tmp"))
+    if kind == "file":
+        assert destination.read_bytes() == b"late"
+    elif kind == "log":
+        assert log.is_symlink() and not destination.exists()
+    else:
+        assert destination.samefile(other)
+        assert destination.is_symlink() == (kind == "symlink")
+
+
+def test_dataset_rechecks_manifest_and_keeps_completed_files(tmp_path, monkeypatch):
+    source, out, manifest = _prepare_dataset_with_manifest(tmp_path)
+    copy = shutil.copyfileobj
+
+    def create_manifest(src, dst):
+        copy(src, dst)
+        if src.name.endswith("tree.nwk"):
+            manifest.write_bytes(b"late")
+
+    monkeypatch.setattr(shutil, "copyfileobj", create_manifest)
+    with pytest.raises(FileExistsError, match="--force yes"):
+        main_dataset._copy_dataset_files("PGK", source, out)
+    assert manifest.read_bytes() == b"late"
+    assert (out / "tree.nwk").read_bytes() == (source / "PGK.tree.nwk").read_bytes()
+    assert not list(out.rglob("*.tmp"))
+
+
+def test_dataset_copy_modes_without_hard_links(tmp_path, monkeypatch):
+    def no_links(*args, **kwargs):
+        raise OSError("hard links unavailable")
+
+    monkeypatch.setattr(os, "link", no_links)
+    (tmp_path / "PGK.alignment.fa").write_bytes(b">A\nAAA\n")
+    source = tmp_path / "PGK.tree.nwk"
+    source.write_bytes(b"(A,B);")
+    source.chmod(0o751)
+    out = tmp_path / "out"
+    out.mkdir()
+    alignment = out / "alignment.fa.gz"
+    tree = out / "tree.nwk"
+    previous = os.umask(0o027)
+    try:
+        main_dataset._copy_dataset_files("PGK", tmp_path, out)
+        assert stat.S_IMODE(alignment.stat().st_mode) == 0o640
+        assert stat.S_IMODE(tree.stat().st_mode) == 0o751
+        alignment.chmod(0o604)
+        tree.chmod(0o600)
+        main_dataset._copy_dataset_files("PGK", tmp_path, out, force=True)
+        assert stat.S_IMODE(alignment.stat().st_mode) == 0o604
+        assert stat.S_IMODE(tree.stat().st_mode) == 0o751
+    finally:
+        os.umask(previous)
+
+
+@pytest.mark.parametrize("name, target", [
+    ("alignment.fa", "alignment.fa.gz"),
+    ("tree.nwk", "tree.nwk"),
+    ("extra.state.csubst-manifest.json", "extra.state.csubst-manifest.json"),
+])
+@pytest.mark.parametrize("late", [False, True])
+def test_dataset_force_respects_write_access(tmp_path, monkeypatch, name, target, late):
+    (tmp_path / "PGK.a.txt").write_bytes(b"first")
+    (tmp_path / ("PGK." + name)).write_bytes(b"new")
+    out = tmp_path / "out"
+    out.mkdir()
+    destination = out / target
+    destination.write_bytes(b"previous")
+    destination.chmod(0o444)
+    writable = os.access(destination, os.W_OK)
+    if late:
+        destination.chmod(0o644)
+        copy = shutil.copyfileobj
+
+        def revoke_write_access(src, dst):
+            copy(src, dst)
+            if src.name.endswith(name):
+                destination.chmod(0o444)
+
+        monkeypatch.setattr(shutil, "copyfileobj", revoke_write_access)
+
+    if writable:  # Privileged processes can still write a 0444 file.
+        main_dataset._copy_dataset_files("PGK", tmp_path, out, force=True)
+        data = destination.read_bytes()
+        assert (gzip.decompress(data) if target.endswith(".gz") else data) == b"new"
+    else:
+        with pytest.raises(PermissionError) as error:
+            main_dataset._copy_dataset_files("PGK", tmp_path, out, force=True)
+        assert error.value.filename == str(destination)
+        assert destination.read_bytes() == b"previous"
+        assert stat.S_IMODE(destination.stat().st_mode) == 0o444
+        assert (out / "a.txt").exists() == late
+    assert not list(out.rglob("*.tmp"))
+
+
+def test_dataset_force_replaces_read_only_generated_manifest(tmp_path):
+    source, out, manifest = _prepare_dataset_with_manifest(tmp_path)
+    manifest.write_text("previous")
+    manifest.chmod(0o444)
+    main_dataset._copy_dataset_files("PGK", source, out, force=True)
+    assert isinstance(json.loads(manifest.read_text()), dict)
+
+
+def test_dataset_gzip_is_reproducible_with_original_filename(tmp_path):
+    content = b">A\nAAA\n"
+    (tmp_path / "PGK.alignment.fa").write_bytes(content)
+    out = tmp_path / "out"
+    out.mkdir()
+    destination = out / "alignment.fa.gz"
+    main_dataset._copy_dataset_files("PGK", tmp_path, out)
+    first = destination.read_bytes()
+    main_dataset._copy_dataset_files("PGK", tmp_path, out, force=True)
+    assert destination.read_bytes() == first
+    assert first[4:8] == bytes(4)
+    assert first[3] & 0x08 and first[10:].startswith(b"alignment.fa\x00")
+    assert gzip.decompress(first) == content
 
 
 def test_copy_dataset_files_writes_fasta_as_gz(tmp_path):

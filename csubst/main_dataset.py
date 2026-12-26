@@ -1,6 +1,7 @@
 import gzip
 import os
 import shutil
+import stat
 
 from csubst import runtime
 from csubst import output_safety
@@ -17,11 +18,6 @@ def _is_plain_fasta_file_name(file_name):
 def _is_iqtree_intermediate_file_name(file_name):
     lower_name = str(file_name).lower()
     return lower_name.startswith('alignment.fa') and lower_name.endswith(_IQTREE_INTERMEDIATE_SUFFIXES)
-
-
-def _copy_file_as_gzip(path_from, path_to_gz):
-    with open(path_from, mode='rb') as src, gzip.open(path_to_gz, mode='wb') as dst:
-        shutil.copyfileobj(src, dst)
 
 
 def _build_dataset_copy_plan(name, dir_dataset, output_dir, iqtree_prefix):
@@ -74,7 +70,9 @@ def dataset_output_paths(name, output_dir='.', iqtree_outdir=None):
     return _dataset_destinations(copy_plan, output_dir, iqtree_prefix)
 
 
-def _validate_existing_destinations(destinations, *, force, output_dir='.'):
+def _validate_existing_destinations(destinations, *, force, output_dir='.', copy_paths=None):
+    for path in destinations:
+        output_safety.validate_destination(path)
     existing = [path for path in destinations if os.path.lexists(path)]
     unsafe_existing = [
         path for path in existing if os.path.islink(path) or not os.path.isfile(path)
@@ -93,6 +91,41 @@ def _validate_existing_destinations(destinations, *, force, output_dir='.'):
     for path in existing:
         if os.stat(path).st_nlink > 1:
             raise FileExistsError(f'Refusing to overwrite hard-linked dataset destination: {path}')
+    # CLI preflight has only the output names. The copy plan identifies
+    # actual copies even when a bundled file has a manifest-like name.
+    if copy_paths is None:
+        copy_paths = {p for p in existing if not os.fspath(p).endswith('.state.csubst-manifest.json')}
+    # Replacement only requires directory access. Check the file itself
+    # as a direct copy would, without creating or truncating it.
+    flags = os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    for path in existing:
+        if path in copy_paths:
+            os.close(os.open(path, flags))
+
+
+def _copy_dataset_file(path_from, path_to, operation, *, force, output_dir):
+    # gzip.open creates files under the umask and retains permissions on
+    # overwrite. Plain shutil.copy instead applies the source permissions.
+    if operation == 'gzip':
+        try:
+            mode = os.lstat(path_to).st_mode & 0o777
+        except FileNotFoundError:
+            mode = None
+    else:
+        mode = stat.S_IMODE(os.stat(path_from).st_mode)
+
+    creation_mode = 0o666 if mode is None else None
+    with runtime.atomic_output_file(path_to, creation_mode=creation_mode) as (fd, staged):
+        with open(path_from, 'rb') as src, os.fdopen(fd, 'wb', closefd=False) as dst:
+            if operation == 'gzip':
+                with gzip.GzipFile(filename=path_to, mode='wb', fileobj=dst, mtime=0) as gz:
+                    shutil.copyfileobj(src, gz)
+            else:
+                shutil.copyfileobj(src, dst)
+        if mode is not None:
+            runtime._set_staged_metadata(fd, staged, mode)
+        os.fsync(fd)
+        _validate_existing_destinations([path_to], force=force, output_dir=output_dir, copy_paths={path_to})
 
 
 def _copy_dataset_files(name, dir_dataset, output_dir='.', iqtree_outdir=None, force=False):
@@ -115,22 +148,22 @@ def _copy_dataset_files(name, dir_dataset, output_dir='.', iqtree_outdir=None, f
     # The generated provenance file is an output too. Check it before copying
     # anything, including when only an earlier manifest remains in the folder.
     destinations = _dataset_destinations(copy_plan, output_dir, iqtree_prefix)
-    for path in destinations:
-        output_safety.validate_destination(path)
-    _validate_existing_destinations(destinations, force=force, output_dir=output_dir)
+    _validate_existing_destinations(
+        destinations, force=force, output_dir=output_dir, copy_paths={path for _, path, _ in copy_plan},
+    )
     for path_from, path_to, operation in copy_plan:
         relative = os.path.relpath(path_to, start=output_dir)
         print(f"Copying {name} file: {relative}")
-        if operation == 'gzip':
-            _copy_file_as_gzip(path_from=path_from, path_to_gz=path_to)
-        else:
-            shutil.copy(path_from, path_to)
+        _copy_dataset_file(path_from, path_to, operation, force=force, output_dir=output_dir)
     if all(
         os.path.isfile(path)
         for path in [alignment_target, rooted_tree_target, iqtree_report_target, state_target]
     ):
         from csubst import parser_iqtree
 
+        _validate_existing_destinations(
+            [state_target + '.csubst-manifest.json'], force=force, output_dir=output_dir, copy_paths=(),
+        )
         manifest_path = parser_iqtree.write_dataset_iqtree_manifest(
             alignment_path=alignment_target,
             rooted_tree_path=rooted_tree_target,

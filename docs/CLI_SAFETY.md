@@ -220,6 +220,15 @@ is supplied. Even with `--force yes`, `dataset` stops before copying any files
 if a destination, including the provenance manifest, has multiple hard links.
 This is different from the search history behavior above.
 
+`dataset` stages each copy in its destination directory, rechecks the
+destination, and atomically replaces it only after the copy succeeds.
+Even with `--force yes`, replacing a copied file requires write access
+to that file as well as its directory.
+An interrupted copy leaves that destination absent or preserves its previous
+contents. Earlier copies stay in place if a later copy or the manifest fails.
+The checks do not lock the directory against concurrent writers. Generated
+FASTA gzip headers use the original filename and a zero timestamp.
+
 For analysis, each existing explicit or inferred IQ-TREE input (`.iqtree`,
 `.log`, `.rate`, `.state`, `.treefile`) must be a regular file or a symlink to
 one. CSUBST rejects directories, FIFOs, and other nonregular inputs before

@@ -286,6 +286,37 @@ def test_replace_file_preserves_replaced_source(tmp_path, monkeypatch, when, rep
     assert set(tmp_path.iterdir()) == {source, path, moved, destination}
 
 
+def test_atomic_output_file_creation_mode_respects_umask(tmp_path):
+    previous = os.umask(0o027)
+    try:
+        for mode, expected in [(None, 0o600), (0o666, 0o640)]:
+            destination = tmp_path / str(expected)
+            with runtime.atomic_output_file(destination, creation_mode=mode) as (fd, staged):
+                assert Path(staged).parent == tmp_path
+                assert stat.S_IMODE(os.fstat(fd).st_mode) == expected
+                os.write(fd, b"new")
+            assert destination.read_bytes() == b"new"
+            assert stat.S_IMODE(destination.stat().st_mode) == expected
+    finally:
+        os.umask(previous)
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_atomic_output_file_creation_mode_preserves_replaced_stage(tmp_path, interrupt):
+    destination = tmp_path / "output"
+    destination.write_bytes(b"old")
+    with pytest.raises(KeyboardInterrupt if interrupt else OSError):
+        with runtime.atomic_output_file(destination, creation_mode=0o666) as (fd, staged):
+            os.write(fd, b"partial")
+            stage = Path(staged)
+            stage.rename(tmp_path / "moved")
+            stage.write_bytes(b"keep")
+            if interrupt:
+                raise KeyboardInterrupt
+    assert stage.read_bytes() == b"keep"
+    assert destination.read_bytes() == b"old"
+
+
 @pytest.mark.parametrize("write", [resource_cache.atomic_write_text, output_manifest._write_text_atomic])
 def test_atomic_text_write_accepts_long_destination(tmp_path, write):
     destination = tmp_path / ("x" * 249)
