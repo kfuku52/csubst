@@ -415,12 +415,14 @@ def test_simulate_log_collision_preserves_expected_omega(tmp_path, parse_error):
     assert 'Output must not overwrite log --log_file' in result.stderr
 
 
-@pytest.mark.parametrize('source,alias', [
-    ('summary', 'same'), ('summary', 'symlink'), ('summary', 'hardlink'),
-    ('custom', 'hardlink'), ('manifest', 'same'),
+@pytest.mark.parametrize('source,alias,tail', [
+    ('summary', 'same', b''), ('summary', 'symlink', b''), ('summary', 'hardlink', b''),
+    ('custom', 'hardlink', b''), ('manifest', 'same', b''),
+    ('manifest', 'same', b'"unfinished'), ('custom', 'same', b'"unfinished'),
+    ('custom', 'hardlink', b'bad\xff\n'), ('custom', 'hardlink', b'bad\x00\n'),
 ])
 @pytest.mark.parametrize('error', [[], ['--unknown'], ['--benchmark_plot_format', 'invalid']])
-def test_benchmark_plot_protects_discovered_inputs(tmp_path, source, alias, error):
+def test_benchmark_plot_protects_discovered_inputs(tmp_path, source, alias, tail, error):
     work = tmp_path / 'work'
     work.mkdir()
     bench = tmp_path / 'bench' / 'nested'
@@ -430,8 +432,8 @@ def test_benchmark_plot_protects_discovered_inputs(tmp_path, source, alias, erro
     custom = bench / 'a\t"quoted".tsv'
     custom.write_bytes(b'custom summary\n')
     manifest = bench / 'a_outputs.tsv'
-    manifest.write_text('output_kind\toutput_file\toutput_path\n'
-                        'benchmark_summary_tsv\t"a\t""quoted"".tsv"\t/old/copy.tsv\n')
+    manifest.write_bytes(b'output_kind\toutput_file\toutput_path\n'
+                         b'benchmark_summary_tsv\t"a\t""quoted"".tsv"\t/old/copy.tsv\n' + tail)
     path = {'summary': summary, 'custom': custom, 'manifest': manifest}[source]
     original = path.read_bytes()
     log = path if alias == 'same' else work / 'alias.log'
@@ -447,7 +449,8 @@ def test_benchmark_plot_protects_discovered_inputs(tmp_path, source, alias, erro
     assert 'Traceback' not in result.stderr
 
 
-def test_plot_parse_error_checks_manifest_fallback_before_appending(tmp_path):
+@pytest.mark.parametrize('tail', ['', '"unfinished'])
+def test_plot_parse_error_checks_manifest_fallback_before_appending(tmp_path, tail):
     bench = tmp_path / 'bench'
     bench.mkdir()
     report = tmp_path / 'plot_benchmark_plot_overview.png'
@@ -455,7 +458,7 @@ def test_plot_parse_error_checks_manifest_fallback_before_appending(tmp_path):
     custom = tmp_path / 'custom.tsv'
     custom.hardlink_to(report)
     (bench / 'run_outputs.tsv').write_text(
-        f'output_kind\toutput_file\toutput_path\nbenchmark_summary_tsv\tmissing.tsv\t{custom}\n'
+        f'output_kind\toutput_file\toutput_path\nbenchmark_summary_tsv\tmissing.tsv\t{custom}\n{tail}'
     )
     log = tmp_path / 'plot.log'
     log.write_bytes(b'previous log\n')

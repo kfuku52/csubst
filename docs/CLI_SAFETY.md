@@ -158,6 +158,13 @@ the summary named by that row, preferring an existing local `output_file` over
 `output_path` when a benchmark has been copied. Discovery starts at
 `--benchmark_dir` and stays in that directory with `--benchmark_plot_recursive no`.
 
+If a manifest is unreadable, including because of invalid UTF-8, a NUL byte
+or a TSV parsing error, `benchmark-plot` warns and skips it for aggregation.
+It still protects the manifest and existing summaries named by complete
+rows before the error. Do not rely on protection for paths in the damaged
+row or later rows. A summary discovered by filename or through another
+readable manifest still contributes to the plot.
+
 `benchmark-plot` skips summaries with duplicate header names and reports the
 file path and repeated names. `status` and `status.1` are distinct.
 It also reports and skips the entire summary if a record has more fields
@@ -172,7 +179,7 @@ runs TSV, summary TSV and JSON, overview figure, and enabled output manifest
 for input aliases. Plot outputs must also be separate from the log. A collision
 exits with status 2 and leaves earlier logs and reports intact. Use a different
 `--outdir` or `--output_prefix` if the plot manifest would replace a benchmark
-manifest. A rerun can replace its own plot manifest.
+manifest. A rerun can replace its own valid plot manifest.
 
 `doctor` and `benchmark` stage the summary TSV and JSON together, including
 when checks or runs fail. `benchmark-plot` also stages the runs TSV and the

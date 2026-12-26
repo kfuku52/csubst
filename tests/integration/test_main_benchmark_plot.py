@@ -1,3 +1,4 @@
+import csv
 import gzip
 import json
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from csubst import benchmark_inputs
 from csubst import main_benchmark_plot
 from csubst import runtime
 
@@ -245,7 +247,7 @@ def test_plot_permissions(tmp_path, plot_input, stub_benchmark_renderer):
         assert (outdir / f"csubst_benchmark_plot_{suffix}").stat().st_mode & 0o777 == 0o640
 
 
-@pytest.mark.parametrize("destination", ["runs", "figure", "manifest", "log"])
+@pytest.mark.parametrize("destination", ["runs", "figure", "manifest", "log", "broken_manifest", "prior_row"])
 def test_direct_plot_checks_destinations_before_writing(
     tmp_path, plot_input, destination, stub_benchmark_renderer,
 ):
@@ -254,6 +256,15 @@ def test_direct_plot_checks_destinations_before_writing(
     log = tmp_path / "csubst.log"
     if destination == "manifest":
         _write_benchmark_manifest(tmp_path, plot_input)
+    elif destination == "broken_manifest":
+        (tmp_path / "csubst_outputs.tsv").write_bytes(b"output_kind\toutput_file\n\xff")
+    elif destination == "prior_row":
+        custom = tmp_path / "custom.tsv"
+        custom.write_bytes(b"prior summary\n")
+        (tmp_path / "bad_outputs.tsv").write_bytes(
+            b'output_kind\toutput_file\nbenchmark_summary_tsv\tcustom.tsv\n"unfinished'
+        )
+        figure.hardlink_to(custom)
     elif destination == "runs":
         runs.hardlink_to(plot_input)
     elif destination == "figure":
@@ -313,6 +324,44 @@ def test_collect_copied_benchmark_prefers_local_summary(tmp_path):
     rows["output_path"] = str(original)
     rows.to_csv(manifest, sep="\t", index=False)
     assert main_benchmark_plot._collect_benchmark_summary_paths(copied.parent, False) == [str(copied)]
+
+
+@pytest.mark.parametrize("damage", [
+    pytest.param(b'"unfinished', id="quote"),
+    pytest.param(b"\xff", id="utf8"),
+    pytest.param(b"\0", id="nul"),
+    pytest.param(b"x" * (csv.field_size_limit() + 1), id="field-limit"),
+])
+def test_damaged_manifest_protects_prior_rows_without_scoring_them(tmp_path, plot_input, damage):
+    custom = tmp_path / "custom.tsv"
+    good = tmp_path / "good.tsv"
+    alias = tmp_path / "alias.tsv"
+    custom.touch()
+    good.touch()
+    alias.hardlink_to(plot_input)
+    valid = _write_benchmark_manifest(tmp_path, good)
+    bad = tmp_path / "a_outputs.tsv"
+    bad.write_bytes(
+        b"\xef\xbb\xbfoutput_kind\toutput_file\tnote\r\n"
+        b'benchmark_summary_tsv\tcustom.tsv\t"two\nlines"\r\n'
+        b"benchmark_summary_tsv\talias.tsv\told\n"
+        b"benchmark_summary_tsv\tgood.tsv\tshared\n"
+        b"benchmark_summary_tsv\tmissing.tsv\tabsent\n"
+        b"benchmark_summary_tsv\tdamaged.tsv\t" + damage +
+        b"\nbenchmark_summary_tsv\tlater.tsv\tnext\n"
+    )
+    (tmp_path / "damaged.tsv").touch()
+    (tmp_path / "later.tsv").touch()
+
+    limit = csv.field_size_limit()
+    inputs = benchmark_inputs.discover(tmp_path, recursive=True)
+    assert csv.field_size_limit() == limit
+    assert inputs.summaries == [str(good), str(plot_input)]
+    assert {path for _, path in inputs.protected_paths()} == {
+        str(valid), str(bad), str(custom), str(good), str(plot_input),
+    }
+    assert len(inputs.warnings) == 1
+    assert f"Skipping unreadable manifest {bad}" in inputs.warnings[0]
 
 
 def test_discovery_never_opens_nonregular_manifests(tmp_path, monkeypatch, plot_input):
