@@ -88,9 +88,14 @@ def _collect_benchmark_summary_paths(root_dir, recursive):
 
 def _read_benchmark_runs(summary_path):
     try:
-        # Parse the header as data once so its width constrains the first record.
-        # Otherwise pandas can silently use extra leading fields as an index.
-        pd.read_csv(summary_path, sep="\t", header=None, nrows=2, dtype=str)
+        # Read the header as literal data before pandas renames duplicates.
+        # Its width also prevents extra first-record fields becoming an index.
+        header = pd.read_csv(
+            summary_path, sep="\t", header=None, nrows=2, dtype=str, keep_default_na=False,
+        ).iloc[0]
+        duplicates = header[header.duplicated()].unique().tolist()
+        if duplicates:
+            raise ValueError(f"duplicate header names: {duplicates}")
         df = pd.read_csv(summary_path, sep="\t", converters={"label": str})
     except Exception as exc:
         raise ValueError("Failed to read benchmark summary {}: {}".format(summary_path, exc)) from exc

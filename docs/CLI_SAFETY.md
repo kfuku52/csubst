@@ -135,8 +135,10 @@ the summary named by that row, preferring an existing local `output_file` over
 `output_path` when a benchmark has been copied. Discovery starts at
 `--benchmark_dir` and stays in that directory with `--benchmark_plot_recursive no`.
 
-`benchmark-plot` reports and skips the entire summary if a record has more
-fields than the header, even if the extra field is empty after a trailing tab.
+`benchmark-plot` skips summaries with duplicate header names and reports the
+file path and repeated names. `status` and `status.1` are distinct.
+It also reports and skips the entire summary if a record has more fields
+than the header, even if the extra field is empty after a trailing tab.
 Quoted tabs and newlines stay within their field. Required fields must be
 nonblank, but trailing optional fields may be omitted. The runs TSV and summary
 JSON preserve labels such as `001`, `NA`, and `true` as text. If no readable

@@ -371,6 +371,60 @@ def test_benchmark_plot_allows_missing_optional_fields(tmp_path, stub_benchmark_
 
 
 @pytest.fixture
+def duplicate_header_summaries(tmp_path):
+    header = "label\texpectation_method\tasrv\tnonsyn_recode\tsa_asr_mode\tpseudocount_mode\tstatus\telapsed_sec"
+    row = "bad\turn\teach\tno\tdirect\tnone\tpass\t1.25"
+    duplicates = [("status", "fail"), ("elapsed_sec", "9"), ("asrv", "pool"), ("label", "other")]
+    paths = {}
+    for i, (name, value) in enumerate(duplicates):
+        path = tmp_path / f"{i}_benchmark_summary.tsv"
+        path.write_text(f'{header}\t"{name}"\n{row}\t{value}\n', encoding="utf-8")
+        paths[str(path)] = name
+    return paths
+
+
+def test_benchmark_plot_skips_duplicate_headers(
+    tmp_path, plot_input, duplicate_header_summaries, capsys, stub_benchmark_renderer,
+):
+    outdir = tmp_path / "plot"
+    main_benchmark_plot.main_benchmark_plot({
+        "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+    })
+    payload = json.loads((outdir / "csubst_benchmark_plot_summary.json").read_text(encoding="utf-8"))
+    assert payload["counts"] == {
+        "summary_files": 1, "summary_files_skipped": 4, "runs": 1, "pass": 1, "fail": 0,
+    }
+    assert payload["skipped_summary_files"] == list(duplicate_header_summaries)
+    assert [row["benchmark_summary_tsv"] for row in payload["runs"]] == [str(plot_input)]
+    lines = capsys.readouterr().out.splitlines()
+    for path, name in duplicate_header_summaries.items():
+        assert any(
+            f"Skipping unreadable benchmark summary {path}" in line and "duplicate header" in line and name in line
+            for line in lines
+        )
+
+
+def test_benchmark_plot_fails_when_all_headers_have_duplicates(tmp_path, duplicate_header_summaries):
+    outdir = tmp_path / "plot"
+    with pytest.raises(ValueError, match="No readable benchmark summary TSV files were found"):
+        main_benchmark_plot.main_benchmark_plot({
+            "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+        })
+    assert not outdir.exists()
+
+
+def test_benchmark_plot_keeps_distinct_literal_headers(tmp_path):
+    path = tmp_path / "literal_benchmark_summary.tsv"
+    path.write_text(
+        "label\texpectation_method\tasrv\tnonsyn_recode\tsa_asr_mode\tpseudocount_mode\tstatus\tstatus.1\tNA\tNaN\n"
+        "NA\turn\teach\tno\tdirect\tnone\tfail\tpass\t1\t2\n",
+        encoding="utf-8",
+    )
+    runs = main_benchmark_plot._read_benchmark_runs(path)
+    assert runs.loc[0, ["label", "status", "status.1", "NA", "NaN"]].tolist() == ["NA", "fail", "pass", 1, 2]
+
+
+@pytest.fixture
 def overwide_summaries(tmp_path):
     header = "label\texpectation_method\tasrv\tnonsyn_recode\tsa_asr_mode\tpseudocount_mode\tstatus\telapsed_sec\n"
     row = "run001\turn\teach\tno\tdirect\tnone\tpass\t1.25"
