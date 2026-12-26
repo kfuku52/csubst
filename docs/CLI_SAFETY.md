@@ -205,6 +205,12 @@ column of `--fg_format 1` and the first column of `--fg_format 2`. Names such
 as `001`, `NA`, `null`, `1e3`, and `True` keep their spelling. Empty names
 are invalid. In lineage columns, zero and missing values still mean background.
 
+Both formats reject NUL bytes anywhere in the foreground text, including
+after decompression. The two literal characters `\0` are allowed. If a file
+contains NUL bytes, check its encoding and export it as UTF-8 text. `doctor`
+records NUL bytes and invalid or truncated gzip input as `foreground_parse`
+failures and writes its reports.
+
 For `--fg_format 2`, the first column can have any heading, such as `taxon`.
 CSUBST calls it `name` internally. Each remaining column needs a unique,
 nonblank trait name. Only the exact spelling `name` is reserved. Labels such

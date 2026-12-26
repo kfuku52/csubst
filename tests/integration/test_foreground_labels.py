@@ -108,6 +108,87 @@ def test_read_foreground_file_rejects_empty_sequence_name(tmp_path, fg_format, c
         foreground.read_foreground_file({"foreground": str(path), "fg_format": fg_format})
 
 
+@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
+@pytest.mark.parametrize("fg_format, contents", [
+    (1, "1\tA\0B\n"),
+    (1, "0\0x\tA\n"),
+    (2, "taxon\ttrait\nA\0B\t1\n"),
+    (2, "taxon\ttrait\nA\t0\0x\n"),
+    (2, 'taxon\t"trait\0B"\nA\t1\n'),
+])
+def test_read_foreground_file_rejects_nul(tmp_path, fg_format, contents, compressed):
+    path = tmp_path / ("foreground.tsv.gz" if compressed else "foreground.tsv")
+    data = contents.encode()
+    path.write_bytes(gzip.compress(data) if compressed else data)
+    with pytest.raises(ValueError) as exc:
+        foreground.read_foreground_file({"foreground": path, "fg_format": fg_format})
+    message = str(exc.value)
+    assert "--foreground" in message and str(path) in message and "NUL" in message
+    assert "\0" not in message
+
+
+@pytest.mark.parametrize("fg_format", [1, 2])
+@pytest.mark.parametrize("data", [
+    b"",
+    b"not gzip",
+    gzip.compress(b"")[:10] + b"\x07",  # Reserved DEFLATE block type after a valid gzip header.
+    gzip.compress(b"name\ttrait\nA\t1\n")[:-4],
+], ids=["empty", "bad-header", "bad-deflate", "truncated"])
+def test_read_foreground_file_reports_invalid_gzip(tmp_path, fg_format, data):
+    path = tmp_path / "foreground.tsv.gz"
+    path.write_bytes(data)
+    with pytest.raises(ValueError) as exc:
+        foreground.read_foreground_file({"foreground": str(path), "fg_format": fg_format})
+    message = str(exc.value)
+    assert "--foreground" in message and str(path) in message and "gzip" in message.lower()
+
+
+@pytest.mark.parametrize("fg_format", [1, 2])
+def test_read_foreground_file_leaves_truncated_gzip_stream_open(fg_format):
+    data = gzip.compress(b"name\ttrait\nA\t1\n")[:-4]
+    with gzip.open(io.BytesIO(data), "rt", encoding="utf-8") as stream:
+        with pytest.raises(ValueError) as exc:
+            foreground.read_foreground_file({"foreground": stream, "fg_format": fg_format})
+        assert "--foreground" in str(exc.value) and "gzip" in str(exc.value).lower()
+        assert not stream.closed
+
+
+@pytest.mark.parametrize("fg_format, contents", [
+    (1, '7\t"A\\0B\t#1"\nNA\t001\n'),
+    (2, 'taxon\ttrait\n"A\\0B\t#1"\t7\n001\tNA\n'),
+])
+@pytest.mark.parametrize("binary", [False, True], ids=["text", "bytes"])
+def test_read_foreground_file_preserves_literal_backslash_zero(fg_format, contents, binary):
+    prefix = "ignored\0prefix\n"
+    text = prefix + "# comment\n\n" + contents
+    stream = io.BytesIO(text.encode()) if binary else io.StringIO(text)
+    stream.seek(len(prefix))
+    result = foreground.read_foreground_file({"foreground": stream, "fg_format": fg_format})
+    assert not stream.closed
+    trait = "PLACEHOLDER" if fg_format == 1 else "trait"
+    expected = pd.DataFrame({"name": ["A\\0B\t#1", "001"], trait: [7, np.nan]})
+    pd.testing.assert_frame_equal(result, expected)
+
+
+@pytest.mark.parametrize("fg_format, first, last", [
+    (1, "1\tA\n", "1\tB\0C\n"),
+    (2, "taxon\ttrait\nA\t1\n", "B\0C\t1\n"),
+])
+@pytest.mark.parametrize("kind", ["text", "bytes", "gzip"])
+def test_read_foreground_file_rejects_late_nul(tmp_path, fg_format, first, last, kind):
+    # Put the NUL past the header reader's initial buffer.
+    text = first + "# comment\n" * 30000 + last
+    if kind == "gzip":
+        source = tmp_path / "late.tsv.gz"
+        source.write_bytes(gzip.compress(text.encode()))
+    else:
+        source = io.BytesIO(text.encode()) if kind == "bytes" else io.StringIO(text)
+    with pytest.raises(ValueError, match="--foreground.*NUL"):
+        foreground.read_foreground_file({"foreground": source, "fg_format": fg_format})
+    if kind != "gzip":
+        assert not source.closed
+
+
 def test_read_foreground_file_rejects_invalid_fg_format1_shape(tmp_path):
     foreground_file = tmp_path / "foreground.tsv"
     foreground_file.write_text("1\tA\tEXTRA\n", encoding="utf-8")
@@ -165,8 +246,12 @@ def test_read_foreground_file_uses_current_stream_position(binary):
     pd.testing.assert_frame_equal(result, expected)
 
 
-def test_read_foreground_file_accepts_nonseekable_stream():
-    chunks = iter(["taxon\tx", ".1\nA\t", "7\n", ""])
+@pytest.mark.parametrize("fg_format, chunks, trait", [
+    (1, ["7\t", "A\n", ""], "PLACEHOLDER"),
+    (2, ["taxon\tx", ".1\nA\t", "7\n", ""], "x.1"),
+])
+def test_read_foreground_file_accepts_nonseekable_stream(fg_format, chunks, trait):
+    chunks = iter(chunks)
 
     class Stream(io.TextIOBase):
         def readable(self):
@@ -176,9 +261,9 @@ def test_read_foreground_file_accepts_nonseekable_stream():
             return next(chunks)  # Any further read after EOF fails.
 
     stream = Stream()
-    result = foreground.read_foreground_file({"foreground": stream, "fg_format": 2})
+    result = foreground.read_foreground_file({"foreground": stream, "fg_format": fg_format})
     assert not stream.closed
-    pd.testing.assert_frame_equal(result, pd.DataFrame({"name": ["A"], "x.1": [7]}))
+    pd.testing.assert_frame_equal(result, pd.DataFrame({"name": ["A"], trait: [7]}))
 
 
 def test_read_foreground_file_leaves_invalid_stream_open():

@@ -2,10 +2,12 @@ import numpy as np
 import pandas as pd
 
 import copy
+import gzip
 import io
 import re
 import sys
 import time
+import zlib
 from collections import Counter
 
 from csubst import combination
@@ -742,9 +744,35 @@ def get_foreground_ids(g, write=True):
                     f.write(str(x)+'\n')
     return g
 
+
+class _ForegroundReader:
+    """Check each decompressed chunk before pandas can truncate fields at NUL."""
+
+    def __init__(self, handle, label):
+        self.handle = handle
+        self.label = label
+
+    def read(self, size=-1):
+        chunk = self.handle.read(size)
+        if isinstance(chunk, str):
+            chunk = chunk.encode('utf-8')
+        if b'\x00' in chunk:
+            raise ValueError(f'--foreground {self.label} contains a NUL byte. '
+                             'Check the encoding and export as UTF-8 text without NUL bytes.')
+        return chunk
+
+
+def _read_foreground_csv(source, **options):
+    if hasattr(source, 'read'):
+        # Caller streams are already checked or replayed from checked bytes.
+        return pd.read_csv(source, **options)
+    with pd.io.common.get_handle(source, 'rb', compression='infer', is_text=False) as handles:
+        return pd.read_csv(_ForegroundReader(handles.handle, source), **options)
+
+
 def _read_foreground_columns(source, **options):
     # Read the header as literal data before pandas renames blank or duplicate labels.
-    header = pd.read_csv(source, header=None, nrows=1, dtype=str, na_filter=False, **options)
+    header = _read_foreground_csv(source, header=None, nrows=1, dtype=str, na_filter=False, **options)
     traits = header.iloc[0, 1:].tolist()
     seen = set()
     for column, trait in enumerate(traits, start=2):
@@ -760,31 +788,52 @@ def _read_foreground_columns(source, **options):
 
 
 def read_foreground_file(g):
+    source = g['foreground']
+    label = source
+    reader = source
+    if hasattr(source, 'read'):
+        label = getattr(source, 'name', None) or '<stream>'
+        reader = _ForegroundReader(source, label)
+    try:
+        return _parse_foreground(reader, g['fg_format'])
+    except (gzip.BadGzipFile, EOFError, zlib.error, pd.errors.EmptyDataError) as exc:
+        # Other codecs can also raise EOFError for a truncated file.
+        if not (isinstance(exc, gzip.BadGzipFile)
+                or isinstance(getattr(source, 'buffer', source), gzip.GzipFile)
+                or pd.io.common.infer_compression(str(label), 'infer') == 'gzip'):
+            raise
+        # gzip treats a file with no first member as an empty stream.
+        if isinstance(exc, pd.errors.EmptyDataError):
+            raise pd.errors.EmptyDataError(f'{exc} for --foreground {label}. '
+                                           'Check the gzip file and table contents.') from exc
+        raise ValueError(f'Invalid gzip input for --foreground {label}. '
+                         f'Check for corruption or truncation. {exc}') from exc
+
+
+def _parse_foreground(source, fg_format):
     # Convert only the pattern column so pandas still infers lineage IDs and missing values.
-    if g['fg_format'] == 1:
-        fg_df = pd.read_csv(g['foreground'], sep='\t', comment='#', skip_blank_lines=True,
-                            header=None, converters={1: str})
+    options = dict(sep='\t', comment='#', skip_blank_lines=True)
+    if fg_format == 1:
+        fg_df = _read_foreground_csv(source, header=None, converters={1: str}, **options)
         if fg_df.shape[1]!=2:
             txt = 'With --fg_format 1, --foreground file should be a tab-separated two-column table without header. '
             txt += 'First column = lineage IDs; Second column = Regex-compatible sequence names'
             raise ValueError(txt)
         fg_df = fg_df.iloc[:,[1,0]]
         fg_df.columns = ['name','PLACEHOLDER']
-    elif g['fg_format'] == 2:
-        options = dict(sep='\t', comment='#', skip_blank_lines=True)
-        source = g['foreground']
+    elif fg_format == 2:
         if hasattr(source, 'read'):
             # Replay only the caller's remaining input, even for nonseekable streams.
             snapshot = io.BytesIO()
             while chunk := source.read(64 * 1024):
-                snapshot.write(chunk.encode('utf-8') if isinstance(chunk, str) else chunk)
+                snapshot.write(chunk)
             snapshot.seek(0)
             source = snapshot
         try:
             columns = _read_foreground_columns(source, **options)
             if isinstance(source, io.BytesIO):
                 source.seek(0)
-            fg_df = pd.read_csv(source, header=0, names=columns, converters={0: str}, **options)
+            fg_df = _read_foreground_csv(source, header=0, names=columns, converters={0: str}, **options)
         except pd.errors.ParserError as exc:
             raise ValueError(f'With --fg_format 2, check for mismatched columns in --foreground. {exc}') from exc
         # pandas can turn extra fields in the first row into an implicit index or MultiIndex.

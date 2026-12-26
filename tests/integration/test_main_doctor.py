@@ -263,6 +263,24 @@ def test_main_doctor_treats_string_zero_foreground_rows_as_background(tmp_path):
     assert "matched 1 leaves" in row["message"]
 
 
+def _check_foreground_parse_failure(tmp_path, path, fg_format):
+    with pytest.raises(ValueError, match="Doctor checks found issues.*foreground_parse"):
+        main_doctor.main_doctor(_base_doctor_config(tmp_path, foreground=str(path), fg_format=fg_format))
+
+    report = tmp_path / "doctor/csubst_doctor_summary"
+    df = pd.read_csv(report.with_suffix(".tsv"), sep="\t", keep_default_na=False)
+    payload = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
+    assert df.to_dict("records") == payload["rows"]
+    assert payload["counts"]["fail"] == 1
+    error = df.set_index("check_name").loc["foreground_parse"]
+    assert error["status"] == "fail" and error["path"] == str(path)
+    assert "--foreground" in error["message"]
+    assert "foreground_traits" not in df["check_name"].values
+    manifest = pd.read_csv(tmp_path / "doctor/csubst_outputs.tsv", sep="\t")
+    assert {"doctor_summary_tsv", "doctor_summary_json", "output_manifest"} <= set(manifest["output_kind"])
+    return error["message"]
+
+
 @pytest.mark.parametrize("contents", [
     "taxon\tname\ns1\t1\n",
     "taxon\tx\tx\ns1\t1\t2\n",
@@ -272,20 +290,22 @@ def test_doctor_reports_ambiguous_trait_headers(tmp_path, contents):
     _write_doctor_inputs(tmp_path)
     path = tmp_path / "foreground.txt"
     path.write_text(contents, encoding="utf-8")
+    message = _check_foreground_parse_failure(tmp_path, path, fg_format=2)
+    assert "--fg_format 2" in message
 
-    with pytest.raises(ValueError, match="Doctor checks found issues.*foreground_parse"):
-        main_doctor.main_doctor(_base_doctor_config(tmp_path, fg_format=2))
 
-    report = tmp_path / "doctor/csubst_doctor_summary"
-    df = pd.read_csv(report.with_suffix(".tsv"), sep="\t", keep_default_na=False)
-    payload = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
-    assert df.to_dict("records") == payload["rows"]
-    assert payload["counts"]["fail"] == 1
-    error = df.set_index("check_name").loc["foreground_parse"]
-    assert error["status"] == "fail" and error["path"] == str(path)
-    assert "--foreground" in error["message"] and "--fg_format 2" in error["message"]
-    manifest = pd.read_csv(tmp_path / "doctor/csubst_outputs.tsv", sep="\t")
-    assert {"doctor_summary_tsv", "doctor_summary_json", "output_manifest"} <= set(manifest["output_kind"])
+@pytest.mark.parametrize("fg_format, filename, data, reason", [
+    (1, "foreground.txt", b"1\ts1\0x\n", "NUL"),
+    (2, "foreground.txt.gz", gzip.compress(b"taxon\ttrait\0x\ns1\t1\n"), "NUL"),
+    (1, "foreground.txt.gz", b"not gzip", "gzip"),
+    (2, "foreground.txt.gz", gzip.compress(b"taxon\ttrait\ns1\t1\n")[:-4], "gzip"),
+])
+def test_doctor_reports_invalid_foreground_input(tmp_path, fg_format, filename, data, reason):
+    _write_doctor_inputs(tmp_path)
+    path = tmp_path / filename
+    path.write_bytes(data)
+    message = _check_foreground_parse_failure(tmp_path, path, fg_format)
+    assert str(path) in message and reason in message
 
 
 @pytest.mark.parametrize("rows, count", [
