@@ -159,6 +159,34 @@ def test_main_benchmark_writes_summary_for_pass_and_fail_runs(tmp_path, monkeypa
     assert (manifest.loc[manifest["output_kind"] == "benchmark_search_log", "file_exists"] == "Y").all()
 
 
+def test_benchmark_writes_strict_json_without_changing_summary_or_tsv(tmp_path):
+    summary = pd.DataFrame({
+        "status": ["pass"],
+        "label": ["inf"],
+        "score_max": [float("inf")],
+        "score_median": [float("-inf")],
+        "elapsed_sec": [float("nan")],
+        "error_message": [pd.NA],
+        "hit_rows": [3],
+        "flag": [True],
+    })
+    original = summary.copy()
+    g = _base_benchmark_config(tmp_path, outdir=str(tmp_path))
+
+    summary_tsv, summary_json = main_benchmark._write_benchmark_outputs(g, summary)
+
+    with open(summary_json, encoding="utf-8") as handle:
+        row, = json.load(handle, parse_constant=pytest.fail)["rows"]
+    assert row["score_max"] is None and row["score_median"] is None
+    assert row["elapsed_sec"] is None and row["error_message"] is None
+    assert row["label"] == "inf"
+    assert type(row["hit_rows"]) is int and row["hit_rows"] == 3
+    assert row["flag"] is True
+    pd.testing.assert_frame_equal(summary, original)
+    with open(summary_tsv, encoding="utf-8") as handle:
+        assert handle.read() == original.to_csv(sep="\t", index=False)
+
+
 def test_prepare_run_context_keeps_shared_cache_paths_at_benchmark_root(tmp_path):
     g = _base_benchmark_config(
         tmp_path,

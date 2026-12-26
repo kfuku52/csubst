@@ -8,6 +8,7 @@ import pandas as pd
 from csubst import output_manifest
 from csubst import output_safety
 from csubst import runtime
+from csubst import table
 from csubst import tsv
 
 
@@ -249,13 +250,6 @@ def _build_parameter_summary(runs, parameter_columns, metric_columns):
     return pd.DataFrame(rows)
 
 
-def _dataframe_records_for_json(df):
-    if df.shape[0] == 0:
-        return list()
-    json_df = df.astype(object).where(pd.notnull(df), None)
-    return json_df.to_dict(orient="records")
-
-
 def _humanize_name(value):
     return str(value).replace("_", " ")
 
@@ -449,11 +443,11 @@ def main_benchmark_plot(g):
         },
         "skipped_summary_files": list(skipped_summary_paths),
         "parameter_columns": list(parameter_columns),
-        "runs": _dataframe_records_for_json(runs),
-        "parameter_summary": _dataframe_records_for_json(parameter_summary),
+        "runs": table.dataframe_records_for_json(runs),
+        "parameter_summary": table.dataframe_records_for_json(parameter_summary),
     }
     with open(summary_json, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, ensure_ascii=True)
+        json.dump(payload, handle, indent=2, ensure_ascii=True, allow_nan=False)
     _plot_parameter_overview(
         runs=runs,
         parameter_summary=parameter_summary,

@@ -20,6 +20,7 @@ from csubst import omega_calibration, omega_null
 from csubst import recoding
 from csubst import recoding_config
 from csubst import runtime
+from csubst import table
 from csubst import tsv
 
 
@@ -580,13 +581,6 @@ def _write_benchmark_output_manifest(g, summary_tsv, summary):
     return manifest_path
 
 
-def _dataframe_records_for_json(df):
-    if df.shape[0] == 0:
-        return list()
-    json_df = df.astype(object).where(pd.notnull(df), None)
-    return json_df.to_dict(orient="records")
-
-
 def _write_benchmark_outputs(g, summary):
     summary_tsv = runtime.output_path(g, "benchmark_summary.tsv")
     summary_json = runtime.output_path(g, "benchmark_summary.json")
@@ -600,10 +594,10 @@ def _write_benchmark_outputs(g, summary):
         "ocn_column": str(g.get("benchmark_ocn_column", "OCNany2spe")),
         "min_score": float(g.get("benchmark_min_score", 5.0)),
         "min_ocn": float(g.get("benchmark_min_ocn", 2.0)),
-        "rows": _dataframe_records_for_json(summary),
+        "rows": table.dataframe_records_for_json(summary),
     }
     with open(summary_json, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, ensure_ascii=True)
+        json.dump(payload, handle, indent=2, ensure_ascii=True, allow_nan=False)
     print("Writing benchmark summary TSV: {}".format(summary_tsv), flush=True)
     print("Writing benchmark summary JSON: {}".format(summary_json), flush=True)
     return summary_tsv, summary_json

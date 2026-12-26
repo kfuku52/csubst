@@ -6,6 +6,13 @@ import time
 
 from csubst.output_stat import split_cutoff_stat_tokens
 
+
+def dataframe_records_for_json(df):
+    """Return records with missing values and numeric infinities mapped to JSON null."""
+    missing = df.isna() | df.isin([np.inf, -np.inf])
+    return df.astype(object).mask(missing, None).to_dict(orient="records")
+
+
 def _normalize_integer_like(values, column_name):
     arr = np.asarray(values, dtype=object).reshape(-1)
     normalized = []

@@ -204,6 +204,38 @@ def test_main_benchmark_plot_collects_manifest_and_fallback_outputs(tmp_path):
     assert (manifest.loc[:, "output_kind"] == "output_manifest").any()
 
 
+def test_benchmark_plot_writes_strict_json_and_keeps_raw_metrics(tmp_path, stub_benchmark_renderer):
+    parameters = {
+        "expectation_method": "codon_model",
+        "asrv": "each",
+        "nonsyn_recode": "no",
+        "sa_asr_mode": "direct",
+        "pseudocount_mode": "none",
+        "status": "pass",
+    }
+    elapsed = ["inf", "-inf", "", "1.5"]
+    _write_benchmark_summary(tmp_path / "bench", [
+        {**parameters, "label": f"run{i}", "elapsed_sec": value}
+        for i, value in enumerate(elapsed)
+    ])
+    outdir = tmp_path / "plot"
+    g = runtime.ensure_run_context({
+        "benchmark_dir": str(tmp_path),
+        "benchmark_plot_metrics": "elapsed_sec",
+        "outdir": str(outdir),
+        "output_prefix": "csubst",
+    })
+
+    main_benchmark_plot.main_benchmark_plot(g)
+
+    with (outdir / "csubst_benchmark_plot_summary.json").open(encoding="utf-8") as handle:
+        payload = json.load(handle, parse_constant=pytest.fail)
+    assert [row["elapsed_sec"] for row in payload["runs"]] == [None, None, None, 1.5]
+    assert {(row["elapsed_sec_n"], row["elapsed_sec_mean"]) for row in payload["parameter_summary"]} == {(1, 1.5)}
+    runs = pd.read_csv(outdir / "csubst_benchmark_plot_runs.tsv", sep="\t", dtype=str, keep_default_na=False)
+    assert runs["elapsed_sec"].tolist() == elapsed
+
+
 def test_main_benchmark_plot_defaults_status_only_for_legacy_summaries(tmp_path, stub_benchmark_renderer):
     parameters = {
         "expectation_method": "codon_model",
