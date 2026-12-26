@@ -531,6 +531,7 @@ def test_benchmark_archive_failure_keeps_original_logs(tmp_path, monkeypatch, fa
 
 @pytest.mark.parametrize('prefix, content, error, keep_going', [
     pytest.param('csubst', '', 'EmptyDataError', True, id='empty'),
+    pytest.param('csubst', 'OCNany2spe\tomegaCany2spe\n3\t6\x00.0\n', 'NUL', True, id='nul'),
     pytest.param('benchmark_run', 'OCNany2spe\tomegaCany2spe\n3\t"unfinished', 'ParserError', False, id='malformed-shared-log'),
 ])
 def test_benchmark_unreadable_table_preserves_search_logs(tmp_path, monkeypatch, prefix, content, error, keep_going):
@@ -554,6 +555,7 @@ def test_benchmark_unreadable_table_preserves_search_logs(tmp_path, monkeypatch,
     run_dir = Path(row['run_dir'])
     assert Path(row['run_log']) == run_dir / 'benchmark_run.log'
     assert Path(row['search_log']) == run_dir / f'{prefix}.log'
+    assert row['cb_tsv'] in row['error_message'] and error in row['error_message']
     for path in {row['run_log'], row['search_log']}:
         text = Path(path).read_text()
         assert 'diagnostic from search' in text and 'setup failed' not in text

@@ -134,6 +134,12 @@ configuration never counts an earlier table. If search returns an unreadable
 `<prefix>_cb_2.tsv`, the summary retains elapsed time and reports empty metrics.
 Each distinct log keeps the search output and gets one validation error.
 
+Both `benchmark` and `benchmark-plot` treat a NUL byte anywhere in a table
+as a read error, including in the header or an unused column. They check
+the decompressed input and report the affected path. `benchmark` fails
+that run with empty metrics. `benchmark-plot` skips the entire summary
+and records its path in `skipped_summary_files` if it writes a report.
+
 `benchmark-plot` protects discovered `*_benchmark_summary.tsv` files and
 `*_outputs.tsv` manifests with a `benchmark_summary_tsv` row. It also protects
 the summary named by that row, preferring an existing local `output_file` over

@@ -8,6 +8,35 @@ _UNQUOTED = re.compile(r'[^\t#\r\n]*')
 _QUOTED = re.compile(r'[^"]*(?:""[^"]*)*')
 
 
+class NulByteError(ValueError):
+    """A TSV contains a byte that would silently truncate a pandas field."""
+
+    def __init__(self, path):
+        super().__init__(f'{path}: NUL byte in TSV input.')
+
+
+class _NulCheckedReader:
+    """Check decompressed chunks as pandas requests them, before column selection."""
+
+    def __init__(self, handle, path):
+        self.handle = handle
+        self.path = path
+
+    def read(self, size: int) -> bytes:
+        chunk = self.handle.read(size)
+        if b'\x00' in chunk:
+            raise NulByteError(self.path)
+        return chunk
+
+
+def read_without_nul(path, **kwargs):
+    """Reject NUL bytes and leave TSV parsing and compression inference to pandas."""
+    import pandas as pd
+
+    with pd.io.common.get_handle(path, 'rb', compression='infer', is_text=False) as source:
+        return pd.read_csv(_NulCheckedReader(source.handle, path), sep='\t', **kwargs)
+
+
 def _records(handle: Iterable[str]) -> Iterator[tuple[int, list[str]]]:
     """Keep raw TSV fields, including quoted tabs, newlines and # characters."""
     row = []

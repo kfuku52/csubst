@@ -427,7 +427,10 @@ def _cb_summary_usecols(cb_path, score_col, ocn_col):
     try:
         with open(cb_path, encoding="utf-8", newline="") as handle:
             while line := handle.readline(line_limit):
-                if len(line) == line_limit or '"' in line or "\x00" in line or line.endswith("\r"):
+                if "\x00" in line:
+                    # Avoid re-reading a known bad wide table with all columns.
+                    raise tsv.NulByteError(cb_path)
+                if len(line) == line_limit or '"' in line or line.endswith("\r"):
                     return None
                 if tabs is None:
                     labels = line.rstrip("\r\n").split("\t")
@@ -453,12 +456,12 @@ def _read_cb_summary(cb_path, score_col, ocn_col, min_score, min_ocn):
         return row
     usecols = _cb_summary_usecols(cb_path, score_col, ocn_col)
     try:
-        df = pd.read_csv(cb_path, sep="\t", usecols=usecols)
+        df = tsv.read_without_nul(cb_path, usecols=usecols)
     except IndexError:
         if usecols is None:
             raise
         # pandas can misindex projected column names when warning about mixed types.
-        df = pd.read_csv(cb_path, sep="\t")
+        df = tsv.read_without_nul(cb_path)
     row["cb_rows"] = int(df.shape[0])
     has_ocn = ocn_col in df.columns
     if has_ocn:
@@ -567,6 +570,8 @@ def _run_single_config(base_g, config, run_dir):
                 min_score=base_g.get("benchmark_min_score", 5.0),
                 min_ocn=base_g.get("benchmark_min_ocn", 2.0),
             ))
+        except tsv.NulByteError as exc:
+            _fail_benchmark_validation(result, f"Could not read {exc}")
         except (OSError, ValueError) as exc:
             _fail_benchmark_validation(result, f"Could not read {cb_path}: {type(exc).__name__}: {exc}")
     if result["status"] != "pass":

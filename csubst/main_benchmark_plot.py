@@ -90,13 +90,15 @@ def _read_benchmark_runs(summary_path):
     try:
         # Read the header as literal data before pandas renames duplicates.
         # Its width also prevents extra first-record fields becoming an index.
-        header = pd.read_csv(
-            summary_path, sep="\t", header=None, nrows=2, dtype=str, keep_default_na=False,
+        header = tsv.read_without_nul(
+            summary_path, header=None, nrows=2, dtype=str, keep_default_na=False,
         ).iloc[0]
         duplicates = header[header.duplicated()].unique().tolist()
         if duplicates:
             raise ValueError(f"duplicate header names: {duplicates}")
-        df = pd.read_csv(summary_path, sep="\t", converters={"label": str})
+        df = tsv.read_without_nul(summary_path, converters={"label": str})
+    except tsv.NulByteError:
+        raise
     except Exception as exc:
         raise ValueError("Failed to read benchmark summary {}: {}".format(summary_path, exc)) from exc
     if df.shape[0] == 0:
@@ -389,7 +391,8 @@ def main_benchmark_plot(g):
         try:
             run_tables.append(_read_benchmark_runs(summary_path))
         except ValueError as exc:
-            print("Skipping unreadable benchmark summary {}: {}".format(summary_path, exc), flush=True)
+            detail = exc if isinstance(exc, tsv.NulByteError) else f"{summary_path}: {exc}"
+            print(f"Skipping unreadable benchmark summary {detail}", flush=True)
             skipped_summary_paths.append(os.path.abspath(summary_path))
     if len(run_tables) == 0:
         raise ValueError("No readable benchmark summary TSV files were found under {}.".format(benchmark_dir))

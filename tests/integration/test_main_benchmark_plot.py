@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 from pathlib import Path
@@ -368,6 +369,60 @@ def test_benchmark_plot_allows_missing_optional_fields(tmp_path, stub_benchmark_
         ("short", None, "unknown"), ("blank", 2.5, "unknown"),
     ]
     assert payload["counts"]["fail"] == 2
+
+
+def test_benchmark_plot_preserves_compressed_summary_fields(tmp_path):
+    path = tmp_path / "summary.tsv.gz"
+    path.write_bytes(gzip.compress(
+        b"label\texpectation_method\tasrv\tnonsyn_recode\tsa_asr_mode\tpseudocount_mode\telapsed_sec\tnote\n"
+        b'"#run\\0\npart two"\turn\teach\tno\tdirect\tnone\t1.25\t#literal\\0\n'
+        b"001\turn\teach\tno\tdirect\tnone\tNA\n"
+    ))
+    runs = main_benchmark_plot._read_benchmark_runs(path)
+    assert runs["label"].tolist() == ["#run\\0\npart two", "001"]
+    assert runs["note"].iloc[0] == "#literal\\0"
+    assert runs["status"].tolist() == ["pass", "pass"]
+    assert pd.api.types.is_float_dtype(runs["elapsed_sec"])
+    assert runs["elapsed_sec"].iloc[0] == 1.25
+    assert runs.loc[1, ["elapsed_sec", "note"]].isna().all()
+
+
+def test_benchmark_plot_skips_entire_summaries_with_nul(tmp_path, plot_input, capsys, stub_benchmark_renderer):
+    header = "label\texpectation_method\tasrv\tnonsyn_recode\tsa_asr_mode\tpseudocount_mode\tstatus\telapsed_sec\tnote\n"
+    row = "bad\turn\teach\tno\tdirect\tnone\tpass\t1.25\tok\n"
+    status = tmp_path / "status_benchmark_summary.tsv"
+    status.write_text(header + row.replace("pass", "pass\x00failed"), encoding="utf-8")
+    metric = tmp_path / "metrics.tsv.gz"
+    metric.write_bytes(gzip.compress((header + row.replace("1.25", "1.25\x0099")).encode()))
+    _write_benchmark_manifest(tmp_path, metric)
+    # Put the bad field beyond the header probe and the first pandas read.
+    late = tmp_path / "late_benchmark_summary.tsv"
+    late.write_text(header + row * 10_000 + row.replace("ok", '"ok\n\x00hidden"'), encoding="utf-8")
+
+    outdir = tmp_path / "plot"
+    main_benchmark_plot.main_benchmark_plot({
+        "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+    })
+    lines = capsys.readouterr().out.splitlines()
+    payload = json.loads((outdir / "csubst_benchmark_plot_summary.json").read_text(encoding="utf-8"))
+    assert set(payload["skipped_summary_files"]) == {str(status), str(metric), str(late)}
+    for path in payload["skipped_summary_files"]:
+        assert any(f"Skipping unreadable benchmark summary {path}" in line and "NUL" in line for line in lines)
+    assert payload["counts"] == {
+        "summary_files": 1, "summary_files_skipped": 3, "runs": 1, "pass": 1, "fail": 0,
+    }
+    assert [row["benchmark_summary_tsv"] for row in payload["runs"]] == [str(plot_input)]
+
+
+def test_benchmark_plot_rejects_nul_header_when_no_other_summary(tmp_path, plot_input, capsys):
+    plot_input.write_bytes(plot_input.read_bytes().replace(b"label", b"label\x00suffix"))
+    outdir = tmp_path / "plot"
+    with pytest.raises(ValueError, match="No readable benchmark summary TSV files were found"):
+        main_benchmark_plot.main_benchmark_plot({
+            "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+        })
+    assert any(str(plot_input) in line and "NUL" in line for line in capsys.readouterr().out.splitlines())
+    assert not outdir.exists()
 
 
 @pytest.fixture

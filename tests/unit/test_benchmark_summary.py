@@ -118,8 +118,27 @@ def test_summary_preserves_errors_in_discarded_fields(tmp_path, last_row, error)
         _summary(path)
 
 
+@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.parametrize("width", [3, 32])
+@pytest.mark.parametrize("header, row", [
+    pytest.param("score\tocn\tnote", "6\x00.0\t2\tok", id="score"),
+    pytest.param("score\x00suffix\tocn\tnote", "6\t2\tok", id="header"),
+    pytest.param("score\tocn\tnote", "6\t2\tok\x00hidden", id="unused"),
+])
+def test_summary_rejects_nul_before_scoring(tmp_path, compressed, width, header, row):
+    path = tmp_path / ("cb_2.tsv.gz" if compressed else "cb_2.tsv")
+    columns = "".join(f"unused_{i}\t" for i in range(width - 3))
+    prefix = "0\t" * (width - 3)
+    data = f"{columns}{header}\n{prefix}5\t2\tok\n{prefix}{row}\n".encode()
+    path.write_bytes(gzip.compress(data) if compressed else data)
+    with pytest.raises(ValueError, match="NUL") as error:
+        _summary(path)
+    assert str(path) in str(error.value)
+
+
 @pytest.mark.parametrize("content, score", [
     ('score\tnote\tocn\n"8"\t"two\tfields\nand lines"\t3\n', "score"),
+    ("score\tnote\tocn\n8\t#literal\\0\t3\n", "score"),
     ("score\tocn\tnote\nindex\t8\t3\tok\n", "score"),
     ("score\tscore\tocn\n1\t8\t3\n", "score.1"),
 ])
