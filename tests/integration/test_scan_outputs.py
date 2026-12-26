@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import numpy as np
@@ -142,6 +143,57 @@ def test_scan_worker_memmap_round_trip(tmp_path, monkeypatch, layout):
         for copy in owned:
             copy.cleanup()
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("run_dir", [None, "borrowed/run"])
+def test_scan_worker_copy_scratch_directory(tmp_path, monkeypatch, run_dir):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CSUBST_TMPDIR", "base")
+    monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
+    if run_dir:
+        monkeypatch.setenv("CSUBST_RUN_TMPDIR", run_dir)
+    scratch = tmp_path / (run_dir or "base")
+    values = np.arange(6).reshape(2, 3)
+    owned = []
+    try:
+        packed = substitution_scan._pack_scan_array_for_worker(values, "test", owned, min_copy_bytes=0)
+        copy, = owned
+        assert Path(copy).parent == scratch
+        assert Path(packed["filename"]) == Path(copy)
+        assert os.environ.get("CSUBST_RUN_TMPDIR") == run_dir
+        assert os.environ["CSUBST_TMPDIR"] == "base"
+        if run_dir:
+            assert not (tmp_path / "base").exists()
+        monkeypatch.chdir(scratch)
+        reopened = substitution_scan._unpack_scan_tensor_for_worker(packed)
+        assert isinstance(reopened, np.memmap) and not reopened.flags.writeable
+        np.testing.assert_array_equal(reopened, values, strict=True)
+    finally:
+        for copy in owned:
+            copy.cleanup()
+    assert not list(scratch.iterdir())
+
+
+@pytest.mark.parametrize("variable", ["CSUBST_TMPDIR", "CSUBST_RUN_TMPDIR"])
+def test_scan_worker_copy_rejects_invalid_scratch(tmp_path, monkeypatch, variable):
+    invalid = tmp_path / "file"
+    invalid.write_bytes(b"keep")
+    monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
+    monkeypatch.setenv("CSUBST_TMPDIR", str(tmp_path / "unused"))
+    monkeypatch.setenv(variable, str(invalid))
+    owned = []
+    values = np.arange(6)
+    pack = substitution_scan._pack_scan_array_for_worker
+    assert pack(values, "small", owned) is values
+    try:
+        with pytest.raises(OSError):
+            pack(values, "test", owned, min_copy_bytes=0)
+        assert not owned
+    finally:
+        for copy in owned:
+            copy.cleanup()
+    assert invalid.read_bytes() == b"keep"
+    assert not (tmp_path / "unused").exists()
 
 
 def test_scan_worker_array_copy_threshold_and_passthrough(tmp_path, monkeypatch):

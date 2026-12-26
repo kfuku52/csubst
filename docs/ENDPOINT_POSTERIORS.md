@@ -296,10 +296,22 @@ Ordinary node marginals and branch/site totals remain in RAM. No event or rate
 category is dropped, and thresholded event views share the same raw file.
 Parallel calibration workers read the parent's completed files, which remain
 alive until their work finishes. Small inputs retain the in-memory route.
-This trades disk I/O and temporary space for lower peak RAM. The files are
-cleaned up with their owning arrays/run; `CSUBST_TMPDIR` selects the run's
-temporary directory. Scan endpoint metadata records `storage` as `memory` or
-`site_files`. CTMC bridge mode uses the same threshold for its jump event tensor.
+This trades disk I/O and temporary space for lower peak RAM. Scan endpoint
+metadata records `storage` as `memory` or `site_files`. CTMC bridge mode uses the
+same threshold for its jump event tensor.
+
+Disk-backed site arrays, scan worker copies, memory maps for states and
+parallel reducers, and temporary Newick files all use the run directory
+(`CSUBST_RUN_TMPDIR`). Without a run directory, each allocation uses
+`CSUBST_TMPDIR` or, if that is also unset or blank, Python's `tempfile`
+default. CSUBST resolves the selected directory to an absolute path at
+allocation time and creates missing directories on demand. Invalid paths
+raise an error.
+
+Direct allocations leave the environment unchanged and clean up only their
+own files and private subdirectories. A run context creates a private run
+directory under the configured base or system default unless the caller
+supplies one. It removes only the run directory it created.
 
 Joint scan uses the same classified-event reducer as search to avoid expanding
 every codon pair before amino-acid aggregation. Synonymous totals are contracted

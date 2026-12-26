@@ -224,9 +224,7 @@ def _write_reducer_chunk_to_mmap(writer, ids, sub_tensor, path, original, axis, 
 def _run_parallel_reducer_to_dataframe(task, writer, id_combinations, sub_tensor, n_jobs, axis, columns, **writer_kwargs):
     id_chunks, mmap_starts = _resolve_reducer_chunks(id_combinations=id_combinations, n_jobs=n_jobs)
     dtype = _resolve_output_dtype(source_dtype=sub_tensor.dtype, default_dtype=sub_tensor.dtype)
-    directory = runtime.get_run_tempdir() or runtime._configured_tempdir()
-    if directory is not None:
-        os.makedirs(directory, exist_ok=True)
+    directory = runtime.allocation_tempdir()
     pid = os.getpid()
     with tempfile.NamedTemporaryFile(
         dir=directory, prefix=f'tmp.csubst.{task}.out.', suffix='.mmap', delete=False,

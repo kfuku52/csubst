@@ -562,7 +562,7 @@ class _ScanWorkerCopy(os.PathLike):
         self.pid = os.getpid()
         self.file = tempfile.NamedTemporaryFile(
             prefix=f"tmp.csubst.scan_worker_{name}._", suffix=".mmap",
-            dir=runtime.get_run_tempdir(create=False), delete=False,
+            dir=runtime.allocation_tempdir(), delete=False,
         )
 
     def __fspath__(self):

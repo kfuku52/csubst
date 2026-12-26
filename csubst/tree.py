@@ -626,10 +626,7 @@ def write_tree(tree, outfile='csubst_tree.nwk', add_numerical_label=True):
 @contextmanager
 def temporary_iqtree_newick(rooted_tree):
     """Keep a private Newick path readable for the duration of an IQ-TREE call."""
-    directory = runtime.get_run_tempdir() or runtime._configured_tempdir()
-    if directory is not None:
-        directory = os.path.abspath(directory)
-        os.makedirs(directory, exist_ok=True)
+    directory = runtime.allocation_tempdir()
     # ETE writes by pathname, so isolate the write as well as the child read.
     with tempfile.TemporaryDirectory(prefix='.csubst-newick-', dir=directory) as work:
         path = os.path.join(work, 'tree.nwk')

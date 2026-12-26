@@ -312,6 +312,16 @@ def get_run_tempdir(create=False, base_dir=None):
     return path
 
 
+def allocation_tempdir() -> str | None:
+    """Prepare scratch space for one allocation without starting or owning a run."""
+    directory = get_run_tempdir(create=False) or _configured_tempdir()
+    if directory is None:
+        return None  # Let tempfile choose its default directory.
+    directory = os.path.abspath(directory)
+    os.makedirs(directory, exist_ok=True)
+    return directory
+
+
 def _unlink_state_memmap(path, original, pid):
     if os.getpid() != pid:
         return
@@ -324,9 +334,7 @@ def create_state_memmap(axis, dtype, mmap_name):
     """Keep a unique worker-reopenable file until the last mapping view is gone."""
     import numpy as np
 
-    directory = get_run_tempdir() or _configured_tempdir()
-    if directory is not None:
-        os.makedirs(directory, exist_ok=True)
+    directory = allocation_tempdir()
     prefix = os.path.splitext(os.path.basename(mmap_name))[0] + "."
     with tempfile.NamedTemporaryFile(dir=directory, prefix=prefix, suffix=".mmap", delete=False) as scratch:
         path = scratch.name

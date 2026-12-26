@@ -23,7 +23,7 @@ class SiteArray:
         self.site_shape = self.shape[:site_axis] + self.shape[site_axis + 1:]
         self.site_size = int(np.prod(self.site_shape))
         self._directory = tempfile.TemporaryDirectory(
-            prefix='csubst-site-array-', dir=runtime.get_run_tempdir(create=False))
+            prefix='csubst-site-array-', dir=runtime.allocation_tempdir())
         self.filename = os.path.join(self._directory.name, 'values.bin')
         with open(self.filename, 'wb'):
             pass

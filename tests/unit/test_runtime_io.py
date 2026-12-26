@@ -24,6 +24,33 @@ def test_run_tempdir_cleanup_uses_original_directory(tmp_path, monkeypatch):
     assert borrowed.is_dir()
 
 
+def test_allocation_tempdir_preserves_run_lookup_and_ownership(tmp_path, monkeypatch):
+    monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
+    monkeypatch.setenv("CSUBST_TMPDIR", "  ")
+    assert runtime.allocation_tempdir() is None
+
+    base = tmp_path / "base"
+    monkeypatch.setenv("CSUBST_TMPDIR", str(base))
+    assert runtime.get_run_tempdir(create=False) is None
+    assert not base.exists()
+    with runtime.run_tempdir_context() as owned:
+        assert Path(owned).parent == base
+        assert runtime.allocation_tempdir() == owned
+    assert not list(base.iterdir())
+    assert "CSUBST_RUN_TMPDIR" not in os.environ
+
+    borrowed = tmp_path / "caller"
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(borrowed))
+    assert runtime.get_run_tempdir(create=False) == str(borrowed)
+    assert not borrowed.exists()
+    with runtime.run_tempdir_context():
+        assert runtime.allocation_tempdir() == str(borrowed)
+        (borrowed / "keep").write_bytes(b"caller data")
+    assert os.environ["CSUBST_RUN_TMPDIR"] == str(borrowed)
+    runtime.cleanup_run_tempdir()
+    assert (borrowed / "keep").read_bytes() == b"caller data"
+
+
 @pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
 def test_state_memmap_cleans_up_failed_allocation(tmp_path, monkeypatch, error):
     monkeypatch.chdir(tmp_path)
