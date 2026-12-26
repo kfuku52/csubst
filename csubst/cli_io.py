@@ -185,6 +185,8 @@ def validate_output_destinations(layout, args, protected):
         # A parse error can leave --force unset. Always protect the log above.
         if hasattr(args, 'force'):
             main_dataset._validate_existing_destinations(destinations, force=args.force)
+            iqtree_outdir = runtime.ensure_iqtree_layout(vars(args).copy())['iqtree_outdir']
+            main_dataset._validate_dataset_directories(destinations, iqtree_outdir, log_path=log_path)
     elif command in ('doctor', 'benchmark'):
         runtime.checked_summary_paths(layout, command, getattr(args, 'output_manifest', True), protected)
     elif command == 'benchmark-plot':

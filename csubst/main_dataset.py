@@ -2,6 +2,7 @@ import gzip
 import os
 import shutil
 import stat
+from pathlib import Path
 
 from csubst import runtime
 from csubst import output_safety
@@ -70,6 +71,27 @@ def dataset_output_paths(name, output_dir='.', iqtree_outdir=None):
     return _dataset_destinations(copy_plan, output_dir, iqtree_prefix)
 
 
+def _validate_dataset_directories(destinations, iqtree_outdir, *, log_path=None):
+    """Check the directories needed by the copy and log before creating either."""
+    directory = Path(iqtree_outdir)
+    iqtree_path = directory.resolve()
+    if log_path is not None and iqtree_path.is_relative_to(log_path):
+        raise ValueError(f'--log_file must not be a directory required by --iqtree_outdir: {log_path}')
+    for path in destinations:
+        destination = Path(path).resolve()
+        if iqtree_path.is_relative_to(destination):
+            raise ValueError(f'--iqtree_outdir must not be at or below a dataset destination: {path}')
+        if log_path is not None and destination in log_path.parents:
+            raise ValueError(f'--log_file must not be inside a dataset destination: {path}')
+
+    # Check the original path too: resolving a dangling symlink hides the blocker.
+    for parent in (directory, *directory.parents):
+        if parent.is_dir():
+            break
+        if os.path.lexists(parent):
+            raise NotADirectoryError(f'--iqtree_outdir path is not a directory: {parent}')
+
+
 def _validate_existing_destinations(destinations, *, force, output_dir='.', copy_paths=None):
     for path in destinations:
         output_safety.validate_destination(path)
@@ -133,7 +155,7 @@ def _copy_dataset_files(name, dir_dataset, output_dir='.', iqtree_outdir=None, f
     output_dir = os.path.abspath(str(output_dir))
     if iqtree_outdir is None:
         iqtree_outdir = os.path.join(output_dir, 'csubst_iqtree')
-    layout = runtime.ensure_iqtree_layout({'iqtree_outdir': iqtree_outdir}, create_dir=True)
+    layout = runtime.ensure_iqtree_layout({'iqtree_outdir': iqtree_outdir}, create_dir=False)
     iqtree_outdir = layout['iqtree_outdir']
     alignment_target = os.path.join(output_dir, 'alignment.fa.gz')
     iqtree_prefix = runtime.infer_iqtree_output_prefix(
@@ -151,6 +173,8 @@ def _copy_dataset_files(name, dir_dataset, output_dir='.', iqtree_outdir=None, f
     _validate_existing_destinations(
         destinations, force=force, output_dir=output_dir, copy_paths={path for _, path, _ in copy_plan},
     )
+    _validate_dataset_directories(destinations, iqtree_outdir)
+    runtime.ensure_iqtree_layout(layout, create_dir=True)
     for path_from, path_to, operation in copy_plan:
         relative = os.path.relpath(path_to, start=output_dir)
         print(f"Copying {name} file: {relative}")

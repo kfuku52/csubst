@@ -147,6 +147,7 @@ def test_copy_dataset_preflights_all_destinations(tmp_path, capsys, existing_kin
         with pytest.raises(FileExistsError, match=message):
             main_dataset._copy_dataset_files("PGK", dataset_dir, out_dir, force=force)
         assert not (out_dir / "a.txt").exists()
+        assert not (out_dir / "csubst_iqtree").exists()
         assert capsys.readouterr().out == ""
         if existing_kind == "file":
             assert existing.read_bytes() == b"previous"
@@ -154,6 +155,22 @@ def test_copy_dataset_preflights_all_destinations(tmp_path, capsys, existing_kin
             assert existing.is_dir()
         else:
             assert existing.is_symlink()
+
+
+@pytest.mark.parametrize("iqtree", ["extra.fa.gz", "extra.fa.gz/children", "alias/extra.fa.gz/children"])
+@pytest.mark.parametrize("force", [False, True])
+def test_dataset_copy_rejects_iqtree_directory_at_or_below_a_file(tmp_path, capsys, iqtree, force):
+    (tmp_path / "PGK.a.txt").write_bytes(b"first")
+    (tmp_path / "PGK.extra.fa").write_bytes(b">A\nAAA\n")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "alias").symlink_to(out, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="extra.fa.gz"):
+        main_dataset._copy_dataset_files("PGK", tmp_path, out, iqtree_outdir=out / iqtree, force=force)
+
+    assert list(out.iterdir()) == [out / "alias"]
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("name, target", [("alignment.fa", "alignment.fa.gz"), ("tree.nwk", "tree.nwk")])

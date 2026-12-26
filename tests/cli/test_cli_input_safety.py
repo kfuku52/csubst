@@ -634,6 +634,68 @@ def test_dataset_checks_log_alias_before_other_invalid_destinations(tmp_path, fo
     assert tree.read_bytes() == log.read_bytes() == b'original tree\n'
 
 
+@pytest.mark.parametrize('force', ['no', 'yes'])
+@pytest.mark.parametrize('log,iqtree,conflict', [
+    ('existing.log', 'tree.nwk/children', 'tree.nwk'),
+    ('existing.log', '  alias/foreground.txt/children  ', 'foreground.txt'),
+    ('alignment.fa.gz/nested.log', 'iq', 'alignment.fa.gz'),
+    ('alias/tree.nwk/child/run.log', 'iq', 'tree.nwk'),
+    ('normal', 'normal/dir', 'normal'),
+    ('existing.log', 'alias/existing.log/dir', 'existing.log'),
+    ('existing.log', 'blocked', 'blocked'),
+    ('existing.log', 'alias/blocked/dir', 'blocked'),
+])
+def test_dataset_rejects_directory_conflicts_before_logging(tmp_path, log, iqtree, conflict, force):
+    (tmp_path / 'alias').symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / 'existing.log').write_bytes(b'previous log\n')
+    (tmp_path / 'blocked').write_bytes(b'keep')
+    before = set(tmp_path.rglob('*'))
+    result = run_csubst(['--log_file', log, 'dataset', '--iqtree_outdir', iqtree, '--force', force], tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert conflict in result.stderr and 'Traceback' not in result.stderr
+    assert (tmp_path / 'existing.log').read_bytes() == b'previous log\n'
+    assert (tmp_path / 'blocked').read_bytes() == b'keep'
+    assert set(tmp_path.rglob('*')) == before
+
+
+def test_dataset_rejects_log_below_generated_manifest(tmp_path):
+    from csubst import runtime
+
+    iq = tmp_path / 'iq'
+    iq.mkdir()
+    (tmp_path / 'alias').symlink_to(iq, target_is_directory=True)
+    prefix = runtime.infer_iqtree_output_prefix(tmp_path / 'alignment.fa.gz', iq, base_dir=tmp_path)
+    manifest = Path(prefix + '.state.csubst-manifest.json')
+    result = run_csubst(['--log_file', f'alias/{manifest.name}/run.log', 'dataset',
+                         '--iqtree_outdir', 'iq', '--force', 'yes'], tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert '--log_file' in result.stderr and manifest.name in result.stderr
+    assert 'Traceback' not in result.stderr
+    assert set(tmp_path.rglob('*')) == {iq, tmp_path / 'alias'}
+
+
+@pytest.mark.parametrize('log,iqtree,message', [
+    ('tree.nwk', 'alignment.fa.gz/dir', 'Output must not overwrite log --log_file'),
+    ('alignment.fa.gz/log', 'tree.nwk', 'Output must not overwrite input --iqtree_outdir'),
+    ('tree.nwk/dir', 'tree.nwk/dir', '--log_file must not overwrite input --iqtree_outdir'),
+])
+def test_dataset_exact_alias_precedes_directory_conflict(tmp_path, log, iqtree, message):
+    result = run_csubst(['--log_file', log, 'dataset', '--iqtree_outdir', iqtree], tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert message in result.stderr and 'Traceback' not in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize('log', ['logs/run.log', 'alias/iq/logs/run.log'])
+def test_dataset_allows_nested_log(tmp_path, log):
+    (tmp_path / 'alias').symlink_to(tmp_path, target_is_directory=True)
+    result = run_csubst([f'--log_file={log}', 'dataset', '--iqtree_outdir=iq'], tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert 'CSUBST end:' in (tmp_path / log).read_text()
+    assert (tmp_path / 'tree.nwk').is_file()
+    assert len(list((tmp_path / 'iq').glob('*.state.csubst-manifest.json'))) == 1
+
+
 def test_all_failed_benchmarks_exit_nonzero_and_keep_summary(tmp_path):
     result = run_csubst(['benchmark', '--alignment_file', 'missing.fa',
                          '--rooted_tree_file', 'missing.nwk'], tmp_path)

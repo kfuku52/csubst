@@ -276,6 +276,12 @@ is supplied. Even with `--force yes`, `dataset` stops before copying any files
 if a destination, including the provenance manifest, has multiple hard links.
 This is different from the search history behavior above.
 
+After parsing succeeds, `dataset` checks paths before opening the log or
+creating directories. If a directory would conflict with the log or a planned
+file (including the manifest), or an existing file blocks `--iqtree_outdir`,
+the command exits with status 2 even with `--force yes`. Nested logs are
+allowed inside `--iqtree_outdir` when they avoid those conflicts.
+
 `dataset` stages each copy in its destination directory, rechecks the
 destination, and atomically replaces it only after the copy succeeds.
 Even with `--force yes`, replacing a copied file requires write access
