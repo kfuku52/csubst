@@ -31,10 +31,14 @@ class FastaRecord:
 
 
 @contextmanager
-def open_gzip_input(path: str, *, binary: bool = False) -> Iterator[gzip.GzipFile | TextIOWrapper]:
+def open_gzip_input(
+    path: str, *, binary: bool = False, errors: str = 'strict'
+) -> Iterator[gzip.GzipFile | TextIOWrapper]:
     """Report gzip failures during streaming reads with the input path."""
     try:
-        with (gzip.open(path, 'rb') if binary else gzip.open(path, 'rt', encoding='utf-8')) as handle:
+        with (
+            gzip.open(path, 'rb') if binary else gzip.open(path, 'rt', encoding='utf-8', errors=errors)
+        ) as handle:
             # gzip treats a missing first member like a valid member with no payload.
             info = os.fstat(handle.fileno())
             if stat.S_ISREG(info.st_mode) and info.st_size == 0:

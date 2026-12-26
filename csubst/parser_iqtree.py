@@ -237,8 +237,9 @@ def _get_state_file_path(g):
 
 
 def _open_state_text(state_path):
-    open_fn = gzip.open if str(state_path).lower().endswith('.gz') else open
-    return open_fn(state_path, mode='rt', encoding='utf-8', errors='replace')
+    if str(state_path).lower().endswith('.gz'):
+        return sequence_io.open_gzip_input(state_path, errors='replace')
+    return open(state_path, mode='rt', encoding='utf-8', errors='replace')
 
 
 def _read_state_header_columns(state_path):

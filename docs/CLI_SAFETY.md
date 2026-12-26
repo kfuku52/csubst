@@ -243,6 +243,10 @@ the analysis exits with status 2, reports the path and cause, and leaves existin
 IQ-TREE files untouched. The shared FASTA reader names the path on gzip
 corruption and propagates ordinary I/O errors unchanged.
 
+If CSUBST encounters gzip corruption while reading an IQ-TREE `.state.gz`
+header or streaming its rows, the CLI reports the path and cause and exits
+with status 2. Header-only reads do not scan the rest of the file.
+
 Missing IQ-TREE files trigger a new fit. Reuse of inferred files requires a compatible
 provenance manifest and model. Supplying all five `--iqtree_*` files
 explicitly uses their reported model without requiring a provenance manifest.

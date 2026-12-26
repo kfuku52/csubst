@@ -1,6 +1,7 @@
 import gzip
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -95,6 +96,34 @@ def test_inspect_rejects_corrupt_gzip_before_iqtree(tmp_path, cache, damage):
     assert 'will be regenerated' not in result.stdout
     assert 'Starting IQ-TREE' not in result.stdout
     assert {p: p.read_bytes() for p in fits.glob('*')} == before
+
+
+@pytest.mark.parametrize('posterior,damage', [('joint', 'header'), ('marginal', 'truncated')])
+def test_inspect_rejects_corrupt_gzip_state(tmp_path, posterior, damage):
+    import csubst
+
+    dataset = Path(csubst.__file__).parent / 'dataset'
+    for name in ('alignment.fa', 'tree.nwk'):
+        shutil.copyfile(dataset / ('PGK.' + name), tmp_path / name)
+    state = tmp_path / 'fit.state.gz'
+    if damage == 'header':
+        state.write_bytes(b'not gzip')
+    else:
+        data = (dataset / 'PGK.alignment.fa.state').read_bytes()
+        state.write_bytes(gzip.compress(data, compresslevel=1)[:-1])
+    args = ['inspect', '--alignment_file', 'alignment.fa', '--rooted_tree_file', 'tree.nwk',
+            '--substitution_posterior', posterior, '--plot_state_aa', '1',
+            '--iqtree_state', state.name, '--iqtree_exe', './missing-iqtree']
+    for suffix in ('iqtree', 'log', 'rate', 'treefile'):
+        path = tmp_path / ('fit.' + suffix)
+        shutil.copyfile(dataset / ('PGK.alignment.fa.' + suffix), path)
+        args.extend(['--iqtree_' + suffix, path.name])
+    result = run_csubst(args, tmp_path)
+
+    assert result.returncode == 2, result.stderr
+    assert state.name in result.stderr and 'gzip' in result.stderr.lower()
+    assert 'Traceback' not in result.stderr
+    assert 'Starting IQ-TREE' not in result.stdout
 
 
 def test_inspect_rejects_shifted_iqtree_rate_rows(tmp_path):

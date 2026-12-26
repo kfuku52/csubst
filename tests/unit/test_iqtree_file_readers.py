@@ -4,7 +4,7 @@ import gzip
 import numpy as np
 import pytest
 
-from csubst import parser_iqtree
+from csubst import parser_iqtree, sequence_io
 
 
 def _get_base_g(tmp_path, iqtree_text, log_text):
@@ -139,6 +139,43 @@ Transition/transversion ratio (kappa): 2.34E+00
     assert g["reconstruction_codon_table"] == 1
     assert g["omega"] == pytest.approx(0.123)
     assert g["kappa"] == pytest.approx(2.34)
+
+
+@pytest.mark.parametrize("data", [b"", b"not gzip"])
+def test_state_gzip_header_error_names_path(tmp_path, data):
+    path = tmp_path / "toy.state.GZ"
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="Invalid gzip input") as exc:
+        parser_iqtree._read_state_header_columns(path)
+    assert str(path) in str(exc.value)
+
+
+def test_state_gzip_reports_bad_crc_only_when_rows_reach_it(tmp_path):
+    path = tmp_path / "toy.state.gz"
+    data = bytearray(gzip.compress(b"Node\tSite\tState\tp_AAA\nN\t1\tAAA\t1\n" + b"# padding\n" * 2048))
+    data[-8] ^= 1
+    path.write_bytes(data)
+
+    assert parser_iqtree._read_state_header_columns(path) == ["Node", "Site", "State", "p_AAA"]
+    rows = parser_iqtree._iter_state_rows(path)
+    assert next(rows) == ("N", "1", "AAA", "1", 2)
+    with pytest.raises(ValueError, match="Invalid gzip input") as exc:
+        next(rows)
+    assert str(path) in str(exc.value)
+
+
+def test_state_utf8_replacement_does_not_affect_fasta_or_binary_reads(tmp_path):
+    path = tmp_path / "toy.state.gz"
+    path.write_bytes(gzip.compress(b"Node\tSite\tState\tp_AAA\nN\xff\t1\tAAA\t1\n"))
+    assert list(parser_iqtree._iter_state_rows(path)) == [("N\ufffd", "1", "AAA", "1", 2)]
+
+    fasta = tmp_path / "toy.fa.gz"
+    data = b">N\xff\nAAA\n"
+    fasta.write_bytes(gzip.compress(data))
+    with pytest.raises(UnicodeDecodeError):
+        sequence_io.read_fasta_records(fasta)
+    with sequence_io.open_gzip_input(str(fasta), binary=True) as handle:
+        assert handle.read() == data
 
 
 def test_read_state_rejects_nucleotide_input(tmp_path):
