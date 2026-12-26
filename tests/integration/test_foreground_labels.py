@@ -266,6 +266,76 @@ def test_read_foreground_file_accepts_nonseekable_stream(fg_format, chunks, trai
     pd.testing.assert_frame_equal(result, pd.DataFrame({"name": ["A"], trait: [7]}))
 
 
+@pytest.mark.parametrize("fg_format", [1, 2])
+@pytest.mark.parametrize("first, second", [
+    (2**53, 2**53 + 1),
+    (-(2**63), -(2**63) + 1),
+    (2**64 - 2, 2**64 - 1),
+])
+def test_foreground_large_integer_ids_with_missing_values(fg_format, first, second):
+    rows = [('"A\t#1"', first), ("001", ""), ("NA", second), ("B", "NA"), ("C", 0)]
+    if fg_format == 1:
+        text = "".join(f"{value}\t{name}\n" for name, value in rows)
+    else:
+        text = "name\ttrait\n" + "".join(f"{name}\t{value}\n" for name, value in rows)
+    chunks = iter(text[i:i + 7] for i in range(0, len(text), 7))
+
+    class Stream(io.TextIOBase):
+        def read(self, size):
+            return next(chunks, "")
+
+    stream = Stream()
+    result = foreground.read_foreground_file({"foreground": stream, "fg_format": fg_format})
+
+    assert not stream.closed
+    assert result["name"].tolist() == ["A\t#1", "001", "NA", "B", "C"]
+    ids = result.iloc[:, 1]
+    assert ids.isna().tolist() == [False, True, False, True, False]
+    assert list(map(str, foreground._get_non_background_lineages(ids))) == [str(first), str(second)]
+
+
+@pytest.mark.parametrize("fg_format", [1, 2])
+@pytest.mark.parametrize("label", ["1" * 5000, "0" * 4999 + "1"], ids=["long", "zero-padded"])
+def test_foreground_preserves_long_decimal_labels_in_mixed_columns(fg_format, label):
+    if fg_format == 1:
+        text = f"{label}\tA\nai\tB\n"
+    else:
+        text = f"name\ttrait\nA\t{label}\nB\tai\n"
+    result = foreground.read_foreground_file({"foreground": io.StringIO(text), "fg_format": fg_format})
+
+    assert result["name"].tolist() == ["A", "B"]
+    assert result.iloc[:, 1].tolist() == [label, "ai"]
+
+
+def test_foreground_long_decimal_label_with_missing_value_keeps_other_traits_numeric():
+    label = "9" * 641
+    text = f"name\tlabel\tordinary\nA\t{label}\t7\nB\tNA\t\n"
+    result = foreground.read_foreground_file({"foreground": io.StringIO(text), "fg_format": 2})
+
+    pd.testing.assert_frame_equal(result, pd.DataFrame({
+        "name": ["A", "B"], "label": [label, np.nan], "ordinary": [7, np.nan],
+    }))
+
+
+def test_foreground_large_ids_preserve_other_trait_inference(tmp_path):
+    path = tmp_path / "foreground.tsv.gz"
+    text = (
+        '# comment\nname\tlarge\tinteger\tmissing\tdecimal\tmixed\n'
+        'A\t"-9007199254740993"\t1\t7\t0.25\t001\n'
+        'B\tNA\t2\t\t1e3\t"origin,#2"\n'
+        'C\t-9007199254740992\t0\t0\t0\t18446744073709551615\n'
+        'D\t\t0\t0\t0\tNA\n'
+    )
+    path.write_bytes(gzip.compress(text.encode()))
+    result = foreground.read_foreground_file({"foreground": path, "fg_format": 2})
+
+    assert result["large"].dropna().map(str).tolist() == ["-9007199254740993", "-9007199254740992"]
+    pd.testing.assert_frame_equal(result.drop(columns="large"), pd.DataFrame({
+        "name": ["A", "B", "C", "D"], "integer": [1, 2, 0, 0], "missing": [7, np.nan, 0, 0],
+        "decimal": [0.25, 1e3, 0, 0], "mixed": ["001", "origin,#2", "18446744073709551615", np.nan],
+    }))
+
+
 def test_read_foreground_file_leaves_invalid_stream_open():
     stream = io.StringIO('taxon\tx\t"x"\nA\t1\t2\n')
     with pytest.raises(ValueError, match=r"--fg_format 2.*--foreground.*duplicate"):

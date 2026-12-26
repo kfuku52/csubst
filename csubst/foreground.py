@@ -746,33 +746,86 @@ def get_foreground_ids(g, write=True):
 
 
 class _ForegroundReader:
-    """Check each decompressed chunk before pandas can truncate fields at NUL."""
+    """Check decompressed chunks before pandas can truncate or round fields."""
 
     def __init__(self, handle, label):
         self.handle = handle
         self.label = label
+        self.may_have_large_ids = False
+        self._tail = b''
+
+    def rewind(self):
+        self.handle.seek(0)
+        self._tail = b''
 
     def read(self, size=-1):
         chunk = self.handle.read(size)
-        if isinstance(chunk, str):
-            chunk = chunk.encode('utf-8')
         if b'\x00' in chunk:
             raise ValueError(f'--foreground {self.label} contains a NUL byte. '
                              'Check the encoding and export as UTF-8 text without NUL bytes.')
+        # Integers at the float64 precision boundary have at least 16 digits.
+        if not self.may_have_large_ids:
+            data = self._tail + chunk
+            self.may_have_large_ids = re.search(rb'[0-9]{16}', data) is not None
+            self._tail = data[-15:]
         return chunk
 
 
-def _read_foreground_csv(source, **options):
-    if hasattr(source, 'read'):
-        # Caller streams are already checked or replayed from checked bytes.
-        return pd.read_csv(source, **options)
-    with pd.io.common.get_handle(source, 'rb', compression='infer', is_text=False) as handles:
-        return pd.read_csv(_ForegroundReader(handles.handle, source), **options)
+def _exact_lineage_ids(tokens, inferred):
+    """Use Python integers alongside missing values only for at-risk IDs."""
+    values = []
+    large = False
+    for token, value in zip(tokens, inferred):
+        if pd.isna(token):
+            value = np.nan
+        elif re.fullmatch(r'\s*[+-]?[0-9]+\s*', token):
+            # Longer decimals can overflow pandas' float conversion. Keep them literal.
+            if len(token) > sys.float_info.max_10_exp:
+                return tokens
+            value = int(token)
+            large = large or abs(value) >= 2**53
+        elif isinstance(value, str):
+            # Mixed text labels such as 001 must keep their spelling.
+            return tokens
+        values.append(value)
+    return pd.Series(values, dtype=object) if large else inferred
+
+
+def _read_foreground_csv(source, pattern_column, **options):
+    converters = {pattern_column: str}
+    raw = None
+    try:
+        frame = pd.read_csv(source, converters=converters, **options)
+    except OverflowError:
+        # pandas can overflow during inference, before we can inspect the IDs.
+        # Retry with only the oversized columns forced to text.
+        source.rewind()
+        raw = pd.read_csv(source, dtype=str, **options)
+        literal = {name: str for i, (name, tokens) in enumerate(raw.items())
+                   if i != pattern_column and tokens.str.len().gt(sys.float_info.max_10_exp).any()}
+        if not literal:
+            raise
+        source.rewind()
+        frame = pd.read_csv(source, converters=converters, dtype=literal, **options)
+    if not source.may_have_large_ids or not isinstance(frame.index, pd.RangeIndex):
+        return frame
+
+    # With missing fields pandas can round signed IDs to float64 or leave
+    # missing markers as text beside unsigned IDs. Replay only suspect columns
+    # through the same CSV parser, keeping its quoting and NA rules.
+    columns = [name for i, (name, dtype) in enumerate(frame.dtypes.items())
+               if i != pattern_column and dtype.kind not in 'iub']
+    if columns and raw is None:
+        source.rewind()
+        raw = pd.read_csv(source, usecols=columns, dtype=str, **options)
+    for name in columns:
+        frame[name] = _exact_lineage_ids(raw[name], frame[name])
+    return frame
 
 
 def _read_foreground_columns(source, **options):
     # Read the header as literal data before pandas renames blank or duplicate labels.
-    header = _read_foreground_csv(source, header=None, nrows=1, dtype=str, na_filter=False, **options)
+    header = pd.read_csv(source, header=None, nrows=1, dtype=str, na_filter=False, **options)
     traits = header.iloc[0, 1:].tolist()
     seen = set()
     for column, trait in enumerate(traits, start=2):
@@ -790,12 +843,17 @@ def _read_foreground_columns(source, **options):
 def read_foreground_file(g):
     source = g['foreground']
     label = source
-    reader = source
-    if hasattr(source, 'read'):
-        label = getattr(source, 'name', None) or '<stream>'
-        reader = _ForegroundReader(source, label)
     try:
-        return _parse_foreground(reader, g['fg_format'])
+        if hasattr(source, 'read'):
+            # Replay only the caller's remaining input, even for nonseekable streams.
+            label = getattr(source, 'name', None) or '<stream>'
+            snapshot = io.BytesIO()
+            while chunk := source.read(64 * 1024):
+                snapshot.write(chunk.encode('utf-8') if isinstance(chunk, str) else chunk)
+            snapshot.seek(0)
+            return _parse_foreground(_ForegroundReader(snapshot, label), g['fg_format'])
+        with pd.io.common.get_handle(source, 'rb', compression='infer', is_text=False) as handles:
+            return _parse_foreground(_ForegroundReader(handles.handle, label), g['fg_format'])
     except (gzip.BadGzipFile, EOFError, zlib.error, pd.errors.EmptyDataError) as exc:
         # Other codecs can also raise EOFError for a truncated file.
         if not (isinstance(exc, gzip.BadGzipFile)
@@ -811,10 +869,9 @@ def read_foreground_file(g):
 
 
 def _parse_foreground(source, fg_format):
-    # Convert only the pattern column so pandas still infers lineage IDs and missing values.
     options = dict(sep='\t', comment='#', skip_blank_lines=True)
     if fg_format == 1:
-        fg_df = _read_foreground_csv(source, header=None, converters={1: str}, **options)
+        fg_df = _read_foreground_csv(source, header=None, pattern_column=1, **options)
         if fg_df.shape[1]!=2:
             txt = 'With --fg_format 1, --foreground file should be a tab-separated two-column table without header. '
             txt += 'First column = lineage IDs; Second column = Regex-compatible sequence names'
@@ -822,18 +879,10 @@ def _parse_foreground(source, fg_format):
         fg_df = fg_df.iloc[:,[1,0]]
         fg_df.columns = ['name','PLACEHOLDER']
     elif fg_format == 2:
-        if hasattr(source, 'read'):
-            # Replay only the caller's remaining input, even for nonseekable streams.
-            snapshot = io.BytesIO()
-            while chunk := source.read(64 * 1024):
-                snapshot.write(chunk)
-            snapshot.seek(0)
-            source = snapshot
         try:
             columns = _read_foreground_columns(source, **options)
-            if isinstance(source, io.BytesIO):
-                source.seek(0)
-            fg_df = _read_foreground_csv(source, header=0, names=columns, converters={0: str}, **options)
+            source.rewind()
+            fg_df = _read_foreground_csv(source, header=0, names=columns, pattern_column=0, **options)
         except pd.errors.ParserError as exc:
             raise ValueError(f'With --fg_format 2, check for mismatched columns in --foreground. {exc}') from exc
         # pandas can turn extra fields in the first row into an implicit index or MultiIndex.

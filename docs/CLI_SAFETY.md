@@ -204,6 +204,8 @@ CSUBST reads sequence names and regular expressions as text in the second
 column of `--fg_format 1` and the first column of `--fg_format 2`. Names such
 as `001`, `NA`, `null`, `1e3`, and `True` keep their spelling. Empty names
 are invalid. In lineage columns, zero and missing values still mean background.
+Both formats keep large integer IDs distinct, including signed and unsigned
+64-bit IDs in columns with blanks or `NA`.
 
 Both formats reject NUL bytes anywhere in the foreground text, including
 after decompression. The two literal characters `\0` are allowed. If a file

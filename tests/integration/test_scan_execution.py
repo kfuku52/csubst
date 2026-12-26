@@ -470,21 +470,27 @@ def test_scan_unit_modes_split_binary_foreground_and_control_internal_branch_cov
 
 @pytest.mark.parametrize("fg_format", [1, 2])
 @pytest.mark.parametrize("unit_mode", ["lineage", "stem", "clade"])
-@pytest.mark.parametrize("lineage_id, other_id", [
-    ("7", "11"), ("origin,a", "11"), ("001", "origin-b"), ("18446744073709551615", "11"),
+@pytest.mark.parametrize("lineage_id, other_id, background", [
+    ("7", "11", "0"), ("origin,a", "11", "0"), ("001", "origin-b", "0"),
+    ("18446744073709551615", "11", "0"),
+    ("9007199254740992", "9007199254740993", ""),
+    ("-9223372036854775808", "-9223372036854775807", "NA"),
+    ("18446744073709551615", "18446744073709551614", "NA"),
 ])
-def test_scan_groups_original_foreground_file_ids_by_trait(tmp_path, fg_format, unit_mode, lineage_id, other_id):
+def test_scan_groups_original_foreground_file_ids_by_trait(
+    tmp_path, fg_format, unit_mode, lineage_id, other_id, background,
+):
     g, tensor, labels = _toy_binary_unit_modes_context()
     path = tmp_path / "foreground.tsv"
+    names = ["A", "B", "C", "D", "absent.*"]
+    ids = [lineage_id, background, lineage_id, other_id, "99"]
     if fg_format == 1:
-        pd.DataFrame({"id": [lineage_id, lineage_id, other_id, "99"], "name": ["A", "C", "D", "absent.*"]}).to_csv(
-            path, sep="\t", index=False, header=False,
-        )
+        pd.DataFrame({"id": ids, "name": names}).to_csv(path, sep="\t", index=False, header=False)
     else:
         pd.DataFrame({
-            "name": ["A", "C", "D", "absent.*"],
-            "trait": [lineage_id, lineage_id, other_id, "99"],
-            "other_trait": [lineage_id, other_id, "13", "99"],
+            "name": names,
+            "trait": ids,
+            "other_trait": [lineage_id, background, other_id, "13", "99"],
         }).to_csv(path, sep="\t", index=False)
     g.update(foreground=str(path), fg_format=fg_format, scan_unit_mode=unit_mode, scan_min_support="1")
     g["fg_df"] = foreground.read_foreground_file(g)
@@ -507,6 +513,24 @@ def test_scan_groups_original_foreground_file_ids_by_trait(tmp_path, fg_format, 
         assert secondary["support_lineage_count"] == 2
         assert secondary["support_lineage_fraction"] == pytest.approx(2 / 3)
         assert next(csv.reader(io.StringIO(secondary["support_lineage_ids"]))) == [lineage_id, other_id]
+
+
+def test_scan_keeps_integer_lineage_ids_when_another_trait_is_float(tmp_path):
+    g, tensor, _ = _toy_binary_unit_modes_context()
+    path = tmp_path / "foreground.tsv"
+    path.write_text("name\tlarge\tordinary\nA\t9007199254740992\t7\nB\t0\t\nC\t9007199254740993\t7\n")
+    g.update(foreground=path, fg_format=2, scan_unit_mode="clade", scan_min_support="1")
+    foreground.get_foreground_branch(g, write=False)
+
+    scan, units = substitution_scan.scan_substitutions(g, tensor)
+
+    assert units.loc[units["trait"] == "large", "lineage_value"].map(str).tolist() == [
+        "9007199254740992", "9007199254740993",
+    ]
+    by_trait = scan.set_index("trait")
+    assert by_trait.at["large", "support_lineage_count"] == 2
+    assert by_trait.at["large", "support_lineage_ids"] == "9007199254740992,9007199254740993"
+    assert by_trait.at["ordinary", "support_lineage_ids"] == "7.0"
 
 
 @pytest.mark.parametrize(

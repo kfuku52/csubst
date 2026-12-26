@@ -1052,6 +1052,16 @@ def _component_ids(components, key):
     return np.unique(np.concatenate(arrays).astype(np.int64, copy=False))
 
 
+def _scan_unit_frame(rows):
+    units = pd.DataFrame(rows, columns=list(SCAN_UNIT_COLUMNS))
+    # A float-valued trait can promote another trait's IDs to float64, either
+    # here or when concatenating per-trait permutation units.
+    labels = [row["lineage_value"] for row in rows]
+    if any(isinstance(v, (int, np.integer)) and abs(int(v)) >= 2**53 for v in labels):
+        units["lineage_value"] = pd.Series(labels, dtype=object)
+    return units
+
+
 def build_scan_units(g, branch_meta):
     rows = []
     valid_branches = set(branch_meta["branch_id"].astype(int).tolist())
@@ -1150,9 +1160,7 @@ def build_scan_units(g, branch_meta):
         for unit_id, row in enumerate(trait_rows, start=1):
             row["unit_id"] = int(unit_id)
             rows.append(row)
-    if len(rows) == 0:
-        return pd.DataFrame(columns=list(SCAN_UNIT_COLUMNS))
-    return pd.DataFrame(rows).loc[:, list(SCAN_UNIT_COLUMNS)]
+    return _scan_unit_frame(rows)
 
 
 def _parse_id_list(value):
@@ -1392,7 +1400,7 @@ def _build_permuted_trait_context(
             "fg_clade_branch_ids": _format_branch_id_list(spec["clade_branch_ids"]),
         })
     return {
-        "units": pd.DataFrame(rows, columns=list(SCAN_UNIT_COLUMNS)),
+        "units": _scan_unit_frame(rows),
         "fg_ids": all_fg_ids,
         "rate_fg_ids": all_rate_fg_ids,
         "fg_leaf_names": fg_leaf_names,

@@ -18,7 +18,9 @@ the same nonzero ID to paralogs or species assigned to one phenotypic origin,
 and different IDs to origins you want to count separately. No additional
 input file or option is required. IDs still define foreground clades under
 the existing rules; inspect `csubst_scan_units.tsv` to check the selected
-branches and their `lineage_value`.
+branches and their `lineage_value`. When importing scan output into a
+spreadsheet, read `lineage_value` and `support_lineage_ids` as text to
+avoid rounding large integer IDs.
 
 | Column | Meaning within the candidate's trait |
 | --- | --- |
