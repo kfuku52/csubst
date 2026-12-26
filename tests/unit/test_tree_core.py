@@ -1,10 +1,14 @@
+import os
 import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from csubst import tree
 from csubst import ete
+from csubst import output_safety
 
 
 def test_add_numerical_node_labels_keeps_root_as_max_for_64_leaves():
@@ -350,6 +354,74 @@ def test_plot_state_tree_supports_site_selection_formats(tmp_path, monkeypatch):
     concat_file = tmp_path / "csubst_state_trait_aa_1-3.pdf"
     assert concat_file.exists()
     assert concat_file.stat().st_size > 0
+
+
+def test_state_tree_pdf_byte_limit_and_distinct_fallbacks(tmp_path):
+    prefix = "木" * 80  # 240 UTF-8 bytes, leaving 15 for the ordinary suffix.
+    ordinary = f"{prefix}_state_aa_1.pdf"
+    assert len(os.fsencode(ordinary)) == 255
+
+    def pdf_path(prefix, trait="PLACEHOLDER", mode="aa", selector="1", form="pages"):
+        return Path(tree._state_tree_pdf_path(prefix, trait, mode, selector, form, tmp_path))
+
+    assert pdf_path(prefix) == tmp_path / ordinary
+    long_prefix = prefix + "x"
+    assert len(os.fsencode(f"{long_prefix}_state_aa_1.pdf")) == 256
+    paths = [
+        pdf_path(long_prefix),
+        pdf_path(prefix + "y"),
+        pdf_path(long_prefix, trait="red"),
+        pdf_path(long_prefix, mode="codon"),
+        pdf_path(long_prefix, form="concat"),
+        pdf_path(long_prefix, selector="1,2"),
+        pdf_path(long_prefix, selector="2,1"),
+        pdf_path("run", trait="色" * 40),
+    ]
+    assert len(set(paths)) == len(paths)
+    assert all(p.parent == tmp_path and p.suffix == ".pdf" and len(os.fsencode(p.name)) <= 255 for p in paths)
+    assert paths[-1].name.startswith("run_state_")
+
+
+@pytest.mark.parametrize("mode,orders", [("aa", ["K", "N"]), ("codon", ["AAA", "AAC"])])
+@pytest.mark.parametrize("separator", [",", "-"])
+def test_long_state_tree_selection_keeps_order_and_titles(tmp_path, monkeypatch, tiny_tree, mode, orders, separator):
+    site_numbers = np.arange(1, 89)
+    requested_sites = np.roll(site_numbers, 1)  # Different from both tensor orders.
+    selector = separator.join(map(str, requested_sites))
+    request = tree.normalize_state_plot_request(selector)
+    state = np.zeros((len(list(tiny_tree.traverse())), site_numbers.size, 2))
+    state[:, 0::2, 0] = 1
+    state[:, 1::2, 1] = 1
+    g = {"tree": tiny_tree, "fg_df": pd.DataFrame(columns=["name", "red/blue"]), "output_prefix": "run"}
+    kwargs = dict(orders=np.array(orders), mode=mode, g=g, output_dir=tmp_path, plot_request=request)
+    pages = []
+
+    def capture(file_name, figure_title, state_by_node, **kwargs):
+        pages.append((file_name, figure_title, state_by_node[0]))
+
+    monkeypatch.setattr(tree, "_render_tree_matplotlib", capture)
+    path, = tree.plot_state_tree(state=state, **kwargs)
+    pdf = Path(path)
+    assert pdf.parent == tmp_path
+    assert pdf.name.startswith(f"run_state_red%2Fblue_{mode}_")
+    assert len(os.fsencode(pdf.name)) <= 255
+    assert tree.plot_state_tree_selected_sites(
+        state=state[:, ::-1], site_numbers=site_numbers[::-1], **kwargs
+    ) == [path]
+    expected = [(path, f"Site {n}", orders[(n - 1) % 2]) for n in requested_sites]
+    if separator == "-":
+        expected = [(path, f"Sites {selector}", "".join(symbol for _, _, symbol in expected))]
+    assert pages == expected * 2
+    assert request["token"] == selector
+    assert request["site_numbers"] == tuple(requested_sites)
+
+    pdf.write_bytes(b"protected")
+    source = tmp_path / "input.fa"
+    source.hardlink_to(pdf)
+    with output_safety.output_context([("input alignment", source)]):
+        with pytest.raises(ValueError, match="must not overwrite input alignment"):
+            tree.plot_state_tree(state=state, **kwargs)
+    assert source.read_bytes() == b"protected"
 
 
 def test_plot_state_tree_hyphen_request_concatenates_site_labels(monkeypatch):

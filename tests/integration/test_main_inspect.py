@@ -549,6 +549,39 @@ def test_standard_state_plot_preserves_existing_matching_file(tmp_path, monkeypa
     assert previous.read_bytes() == b'previous report'
 
 
+def test_inspect_manifest_tracks_long_state_tree_pdfs(tmp_path):
+    site_numbers = np.arange(1, 89)
+    aa_selector = "-".join(map(str, site_numbers))
+    codon_selector = ",".join(map(str, site_numbers))
+    g = {
+        "tree": tree.add_numerical_node_labels(ete.PhyloNode("(A:1,B:1)R;", format=1)),
+        "fg_df": pd.DataFrame(columns=["name", "PLACEHOLDER"]),
+        "outdir": str(tmp_path),
+        "output_prefix": "run",
+        "plot_state_aa": tree.normalize_state_plot_request(aa_selector),
+        "plot_state_codon": tree.normalize_state_plot_request(codon_selector),
+        "codon_orders": np.array(["AAA"]),
+        "amino_acid_orders": np.array(["K"]),
+        "synonymous_indices": {"K": [0]},
+    }
+    main_inspect._plot_fast_unfiltered_state_trees(
+        g=g,
+        selected_site_indices=site_numbers - 1,
+        state_cdn_subset=np.ones((3, site_numbers.size, 1)),
+        aa_config={"mode": "aa", "plot_orders": g["amino_acid_orders"]},
+    )
+    manifest = pd.read_csv(main_inspect._write_inspect_output_manifest(g), sep="\t").set_index("output_kind")
+    for mode, form in (("aa", "concat"), ("codon", "pages")):
+        row = manifest.loc[f"state_tree_{mode}_pdf"]
+        path = Path(row.output_path)
+        assert path.parent == tmp_path and path.name == row.output_file
+        assert path.name.startswith(f"run_state_{mode}_{form}_")
+        with path.open("rb") as pdf:
+            assert pdf.read(5) == b"%PDF-"
+        assert row.file_exists == "Y" and row.file_size_bytes == path.stat().st_size
+        assert (row.plot_state_aa, row.plot_state_codon) == (aa_selector, codon_selector)
+
+
 def test_run_fast_unfiltered_outputs_streams_selected_sites_and_writes_alignments(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     tr = tree.add_numerical_node_labels(ete.PhyloNode("((A:1,B:1)N1:1,C:1)R;", format=1))

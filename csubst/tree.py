@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import time
+from hashlib import sha256
 from importlib import import_module
 
 from csubst import sequence
@@ -2041,6 +2042,23 @@ def _build_state_maps_for_concatenated_sites(tree, state, site_indices, orders, 
     return state_by_node,state_prob_by_node
 
 
+def _state_tree_pdf_path(file_prefix, trait_name, mode, output_token, form, output_dir):
+    suffix = '' if trait_name == 'PLACEHOLDER' else '_' + output_safety.trait_filename(trait_name)
+    stem = f'{file_prefix}_state{suffix}'
+    name = f'{stem}_{mode}_{output_token}.pdf'
+    if len(os.fsencode(name)) > 255:
+        # The normalized token preserves global site order in both loading paths.
+        # Separate fields so underscores in a prefix or trait cannot obscure their boundaries.
+        identity = '\0'.join((str(file_prefix), suffix, mode, form, str(output_token)))
+        digest = sha256(os.fsencode(identity)).hexdigest()[:32]
+        tail = f'_{mode}_{form}_sha256-{digest}.pdf'
+        for base in (stem, f'{file_prefix}_state', 'state'):
+            name = base + tail
+            if len(os.fsencode(name)) <= 255:
+                break
+    path = os.path.join(output_dir, name) if output_dir is not None else name
+    output_safety.validate_destination(path)
+    return path
 
 
 def _render_state_tree_bundle(tree, trait_name, mode, orders, missing_state, state, site_indices, output_token,
@@ -2050,11 +2068,7 @@ def _render_state_tree_bundle(tree, trait_name, mode, orders, missing_state, sta
                               tree_fig_max_height=TREE_FIG_MAX_HEIGHT, file_prefix='csubst'):
     from matplotlib.backends.backend_pdf import PdfPages
 
-    suffix = '' if trait_name == 'PLACEHOLDER' else '_' + output_safety.trait_filename(trait_name)
-    file_name = str(file_prefix) + '_state' + suffix + '_' + mode + '_' + str(output_token) + '.pdf'
-    if output_dir is not None:
-        file_name = os.path.join(output_dir, file_name)
-    output_safety.validate_destination(file_name)
+    file_name = _state_tree_pdf_path(file_prefix, trait_name, mode, output_token, 'pages', output_dir)
     with PdfPages(file_name) as pdf_pages:
         for local_idx, site_index in enumerate(site_indices.tolist()):
             site_state = state[:, int(site_index), :]
@@ -2094,10 +2108,7 @@ def _render_state_tree_concatenated(tree, trait_name, mode, orders, missing_stat
                                     highlighted_node_ids=None, highlight_color=None,
                                     tip_label_spacing_factor=TREE_TIP_LABEL_SPACING_FACTOR,
                                     tree_fig_max_height=TREE_FIG_MAX_HEIGHT, file_prefix='csubst'):
-    suffix = '' if trait_name == 'PLACEHOLDER' else '_' + output_safety.trait_filename(trait_name)
-    file_name = str(file_prefix) + '_state' + suffix + '_' + mode + '_' + str(output_token) + '.pdf'
-    if output_dir is not None:
-        file_name = os.path.join(output_dir, file_name)
+    file_name = _state_tree_pdf_path(file_prefix, trait_name, mode, output_token, 'concat', output_dir)
     state_by_node,state_prob_by_node = _build_state_maps_for_concatenated_sites(
         tree=tree,
         state=state,

@@ -156,6 +156,16 @@ to concatenate sites 1 and 3 on one page. Spaces around numbers are allowed.
 Repeated sites appear once, in the order first requested. Negative numbers,
 missing entries, mixed separators, and `yes` are invalid.
 
+State-tree PDF names such as `csubst_state_aa_1,3.pdf` stay unchanged up to
+255 filesystem bytes, including `.pdf` and excluding the directory. For longer
+names, `inspect` replaces the site list with `pages_sha256-<digest>` or
+`concat_sha256-<digest>`. The 32 hexadecimal digits come from a SHA-256 hash
+of the output prefix, encoded trait, state mode, rendering form and full ordered
+selector. If needed, the filename omits the trait and then the prefix to fit.
+Page order and titles stay unchanged.
+The optional output manifest records the actual PDF paths and full normalized
+`plot_state_aa` and `plot_state_codon` selectors.
+
 When `inspect` streams selected-site plots with `--substitution_posterior marginal`,
 it validates IQ-TREE `.state` rows at every site before writing branch tables,
 alignments, or plots. Node names such as `001` and `NA` are literal. Each loaded
