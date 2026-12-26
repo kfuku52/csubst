@@ -2544,10 +2544,10 @@ def rescale_branch_length(g, OS_tensor, ON_tensor, denominator='L'):
     ))
     return g
 
-def read_rooted_newick(path):
-    """Read --rooted_tree_file, leaving root and label checks to the caller."""
+def read_rooted_newick(path, *, option='--rooted_tree_file'):
+    """Read Newick from a file, leaving root and label checks to the caller."""
     if path is None or path == '':
-        raise ValueError('--rooted_tree_file requires a path to a regular UTF-8 Newick file.')
+        raise ValueError(f'{option} requires a path to a regular UTF-8 Newick file.')
 
     def open_nonblocking(filename, flags):
         # The file could be replaced by a FIFO between stat and open.
@@ -2564,11 +2564,11 @@ def read_rooted_newick(path):
                 raise ValueError('file changed while opening')
             text = handle.read()
     except (OSError, TypeError, ValueError) as exc:
-        raise ValueError(f'Cannot read --rooted_tree_file "{path}": {exc}') from exc
+        raise ValueError(f'Cannot read {option} "{path}": {exc}') from exc
     try:
         return ete.parse_newick_text(text, format=1)
     except ete.NewickError as exc:
-        raise ValueError(f'Invalid Newick in --rooted_tree_file "{path}": {exc}') from exc
+        raise ValueError(f'Invalid Newick in {option} "{path}": {exc}') from exc
 
 
 def read_treefile(g):

@@ -265,6 +265,10 @@ Search exits with status 2 for missing, non-regular, unreadable, empty, or
 malformed input. `doctor` records path failures under `tree_path`, read and
 parse failures under `tree_parse`, and root checks under `tree_rooted`.
 
+`--iqtree_treefile` follows the same file and Newick parsing rules. Read and
+parse errors include the option, path, and cause. The IQ-TREE tree can have
+more than two top-level branches before CSUBST transfers the root.
+
 CSUBST reads sequence names and regular expressions as text in the second
 column of `--fg_format 1` and the first column of `--fg_format 2`. Names such
 as `001`, `NA`, `null`, `1e3`, and `True` keep their spelling. Empty names

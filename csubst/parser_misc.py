@@ -1447,9 +1447,7 @@ def read_exchangeability_eq_freq(file, g):
 
 def annotate_tree(g, ignore_tree_inconsistency=False):
     g['node_label_tree_file'] = g['iqtree_treefile']
-    with open(g['node_label_tree_file']) as f:
-        node_label_tree_newick = f.read()
-    g['node_label_tree'] = ete.PhyloNode(node_label_tree_newick, format=1)
+    g['node_label_tree'] = tree.read_rooted_newick(g['node_label_tree_file'], option='--iqtree_treefile')
     g['node_label_tree'] = tree.standardize_node_names(g['node_label_tree'])
     is_consistent_tree = tree.is_consistent_tree(tree1=g['node_label_tree'], tree2=g['rooted_tree'])
     if is_consistent_tree:

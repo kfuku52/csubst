@@ -21,6 +21,53 @@ def test_annotate_tree_handles_none_root_dist(tmp_path):
     assert len(list(out["tree"].traverse())) == 3
 
 
+def test_annotate_tree_parses_literal_newick_even_when_it_names_a_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    newick = "(A:1,B:1)literal;"
+    (tmp_path / newick).write_text("(A:9,B:9)other;", encoding="utf-8")
+    path = tmp_path / "selected.treefile"
+    path.write_text(newick, encoding="utf-8")
+    g = {"iqtree_treefile": str(path), "rooted_tree": ete.PhyloNode("(A:2,B:2)R;", format=1)}
+
+    out = parser_misc.annotate_tree(g)
+
+    assert {n.name: n.dist for n in ete.get_leaves(out["tree"])} == {"A": 1, "B": 1}
+
+
+@pytest.mark.parametrize("contents, cause", [
+    (None, FileNotFoundError),
+    (b"\xff", UnicodeDecodeError),
+    (b"", ete.NewickError),
+    (b"(A:1,B:2;", ete.NewickError),
+    (b"elsewhere.nwk", ete.NewickError),
+])
+def test_annotate_tree_reports_iqtree_input_errors(tmp_path, monkeypatch, contents, cause):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "elsewhere.nwk").write_text("(A:9,B:9)other;", encoding="utf-8")
+    path = tmp_path / "selected.treefile"
+    if contents is not None:
+        path.write_bytes(contents)
+    g = {"iqtree_treefile": str(path), "rooted_tree": ete.PhyloNode("(A:1,B:1)R;", format=1)}
+
+    with pytest.raises(ValueError, match="--iqtree_treefile") as error:
+        parser_misc.annotate_tree(g, ignore_tree_inconsistency=True)
+
+    assert str(path) in str(error.value)
+    assert isinstance(error.value.__cause__, cause)
+    assert str(error.value.__cause__) in str(error.value)
+
+
+def test_annotate_tree_reroots_trifurcating_iqtree_and_keeps_label(tmp_path):
+    path = tmp_path / "selected.treefile"
+    path.write_text("(A:1,B:2,C:6)Node1;", encoding="utf-8")
+    rooted = ete.PhyloNode("((A:1,B:1):1,C:1)R;", format=1)
+
+    out = parser_misc.annotate_tree({"iqtree_treefile": path, "rooted_tree": rooted})
+
+    assert ete.get_common_ancestor(out["tree"], ["A", "B"]).name == "Node1"
+    assert [n.dist for n in ete.get_children(out["tree"])] == [3, 3]
+
+
 def test_annotate_tree_rejects_inconsistent_leaf_sets(tmp_path):
     rooted_tree_file = tmp_path / "toy_rooted.nwk"
     iqtree_tree_file = tmp_path / "toy_iqtree.treefile"
