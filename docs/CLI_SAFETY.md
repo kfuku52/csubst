@@ -106,6 +106,11 @@ from the working directory, independently of `--outdir`. The default IQ-TREE
 directory is `csubst_iqtree`; changing the analysis output directory does not
 move the fitted inputs.
 
+CSUBST reads sequence names and regular expressions as text in the second
+column of `--fg_format 1` and the first column of `--fg_format 2`. Names such
+as `001`, `NA`, `null`, `1e3`, and `True` keep their spelling. Empty names
+are invalid. In lineage columns, zero and missing values still mean background.
+
 `dataset --name PGK` writes `alignment.fa.gz`, `tree.nwk`, `foreground.txt`,
 and bundled IQ-TREE intermediate files with a provenance manifest. Repeating
 it in the same directory refuses existing destinations unless `--force yes`

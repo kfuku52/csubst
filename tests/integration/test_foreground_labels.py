@@ -25,6 +25,45 @@ def test_trait_labels_are_preserved_with_distinct_safe_output_names(tmp_path):
     assert all(Path(path).stat().st_size > 0 for path in plots)
 
 
+@pytest.mark.parametrize("fg_format", [1, 2])
+@pytest.mark.parametrize("pattern, tip, other, background", [
+    ("001", "001", "1", "0"),
+    ("1e3", "1e3", "1000", ""),
+    ("NA", "NA", "null", "NA"),
+    ("null", "null", "NA", "null"),
+    ("True", "True", "False", "0"),
+    (r"tip\d", "tip1", "tip10", "0"),
+])
+def test_foreground_file_preserves_name_patterns(tmp_path, fg_format, pattern, tip, other, background):
+    path = tmp_path / "foreground.tsv"
+    if fg_format == 1:
+        contents = f"7\t{pattern}\n{background}\t{other}\n"
+        trait = "PLACEHOLDER"
+    else:
+        contents = f"taxon\ttrait\n{pattern}\t7\n{other}\t{background}\n"
+        trait = "trait"
+    path.write_text(contents, encoding="utf-8")
+    tr = tree.add_numerical_node_labels(ete.PhyloNode(f"({tip}:1,{other}:1);", format=1))
+    g = dict(foreground=str(path), fg_format=fg_format, tree=tr, fg_stem_only=True)
+
+    result = foreground.get_foreground_branch(g, write=False)
+
+    assert result["fg_df"]["name"].tolist() == [pattern, other]
+    lineages = [7, 0] if background == "0" else [7, np.nan]
+    pd.testing.assert_series_equal(result["fg_df"][trait], pd.Series(lineages, name=trait))
+    assert result["fg_leaf_names"][trait] == [[tip]]
+    labels = {node.name: ete.get_prop(node, "numerical_label") for node in ete.get_leaves(tr)}
+    assert result["fg_ids"][trait].tolist() == [labels[tip]]
+
+
+@pytest.mark.parametrize("fg_format, contents", [(1, "1\t\n"), (2, "name\ttrait\n\t1\n")])
+def test_read_foreground_file_rejects_empty_sequence_name(tmp_path, fg_format, contents):
+    path = tmp_path / "foreground.tsv"
+    path.write_text(contents, encoding="utf-8")
+    with pytest.raises(ValueError, match="sequence name"):
+        foreground.read_foreground_file({"foreground": str(path), "fg_format": fg_format})
+
+
 def test_read_foreground_file_rejects_invalid_fg_format1_shape(tmp_path):
     foreground_file = tmp_path / "foreground.tsv"
     foreground_file.write_text("1\tA\tEXTRA\n", encoding="utf-8")

@@ -731,8 +731,10 @@ def get_foreground_ids(g, write=True):
     return g
 
 def read_foreground_file(g):
+    # Convert only the pattern column so pandas still infers lineage IDs and missing values.
     if g['fg_format'] == 1:
-        fg_df = pd.read_csv(g['foreground'], sep='\t', comment='#', skip_blank_lines=True, header=None)
+        fg_df = pd.read_csv(g['foreground'], sep='\t', comment='#', skip_blank_lines=True,
+                            header=None, converters={1: str})
         if fg_df.shape[1]!=2:
             txt = 'With --fg_format 1, --foreground file should be a tab-separated two-column table without header. '
             txt += 'First column = lineage IDs; Second column = Regex-compatible sequence names'
@@ -740,7 +742,8 @@ def read_foreground_file(g):
         fg_df = fg_df.iloc[:,[1,0]]
         fg_df.columns = ['name','PLACEHOLDER']
     elif g['fg_format'] == 2:
-        fg_df = pd.read_csv(g['foreground'], sep='\t', comment='#', skip_blank_lines=True, header=0)
+        fg_df = pd.read_csv(g['foreground'], sep='\t', comment='#', skip_blank_lines=True,
+                            header=0, converters={0: str})
         if fg_df.shape[1]<2:
             txt = 'With --fg_format 2, --foreground file should be a tab-separated table with a header line and 2 or more columns. '
             txt += 'Header names should be "name", "TRAIT1", "TRAIT2", ..., where any trait names are allowed. '
@@ -749,6 +752,8 @@ def read_foreground_file(g):
         fg_df.columns = ['name'] + fg_df.columns[1:len(fg_df.columns)].tolist()
         txt = 'Trait names in --foreground file: {}'.format(', '.join(fg_df.columns[1:len(fg_df.columns)].tolist()))
         print(txt, flush=True)
+    if fg_df.iloc[:, 0].fillna('').eq('').any():
+        raise ValueError('Missing sequence name or regular expression in --foreground file.')
     return fg_df
 
 def dummy_foreground_annotation(tree, trait_name):
