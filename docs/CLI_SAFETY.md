@@ -346,8 +346,10 @@ exits 2 for this failure at the default `error` level or at `warning`.
 `--doctor_fail_level never` records the same failure and exits 0.
 
 `doctor` checks the IQ-TREE executable by default even when a bundled fit can
-be reused. For a check of existing inputs without the executable check, use
-`--check_iqtree_exe no`; this does not verify that a future refit will work.
+be reused. The executable selected by `--iqtree_exe` must exit successfully
+with `--version` and print an IQ-TREE banner identifying version 2.0.0 or
+later on stdout or stderr. To check existing inputs only, use
+`--check_iqtree_exe no`. This leaves the ability to refit unverified.
 
 `sites` uses `--branch_id` for intersection and lineage. Spaces around IDs are
 allowed, but leading, trailing or consecutive commas create invalid empty

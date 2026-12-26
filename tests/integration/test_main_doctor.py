@@ -1,5 +1,6 @@
 import gzip
 import json
+import subprocess
 from pathlib import Path
 
 import pandas as pd
@@ -275,6 +276,26 @@ def test_summarize_alignment_errors(tmp_path, fasta, check, message):
         "path": str(path),
         "message": message.format(path=path),
     }
+
+
+def test_doctor_rejects_unrelated_version_even_with_existing_inputs(tmp_path, monkeypatch):
+    _write_doctor_inputs(tmp_path)
+    g = _base_doctor_config(tmp_path, check_iqtree_exe=True, iqtree_exe="other-tool")
+
+    def run(args, **kwargs):
+        assert args == ["other-tool", "--version"]
+        return subprocess.CompletedProcess(args, 0, b"Python 3.14.7\n", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(ValueError, match="Doctor checks found issues.*iqtree_exe_check"):
+        main_doctor.main_doctor(g)
+
+    payload = json.loads((tmp_path / "doctor/csubst_doctor_summary.json").read_text())
+    row = next(r for r in payload["rows"] if r["check_name"] == "iqtree_exe_check")
+    assert row["status"] == "fail" and row["severity"] == "error"
+    assert row["path"] == "other-tool"
+    assert "--iqtree_exe" in row["message"] and "other-tool" in row["message"]
+    assert "Python" not in row["message"]
 
 
 def test_main_doctor_warning_level_allows_explicitly_skipped_optional_checks(tmp_path):

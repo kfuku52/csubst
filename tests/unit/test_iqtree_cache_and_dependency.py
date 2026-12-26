@@ -2,6 +2,7 @@ import gzip
 import hashlib
 import os
 import pathlib
+import subprocess
 
 import pytest
 
@@ -305,25 +306,65 @@ def test_is_version_at_least_handles_numeric_versions():
     assert not parser_iqtree._is_version_at_least("1.6.12", "2.0.0")
 
 
-def test_check_iqtree_dependency_rejects_nonzero_exit(monkeypatch):
-    class _FakeProc:
-        returncode = 1
-        stdout = b""
-        stderr = b""
+def _mock_iqtree_version(monkeypatch, stdout=b"", stderr=b"", returncode=0):
+    def run(args, **kwargs):
+        assert args == ["iqtree", "--version"]
+        return subprocess.CompletedProcess(args, returncode, stdout, stderr)
 
-    monkeypatch.setattr(parser_iqtree.subprocess, "run", lambda *args, **kwargs: _FakeProc())
+    monkeypatch.setattr(parser_iqtree.subprocess, "run", run)
+
+
+@pytest.mark.parametrize("stdout", [b"", b"IQ-TREE version 3.0.1"])
+def test_check_iqtree_dependency_rejects_nonzero_exit(monkeypatch, stdout):
+    _mock_iqtree_version(monkeypatch, stdout=stdout, returncode=1)
     with pytest.raises(AssertionError, match="iqtree PATH cannot be found"):
         parser_iqtree.check_iqtree_dependency({"iqtree_exe": "iqtree"})
 
 
-def test_check_iqtree_dependency_handles_non_utf8_version_output(monkeypatch):
-    class _FakeProc:
-        returncode = 0
-        stdout = b"\xff\xfeIQ-TREE multicore version 2.3.6\n"
-        stderr = b""
+@pytest.mark.parametrize("error, message", [
+    (FileNotFoundError(), "iqtree PATH cannot be found"),
+    (PermissionError("Permission denied"), "Permission denied"),
+])
+def test_check_iqtree_dependency_reports_launch_errors(monkeypatch, error, message):
+    def fail(*args, **kwargs):
+        raise error
 
-    monkeypatch.setattr(parser_iqtree.subprocess, "run", lambda *args, **kwargs: _FakeProc())
+    monkeypatch.setattr(parser_iqtree.subprocess, "run", fail)
+    with pytest.raises(AssertionError, match=message) as exc:
+        parser_iqtree.check_iqtree_dependency({"iqtree_exe": "/bin/my-iqtree"})
+    assert "/bin/my-iqtree" in str(exc.value)
+    assert exc.value.__cause__ is error
+
+
+@pytest.mark.parametrize("stdout, stderr, version, major", [
+    (b"\xff\xfeIQ-TREE multicore version 2.3.6\n", b"", "2.3.6", 2),
+    (b"IQ-TREE version 2.0.0", b"", "2.0.0", 2),
+    (b"IQ-TREE 3", b"", "3", 3),
+    (b"Python 3.14\n", b"\xffIQ-TREE parallel version 2.2.2.6 for Linux 64-bit", "2.2.2.6", 2),
+    (b"build 2025\nIQ-TREE MPI version 3.0.1", b"", "3.0.1", 3),
+])
+def test_check_iqtree_dependency_recognizes_banners(monkeypatch, stdout, stderr, version, major):
+    _mock_iqtree_version(monkeypatch, stdout, stderr)
     g = {"iqtree_exe": "iqtree"}
     parser_iqtree.check_iqtree_dependency(g)
-    assert g["iqtree_version"] == "2.3.6"
-    assert g["iqtree_version_major"] == 2
+    assert g["iqtree_version"] == version
+    assert g["iqtree_version_major"] == major
+
+
+@pytest.mark.parametrize("output", [
+    b"Python 3.14.7", b"3.0.1", b"NotIQ-TREE version 3.1", b"IQ-TREE build 2025",
+    b"IQ-TREE 64-bit build 2025", b"IQ-TREE version\n3.0.1", b"Tool 4 supports IQ-TREE 3", b"",
+])
+def test_check_iqtree_dependency_requires_banner(monkeypatch, output):
+    _mock_iqtree_version(monkeypatch, stdout=output, stderr=b"external diagnostic 42")
+    g = {"iqtree_exe": "iqtree"}
+    with pytest.raises(AssertionError, match="--iqtree_exe") as exc:
+        parser_iqtree.check_iqtree_dependency(g)
+    assert "IQ-TREE" in str(exc.value) and "external diagnostic" not in str(exc.value)
+    assert "iqtree_version" not in g and "iqtree_version_major" not in g
+
+
+def test_check_iqtree_dependency_rejects_old_version(monkeypatch):
+    _mock_iqtree_version(monkeypatch, stdout=b"IQ-TREE multicore version 1.6.12 for Linux 64-bit")
+    with pytest.raises(AssertionError, match=r"IQ-TREE version \(1\.6\.12\) should be 2\.0\.0 or greater"):
+        parser_iqtree.check_iqtree_dependency({"iqtree_exe": "iqtree"})

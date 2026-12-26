@@ -32,6 +32,15 @@ from csubst._extensions import load_optional_extension
 parser_iqtree_cy = load_optional_extension('parser_iqtree_cy')
 _FIT_EXTENSIONS = ('iqtree', 'log', 'rate', 'state', 'treefile')
 
+# Require a banner on one line and a standalone token for a bare major (avoid "64-bit").
+_IQTREE_EXE_BANNER = re.compile(
+    r'^[ \t\ufeff\ufffd]*IQ-TREE[ \t]+'
+    r'(?:(?:multicore|parallel|MPI|\(MPI\))[ \t]+)*'
+    r'(?:version[ \t]+)?'
+    r'([0-9]+(?:\.[0-9]+)+\b|[0-9]+(?=\s|$))',
+    re.MULTILINE | re.IGNORECASE,
+)
+
 
 def _parse_version_tuple(version_text):
     parts = re.findall(r'[0-9]+', str(version_text))
@@ -356,23 +365,29 @@ def _infer_num_input_site_from_alignment_file(alignment_file):
     return int(seq_len // 3)
 
 def check_iqtree_dependency(g):
+    exe = g['iqtree_exe']
     try:
-        test_iqtree = subprocess.run([g['iqtree_exe'], '--version'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        test_iqtree = subprocess.run([exe, '--version'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except FileNotFoundError as exc:
-        raise AssertionError("iqtree PATH cannot be found: " + g['iqtree_exe']) from exc
+        raise AssertionError(f"iqtree PATH cannot be found: {exe}") from exc
+    except OSError as exc:
+        raise AssertionError(f"Cannot run --iqtree_exe {exe}: {exc.strerror or exc}") from exc
     if test_iqtree.returncode != 0:
-        raise AssertionError("iqtree PATH cannot be found: " + g['iqtree_exe'])
+        raise AssertionError(f"iqtree PATH cannot be found: {exe}")
     txt = test_iqtree.stdout.decode('utf8', errors='replace') + '\n'
     txt += test_iqtree.stderr.decode('utf8', errors='replace')
-    version_iqtree,major_iqtree = _parse_iqtree_version_text(txt)
-    if version_iqtree is None:
-        version_iqtree = txt.split('\n')[0].strip()
-    g['iqtree_version'] = version_iqtree
-    g['iqtree_version_major'] = major_iqtree
-    is_satisfied_version = _is_version_at_least(version_iqtree, '2.0.0')
-    if not is_satisfied_version:
+    banner = _IQTREE_EXE_BANNER.search(txt)
+    if banner is None:
+        raise AssertionError(
+            f"Could not identify an IQ-TREE version in the --version output from {exe!r}. "
+            "Set --iqtree_exe to the IQ-TREE executable."
+        )
+    version_iqtree = banner.group(1)
+    if not _is_version_at_least(version_iqtree, '2.0.0'):
         raise AssertionError('IQ-TREE version ({}) should be 2.0.0 or greater.'.format(version_iqtree))
-    print("IQ-TREE's version: {}, PATH: {}".format(version_iqtree, g['iqtree_exe']), flush=True)
+    g['iqtree_version'] = version_iqtree
+    g['iqtree_version_major'] = int(version_iqtree.split('.')[0])
+    print("IQ-TREE's version: {}, PATH: {}".format(version_iqtree, exe), flush=True)
     return None
 
 
