@@ -1,5 +1,7 @@
 import json
 import os
+from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -398,6 +400,8 @@ def test_main_benchmark_writes_logs_for_preparation_failures(tmp_path):
     assert failed["status"] == "fail"
     assert os.path.exists(failed["run_log"])
     assert os.path.exists(failed["search_log"])
+    assert Path(failed["run_log"]) == Path(failed["run_dir"]) / "benchmark_run.log"
+    assert Path(failed["search_log"]) == Path(failed["run_dir"]) / "csubst.log"
     assert "requires --full_cds_alignment_file" in open(failed["run_log"], encoding="utf-8").read()
     log_rows = manifest.loc[
         manifest["output_kind"].isin(["benchmark_run_log", "benchmark_search_log"]),
@@ -471,6 +475,96 @@ def test_failed_benchmark_rerun_preserves_previous_results_and_logs(tmp_path, mo
     assert len(archived) == 1
     assert (archived[0] / 'benchmark_run.log').read_text() == 'previous benchmark log\n'
     assert (archived[0] / 'csubst.log').read_text() == 'previous search log\n'
+
+
+@pytest.mark.parametrize('failure', ['symlink', 'file', 'first', 'second', 'interrupt'])
+def test_benchmark_archive_failure_keeps_original_logs(tmp_path, monkeypatch, failure):
+    g = _base_benchmark_config(tmp_path)
+    root = tmp_path / 'benchmark'
+    run_dir = root / 'runs' / ('001.' + main_benchmark._iter_benchmark_configs(g)[0]['label'])
+    run_dir.mkdir(parents=True)
+    logs = [run_dir / 'benchmark_run.log', run_dir / 'csubst.log']
+    for path in logs:
+        path.write_text('original ' + path.name)
+    history = run_dir / '.csubst_benchmark_history'
+    if failure == 'symlink':
+        history.symlink_to(tmp_path, target_is_directory=True)
+    elif failure == 'file':
+        history.write_text('user file')
+    else:
+        replace = os.replace
+
+        def fail_move(src, dst):
+            if Path(src) == logs[0 if failure == 'first' else 1]:
+                if failure == 'interrupt':
+                    raise KeyboardInterrupt
+                raise OSError('archive move failed')
+            replace(src, dst)
+
+        monkeypatch.setattr(os, 'replace', fail_move)
+    monkeypatch.setattr(main_benchmark.main_analyze, 'main_analyze', lambda _g: pytest.fail('unexpected search'))
+    expected = pytest.raises(KeyboardInterrupt) if failure == 'interrupt' else pytest.raises(ValueError, match='Benchmark failed')
+    with expected:
+        main_benchmark.main_benchmark(g)
+
+    for path in logs:
+        assert path.read_text() == 'original ' + path.name
+    if failure == 'symlink':
+        assert history.is_symlink() and list(tmp_path.iterdir()) == [root]
+    elif failure == 'file':
+        assert history.read_text() == 'user file'
+    else:
+        assert not list(history.iterdir())
+    if failure == 'interrupt':
+        assert not (root / 'csubst_benchmark_summary.tsv').exists()
+        return
+    row, = json.loads((root / 'csubst_benchmark_summary.json').read_text())['rows']
+    assert row['status'] == 'fail' and row['elapsed_sec'] is None
+    diagnostics = {Path(row['run_log']), Path(row['search_log'])}
+    assert len(diagnostics) == 2 and diagnostics.isdisjoint(logs)
+    for path in diagnostics:
+        assert row['error_message'] in path.read_text()
+    manifest = pd.read_csv(root / 'csubst_outputs.tsv', sep='\t')
+    assert set(manifest.loc[manifest['status'] == 'fail', 'output_path'].map(Path)) == diagnostics
+    assert set(logs).isdisjoint(manifest['output_path'].map(Path))
+
+
+@pytest.mark.parametrize('prefix, content, error, keep_going', [
+    pytest.param('csubst', '', 'EmptyDataError', True, id='empty'),
+    pytest.param('benchmark_run', 'OCNany2spe\tomegaCany2spe\n3\t"unfinished', 'ParserError', False, id='malformed-shared-log'),
+])
+def test_benchmark_unreadable_table_preserves_search_logs(tmp_path, monkeypatch, prefix, content, error, keep_going):
+    g = _base_benchmark_config(tmp_path, output_prefix=prefix, benchmark_expectation_methods='codon_model,urn',
+                               benchmark_keep_going=keep_going)
+    root = tmp_path / 'benchmark'
+    monkeypatch.setattr(main_benchmark, 'time', SimpleNamespace(time=iter([0, 2.5, 3, 4]).__next__))
+
+    def analyze(local_g):
+        print('diagnostic from search')
+        table = content if local_g['expectation_method'] == 'codon_model' else 'OCNany2spe\tomegaCany2spe\n3\t7\n'
+        Path(runtime.output_path(local_g, 'cb_2.tsv')).write_text(table)
+
+    monkeypatch.setattr(main_benchmark.main_analyze, 'main_analyze', analyze)
+    with pytest.raises(ValueError, match='Benchmark failed.*' + error):
+        main_benchmark.main_benchmark(g)
+
+    payload = json.loads((root / f'{prefix}_benchmark_summary.json').read_text())
+    assert payload['counts'] == {'pass': int(keep_going), 'fail': 1}
+    row = payload['rows'][0]
+    run_dir = Path(row['run_dir'])
+    assert Path(row['run_log']) == run_dir / 'benchmark_run.log'
+    assert Path(row['search_log']) == run_dir / f'{prefix}.log'
+    for path in {row['run_log'], row['search_log']}:
+        text = Path(path).read_text()
+        assert 'diagnostic from search' in text and 'setup failed' not in text
+        assert text.count('Benchmark validation failure:') == 1
+        assert row['error_message'] in text and 'cb_2.tsv' in row['error_message']
+    assert row['status'] == 'fail' and row['elapsed_sec'] == 2.5
+    assert row['cb_rows'] == row['hit_rows'] == row['score_finite'] == 0
+    assert row['score_column_found'] == row['ocn_column_found'] == 'N'
+    assert row['score_max'] is row['score_median'] is None
+    manifest = pd.read_csv(root / f'{prefix}_outputs.tsv', sep='\t')
+    assert row['cb_tsv'] not in set(manifest['output_path'])
 
 
 def test_benchmark_does_not_score_unchanged_previous_table(tmp_path, monkeypatch):

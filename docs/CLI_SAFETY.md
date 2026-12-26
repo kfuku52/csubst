@@ -90,10 +90,17 @@ cases, the summary, per-run results, and failure logs are written before the
 command exits with status 2 if any run failed. All-success benchmarks exit 0.
 Automation should check the exit status and retain the summary for diagnosis.
 On a rerun, earlier per-run logs are moved into
-`runs/<configuration>/.csubst_benchmark_history/<run-id>/`. Existing search
-tables remain available if setup fails before search starts; search archives
-them once it starts. A failed configuration never counts an earlier table in
-its new summary.
+`runs/<configuration>/.csubst_benchmark_history/<run-id>/`. If archiving fails
+or is interrupted, CSUBST restores moved logs and propagates interrupts.
+If a new file blocks restoration, the earlier log stays in history.
+If either log path is occupied, setup errors go to a fresh
+`benchmark_setup_failed.<id>/` directory inside the run directory. The summary
+and manifest point to those diagnostics.
+
+Existing tables stay in place until search archives them at startup. A failed
+configuration never counts an earlier table. If search returns an unreadable
+`<prefix>_cb_2.tsv`, the summary retains elapsed time and reports empty metrics.
+Each distinct log keeps the search output and gets one validation error.
 
 `benchmark-plot` protects discovered `*_benchmark_summary.tsv` files and
 `*_outputs.tsv` manifests with a `benchmark_summary_tsv` row. It also protects

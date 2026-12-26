@@ -3,6 +3,7 @@ import contextlib
 import os
 import re
 import shutil
+import tempfile
 import time
 import traceback
 import uuid
@@ -320,11 +321,22 @@ def _materialize_search_log(local_g, benchmark_log):
     return search_log_abs
 
 
+def _benchmark_log_paths(run_dir, output_prefix):
+    return (
+        os.path.abspath(os.path.join(run_dir, "benchmark_run.log")),
+        os.path.abspath(os.path.join(run_dir, str(output_prefix) + ".log")),
+    )
+
+
 def _write_preparation_failure_logs(run_dir, output_prefix, config_label, exc):
     os.makedirs(run_dir, exist_ok=True)
-    benchmark_log = os.path.abspath(os.path.join(run_dir, "benchmark_run.log"))
-    search_log = os.path.abspath(os.path.join(run_dir, str(output_prefix) + ".log"))
-    for output_path in {benchmark_log, search_log}:
+    paths = _benchmark_log_paths(run_dir, output_prefix)
+    # A failed archive or a later error can leave either log in place.
+    if any(os.path.lexists(path) for path in paths):
+        diagnostic_dir = tempfile.mkdtemp(prefix="benchmark_setup_failed.", dir=run_dir)
+        paths = _benchmark_log_paths(diagnostic_dir, output_prefix)
+    distinct_paths = set(paths)
+    for output_path in distinct_paths:
         _validate_benchmark_log_path(output_path)
     log_text = "Benchmark configuration: {}\n".format(config_label)
     log_text += "Benchmark run directory: {}\n".format(os.path.abspath(run_dir))
@@ -332,20 +344,14 @@ def _write_preparation_failure_logs(run_dir, output_prefix, config_label, exc):
     log_text += "Error: {}: {}\n".format(type(exc).__name__, exc)
     log_text += "\n"
     log_text += traceback.format_exc()
-    for output_path in [benchmark_log, search_log]:
-        parent_dir = os.path.dirname(output_path)
-        if parent_dir != "":
-            os.makedirs(parent_dir, exist_ok=True)
-        with open(output_path, "w", encoding="utf-8") as handle:
+    for output_path in distinct_paths:
+        with open(output_path, "x", encoding="utf-8") as handle:
             handle.write(log_text)
-    return benchmark_log, search_log
+    return paths
 
 
 def _archive_previous_run_logs(run_dir, output_prefix):
-    log_paths = list(dict.fromkeys([
-        os.path.abspath(os.path.join(run_dir, "benchmark_run.log")),
-        os.path.abspath(os.path.join(run_dir, str(output_prefix) + ".log")),
-    ]))
+    log_paths = dict.fromkeys(_benchmark_log_paths(run_dir, output_prefix))
     for path in log_paths:
         _validate_benchmark_log_path(path)
     previous = [path for path in log_paths if os.path.exists(path)]
@@ -356,8 +362,21 @@ def _archive_previous_run_logs(run_dir, output_prefix):
         raise ValueError("Benchmark history must not be a symbolic link: {}".format(history))
     archive = os.path.join(history, uuid.uuid4().hex)
     os.makedirs(archive, exist_ok=False)
-    for path in previous:
-        os.replace(path, os.path.join(archive, os.path.basename(path)))
+    moves = [(path, os.path.join(archive, os.path.basename(path))) for path in previous]
+    try:
+        for path, archived in moves:
+            os.replace(path, archived)
+    except BaseException as error:
+        # An interrupt can arrive just after a rename, before Python records it.
+        try:
+            for path, archived in reversed(moves):
+                if os.path.lexists(archived) and not os.path.lexists(path):
+                    os.replace(archived, path)
+            os.rmdir(archive)
+        except OSError as rollback_error:
+            # Keep any unrestored logs in history and propagate the original failure.
+            raise error from rollback_error
+        raise
 
 
 def _append_benchmark_validation_message(run_log, search_log, message):
@@ -439,7 +458,10 @@ def _validate_benchmark_result(result, score_col, ocn_col):
             )
     if len(issues) == 0:
         return result
-    message = " ".join(issues)
+    return _fail_benchmark_validation(result, " ".join(issues))
+
+
+def _fail_benchmark_validation(result, message):
     result["status"] = "fail"
     existing = str(result.get("error_message", "")).strip()
     if existing == "":
@@ -492,14 +514,17 @@ def _run_single_config(base_g, config, run_dir):
             result["status"] = "fail"
             result["error_message"] = "Search did not replace the previous csubst_cb_2.tsv output."
     if result["status"] == "pass":
-        result.update(_read_cb_summary(
-            cb_path=cb_path,
-            score_col=base_g.get("benchmark_score_column", "omegaCany2spe"),
-            ocn_col=base_g.get("benchmark_ocn_column", "OCNany2spe"),
-            min_score=base_g.get("benchmark_min_score", 5.0),
-            min_ocn=base_g.get("benchmark_min_ocn", 2.0),
-        ))
-    else:
+        try:
+            result.update(_read_cb_summary(
+                cb_path=cb_path,
+                score_col=base_g.get("benchmark_score_column", "omegaCany2spe"),
+                ocn_col=base_g.get("benchmark_ocn_column", "OCNany2spe"),
+                min_score=base_g.get("benchmark_min_score", 5.0),
+                min_ocn=base_g.get("benchmark_min_ocn", 2.0),
+            ))
+        except (OSError, ValueError) as exc:
+            _fail_benchmark_validation(result, f"Could not read {cb_path}: {type(exc).__name__}: {exc}")
+    if result["status"] != "pass":
         result.update(_empty_cb_summary(cb_path))
     result = _validate_benchmark_result(
         result=result,
