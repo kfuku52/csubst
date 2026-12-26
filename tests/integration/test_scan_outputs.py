@@ -1,4 +1,4 @@
-import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -106,6 +106,116 @@ def test_scan_substitutions_supports_sparse_substitution_tensor_end_to_end():
     assert scan_df.loc[scan_df["target_class"] == "fg", "target_event_count"].iloc[0] == pytest.approx(1.7)
 
 
+@pytest.mark.parametrize("layout", ["w+", "r", "r+", "offset", "reversed", "stepped", "transpose", "fortran", "c"])
+def test_scan_worker_memmap_round_trip(tmp_path, monkeypatch, layout):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
+    path = tmp_path / "source"
+    root = np.memmap(path, dtype=">i4", mode="w+", offset=17, shape=(4, 6),
+                     order="F" if layout == "fortran" else "C")
+    root[:] = np.arange(root.size).reshape(root.shape)
+    root.flush()
+    value = {
+        "offset": root[1:],
+        "reversed": root[::-1],
+        "stepped": root[:, ::2],
+        "transpose": root.T,
+    }.get(layout, root)
+    if layout in ("r", "r+", "c"):
+        value = np.memmap(path, dtype=root.dtype, mode=layout, offset=root.offset, shape=root.shape)
+    if layout == "c":
+        value[0, 0] = -10
+    expected = np.array(value)
+    owned = []
+    try:
+        packed = substitution_scan._pack_scan_array_for_worker(value, "test", owned, min_copy_bytes=0)
+        reopened = substitution_scan._unpack_scan_tensor_for_worker(packed)
+        np.testing.assert_array_equal(reopened, expected, strict=True)
+        assert isinstance(reopened, np.memmap) and not reopened.flags.writeable
+        if layout in ("w+", "r", "r+"):
+            assert not owned
+            assert Path(packed["filename"]) == path and packed["offset"] == 17
+        else:
+            assert [Path(p) for p in owned] == [Path(packed["filename"])]
+            assert Path(packed["filename"]) != path
+        assert root[0, 0] == 0
+    finally:
+        for copy in owned:
+            copy.cleanup()
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_scan_worker_array_copy_threshold_and_passthrough(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
+    owned = []
+    pack = substitution_scan._pack_scan_array_for_worker
+    sparse = substitution_sparse.SparseSubstitutionTensor.from_dense(np.zeros((2, 1, 1, 2, 2)))
+    for value in (None, sparse, np.empty((2, 0)), np.array([("a",)], dtype=[("name", object)])):
+        assert pack(value, "test", owned, min_copy_bytes=0) is value
+    records = np.array([(3, 4.5)], dtype=[("id", ">i4"), ("weight", "f8")])
+    assert pack(records, "small", owned) is records
+    assert not owned and not list(tmp_path.iterdir())
+    try:
+        packed = pack(records, "records", owned, min_copy_bytes=records.nbytes)
+        reopened = substitution_scan._unpack_scan_tensor_for_worker(packed)
+        assert isinstance(reopened, np.memmap) and not reopened.flags.writeable
+        np.testing.assert_array_equal(reopened, records, strict=True)
+    finally:
+        for copy in owned:
+            copy.cleanup()
+
+
+def test_scan_worker_partial_context_cleanup(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
+    state = np.ones(1024 * 1024, dtype=np.uint8)
+    static = {"q_context": {"endpoint_context": {"values": state}}}
+    copyto = np.copyto
+
+    def fail_second_copy(dst, src):
+        if len(list(tmp_path.iterdir())) == 2:
+            raise OSError("endpoint copy failed")
+        copyto(dst, src)
+
+    monkeypatch.setattr(np, "copyto", fail_second_copy)
+    with pytest.raises(OSError, match="endpoint copy failed"):
+        substitution_scan._pack_scan_worker_context({"state_nsy": state}, static)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("failure", ["rate_copy", "worker"])
+def test_scan_worker_cleanup_on_interrupt(tmp_path, monkeypatch, failure):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
+    g, events = _toy_scan_context()
+    g.update(threads=2, scan_pvalue_calibration="candidate_fixed", scan_n_permutations=4)
+    source = tmp_path / "state"
+    state = g["state_nsy"]
+    g["state_nsy"] = np.memmap(source, dtype=state.dtype, mode="w+", shape=state.shape)
+    g["state_nsy"][:] = state
+    rates = events.copy()
+    copyto = np.copyto
+
+    def interrupt_copy(dst, src, *args, **kwargs):
+        if src is rates and isinstance(dst, np.memmap):
+            raise KeyboardInterrupt("rate_copy")
+        return copyto(dst, src, *args, **kwargs)
+
+    def interrupt_worker(func, args, **kwargs):
+        copies = list(tmp_path.glob("*.mmap"))
+        assert len(copies) == 2
+        replacement = tmp_path / "replacement"
+        replacement.write_bytes(b"keep")
+        replacement.replace(copies[0])
+        raise KeyboardInterrupt("worker")
+
+    if failure == "rate_copy":
+        monkeypatch.setattr(np, "copyto", interrupt_copy)
+    monkeypatch.setattr(substitution_scan.parallel, "run_starmap", interrupt_worker)
+    with pytest.raises(KeyboardInterrupt, match=failure):
+        substitution_scan.scan_substitutions(g, events, rate_ON_tensor=rates)
+    assert source.read_bytes() == state.tobytes()
+    remaining = [p.read_bytes() for p in tmp_path.iterdir() if p != source]
+    assert remaining == ([b"keep"] if failure == "worker" else [])
+
+
 def test_scan_worker_context_memmaps_large_state_arrays_and_drops_unused_states():
     state_nsy = np.ones((128, 128, 16), dtype=np.float64)
     state_cdn = np.ones((128, 128, 16), dtype=np.float64)
@@ -149,9 +259,8 @@ def test_scan_worker_context_memmaps_large_state_arrays_and_drops_unused_states(
         np.testing.assert_allclose(unpacked_g["state_nsy"], state_nsy)
         np.testing.assert_allclose(unpacked_g["state_cdn"], state_cdn)
     finally:
-        for path in owned_paths:
-            if os.path.exists(path):
-                os.remove(path)
+        for copy in owned_paths:
+            copy.cleanup()
 
 
 def test_scan_posterior_sum_uses_unthresholded_rate_tensor_when_called_tensor_is_thresholded():

@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import math
+import mmap
 import os
 import re
 import sys
@@ -520,18 +521,26 @@ def _is_sparse_sub_tensor(sub_tensor):
 
 
 def _pack_scan_tensor_for_worker(sub_tensor):
-    if isinstance(sub_tensor, np.memmap):
-        filename = getattr(sub_tensor, "filename", None)
-        if filename is not None:
-            sub_tensor.flush()
-            return {
-                "__scan_memmap__": True,
-                "filename": os.path.abspath(os.fspath(filename)),
-                "dtype": np.dtype(sub_tensor.dtype).str,
-                "shape": tuple(int(v) for v in sub_tensor.shape),
-                "offset": int(getattr(sub_tensor, "offset", 0)),
-            }
-    return sub_tensor
+    # Even a contiguous slice inherits the root's offset. Private writes
+    # (mode "c") are invisible to a second mapping, even after flush().
+    if not (
+        isinstance(sub_tensor, np.memmap)
+        and isinstance(sub_tensor.base, mmap.mmap)
+        and sub_tensor.flags.c_contiguous
+        and sub_tensor.mode in ("r", "r+", "w+")
+        and sub_tensor.filename is not None
+        and sub_tensor.nbytes
+        and not sub_tensor.dtype.hasobject
+    ):
+        return sub_tensor
+    sub_tensor.flush()
+    return {
+        "__scan_memmap__": True,
+        "filename": os.path.abspath(os.fspath(sub_tensor.filename)),
+        "dtype": sub_tensor.dtype,
+        "shape": sub_tensor.shape,
+        "offset": sub_tensor.offset,
+    }
 
 
 def _unpack_scan_tensor_for_worker(value):
@@ -546,30 +555,61 @@ def _unpack_scan_tensor_for_worker(value):
     )
 
 
+class _ScanWorkerCopy(os.PathLike):
+    """Keep the exclusive handle until workers exit so its inode cannot be reused."""
+
+    def __init__(self, name):
+        self.pid = os.getpid()
+        self.file = tempfile.NamedTemporaryFile(
+            prefix=f"tmp.csubst.scan_worker_{name}._", suffix=".mmap",
+            dir=runtime.get_run_tempdir(create=False), delete=False,
+        )
+
+    def __fspath__(self):
+        return self.file.name
+
+    def cleanup(self):
+        if self.file.closed:
+            return
+        with self.file:
+            original = os.fstat(self.file.fileno())
+        runtime._unlink_state_memmap(self, original, self.pid)
+
+
 def _pack_scan_array_for_worker(value, name, owned_paths, min_copy_bytes=1024 * 1024):
     packed = _pack_scan_tensor_for_worker(value)
-    if packed is not value:
+    if packed is not value or not isinstance(value, np.ndarray):
         return packed
-    if (not isinstance(value, np.ndarray)) or (int(value.nbytes) < int(min_copy_bytes)):
+    if not value.nbytes or value.dtype.hasobject:
+        # Let pickle transport objects by value, never as process-local pointers.
+        return np.asarray(value)
+    if not isinstance(value, np.memmap) and value.nbytes < int(min_copy_bytes):
         return value
-    run_tmpdir = runtime.get_run_tempdir(create=False)
-    fd, path = tempfile.mkstemp(
-        prefix="tmp.csubst.scan_worker_{}._".format(str(name)),
-        suffix=".mmap",
-        dir=run_tmpdir,
-    )
-    os.close(fd)
-    worker_memmap = np.memmap(path, dtype=value.dtype, mode="w+", shape=value.shape)
-    np.copyto(worker_memmap, value)
-    worker_memmap.flush()
-    descriptor = _pack_scan_tensor_for_worker(worker_memmap)
-    del worker_memmap
-    owned_paths.append(path)
-    return descriptor
+    copy = _ScanWorkerCopy(name)
+    try:
+        worker_memmap = np.memmap(copy.file, dtype=value.dtype, mode="w+", shape=value.shape)
+        np.copyto(worker_memmap, value)
+        descriptor = _pack_scan_tensor_for_worker(worker_memmap)
+        if not os.path.samestat(os.fstat(copy.file.fileno()), os.lstat(copy)):
+            raise OSError(f"Scan worker memory map replaced during allocation: {copy.file.name}")
+        owned_paths.append(copy)
+        return descriptor
+    except BaseException:
+        copy.cleanup()
+        raise
 
 
 def _pack_scan_worker_context(g, scan_static):
     owned_paths = []
+    try:
+        return _build_scan_worker_context(g, scan_static, owned_paths)
+    except BaseException:
+        for path in owned_paths:
+            path.cleanup()
+        raise
+
+
+def _build_scan_worker_context(g, scan_static, owned_paths):
     worker_g = dict(g)
     worker_g["state_nsy"] = _pack_scan_array_for_worker(
         g.get("state_nsy", None),
@@ -3263,28 +3303,25 @@ def _calibrate_scan_pvalues(g, observed_df, ON_tensor, rate_ON_tensor, scan_stat
         threads=n_jobs, chunk_factor=parallel.resolve_chunk_factor(task="general"),
     )
     owned_worker_paths = []
-    if (backend == "multiprocessing") and (n_jobs > 1):
-        worker_g, worker_scan_static, owned_worker_paths = _pack_scan_worker_context(g=g, scan_static=scan_static)
-        worker_ON_tensor = _pack_scan_array_for_worker(ON_tensor, name="ON_tensor", owned_paths=owned_worker_paths, min_copy_bytes=0)
-        worker_rate_ON_tensor = worker_ON_tensor if rate_ON_tensor is ON_tensor else _pack_scan_array_for_worker(
-            rate_ON_tensor, name="rate_ON_tensor", owned_paths=owned_worker_paths, min_copy_bytes=0,
-        )
-    else:
-        worker_g, worker_scan_static = g, scan_static
-        worker_ON_tensor, worker_rate_ON_tensor = ON_tensor, rate_ON_tensor
-    permutation_args = [
-        (chunk, worker_g, observed_candidates, observed_keys, calibration, trait_names, branch_meta,
-         valid_branch_ids, worker_ON_tensor, worker_rate_ON_tensor, worker_scan_static)
-        for chunk in permutation_chunks
-    ]
     try:
+        if (backend == "multiprocessing") and (n_jobs > 1):
+            worker_g, worker_scan_static, owned_worker_paths = _pack_scan_worker_context(g=g, scan_static=scan_static)
+            worker_ON_tensor = _pack_scan_array_for_worker(ON_tensor, name="ON_tensor", owned_paths=owned_worker_paths, min_copy_bytes=0)
+            worker_rate_ON_tensor = worker_ON_tensor if rate_ON_tensor is ON_tensor else _pack_scan_array_for_worker(
+                rate_ON_tensor, name="rate_ON_tensor", owned_paths=owned_worker_paths, min_copy_bytes=0,
+            )
+        else:
+            worker_g, worker_scan_static = g, scan_static
+            worker_ON_tensor, worker_rate_ON_tensor = ON_tensor, rate_ON_tensor
+        permutation_args = [
+            (chunk, worker_g, observed_candidates, observed_keys, calibration, trait_names, branch_meta,
+             valid_branch_ids, worker_ON_tensor, worker_rate_ON_tensor, worker_scan_static)
+            for chunk in permutation_chunks
+        ]
         chunk_results = parallel.run_starmap(_run_scan_permutation_chunk, permutation_args, n_jobs=n_jobs, backend=backend)
     finally:
         for path in owned_worker_paths:
-            try:
-                os.remove(path)
-            except FileNotFoundError:
-                pass
+            path.cleanup()
     max_perm_score = []
     for result in chunk_results:
         diagnostic["trials"].extend(result["diagnostics"])
