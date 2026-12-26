@@ -1,9 +1,20 @@
 import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
 
 from csubst import main_doctor
+
+
+_IQTREE_FILES = ("iqtree_treefile", "iqtree_state", "iqtree_rate", "iqtree_iqtree", "iqtree_log")
+_FILE_CHECKS = {
+    "alignment_file": "alignment_path",
+    "rooted_tree_file": "tree_path",
+    "foreground": "foreground_path",
+    **{key: key for key in _IQTREE_FILES},
+    "sa_state_cache_file": "sa_state_cache_file",
+}
 
 
 def _base_doctor_config(tmp_path, **overrides):
@@ -70,6 +81,43 @@ def test_main_doctor_writes_summary_outputs_for_valid_inputs(tmp_path):
     assert (manifest_df["output_kind"] == "doctor_summary_tsv").any()
     assert (manifest_df["output_kind"] == "doctor_summary_json").any()
     assert (manifest_df["output_kind"] == "output_manifest").any()
+
+
+@pytest.mark.parametrize("cache_mode", ["yes", "auto"])
+def test_main_doctor_rejects_directories_before_parsing(tmp_path, cache_mode):
+    g = _base_doctor_config(tmp_path, nonsyn_recode="3di20", sa_state_cache=cache_mode)
+    for key in _FILE_CHECKS:
+        Path(g[key]).mkdir()
+
+    with pytest.raises(ValueError, match="Doctor checks found issues"):
+        main_doctor.main_doctor(g)
+
+    df = pd.read_csv(tmp_path / "doctor/csubst_doctor_summary.tsv", sep="\t")
+    failures = df.loc[df["status"] == "fail"].set_index("check_name")
+    assert set(failures.index) == set(_FILE_CHECKS.values())
+    for key, check in _FILE_CHECKS.items():
+        assert failures.loc[check, "path"] == g[key]
+        assert failures.loc[check, "severity"] == "error"
+        assert "not a regular file" in failures.loc[check, "message"]
+
+
+def test_main_doctor_accepts_symlinks_to_regular_files(tmp_path):
+    _write_doctor_inputs(tmp_path)
+    g = _base_doctor_config(
+        tmp_path, nonsyn_recode="3di20", sa_state_cache="yes",
+        sa_backend="prostt5", prostt5_local_dir=str(tmp_path), doctor_fail_level="warning",
+    )
+    Path(g["sa_state_cache_file"]).touch()
+    for key in _FILE_CHECKS:
+        link = tmp_path / key
+        link.symlink_to(g[key])
+        g[key] = str(link)
+
+    main_doctor.main_doctor(g)
+
+    df = pd.read_csv(tmp_path / "doctor/csubst_doctor_summary.tsv", sep="\t").set_index("check_name")
+    checks = [*_FILE_CHECKS.values(), "prostt5_local_dir", "tree_alignment_taxa", "foreground_traits"]
+    assert df.loc[checks, "status"].eq("pass").all()
 
 
 def test_main_doctor_raises_after_writing_summary_for_taxon_mismatch(tmp_path):
