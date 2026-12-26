@@ -213,6 +213,20 @@ def test_doctor_rejects_duplicate_identifiers_with_different_descriptions(tmp_pa
         main_doctor.main_doctor(_base_doctor_config(tmp_path))
 
 
+def test_doctor_rejects_nul_in_otherwise_in_frame_alignment(tmp_path):
+    _write_doctor_inputs(tmp_path)
+    path = tmp_path / "alignment.fa"
+    path.write_bytes(b">s1\nATGATG\n>s2\nATGAT\0\n")
+
+    with pytest.raises(ValueError, match="alignment_parse.*NUL"):
+        main_doctor.main_doctor(_base_doctor_config(tmp_path))
+
+    report = pd.read_csv(tmp_path / "doctor/csubst_doctor_summary.tsv", sep="\t").set_index("check_name")
+    assert report.loc["alignment_parse", "status"] == "fail"
+    assert f"{path} at line 4" in report.loc["alignment_parse", "message"]
+    assert "alignment_codon_frame" not in report.index
+
+
 @pytest.mark.parametrize("tail, status, message", [
     ("CTA", "pass", "Alignment length is a multiple of 3 (2 codons)."),
     ("CT", "fail", "Alignment length is not a multiple of 3."),

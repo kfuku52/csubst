@@ -44,6 +44,30 @@ def test_fasta_iterator_stops_before_reading_second_sequence():
     assert not source.closed
 
 
+@pytest.mark.parametrize("filename", ["alignment.fa", "alignment.fa.gz"])
+@pytest.mark.parametrize("tail, line", [(">B bad\0name", 4), (">B\r\nA\0G", 5)])
+def test_fasta_reader_reports_nul_only_when_record_is_consumed(tmp_path, filename, tail, line):
+    path = tmp_path / filename
+    data = (">A\r\nATG\r\n\r\n" + tail).encode()
+    path.write_bytes(gzip.compress(data) if filename.endswith(".gz") else data)
+
+    assert parser_iqtree._infer_num_input_site_from_alignment_file(path) == 1
+    with pytest.raises(ValueError, match="NUL") as exc:
+        sequence_io.read_fasta_records(path)
+    assert f"{path} at line {line}" in str(exc.value)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_fasta_stream_reports_nul_on_physical_line(newline):
+    data = io.BytesIO(b">A\r\nATG\n\r>B\0bad")
+    with io.TextIOWrapper(data, encoding="utf-8", newline=newline) as source:
+        records = sequence_io.iter_fasta_records(source)
+        assert next(records) == sequence_io.FastaRecord("A", "ATG")
+        with pytest.raises(ValueError, match="<stream> at line 4.*NUL"):
+            next(records)
+        assert not source.closed
+
+
 def test_read_fasta_records_rejects_sequence_before_header():
     with pytest.raises(ValueError, match="sequence line appeared before header"):
         sequence_io.read_fasta_records(io.StringIO("AAAA\n>seq1\nTTTT\n"))
@@ -65,6 +89,31 @@ def test_write_fasta_records_uses_legacy_60_column_wrapping():
     )
     assert count == 2
     assert output.getvalue() == ">seq1\n{}\nAAAAA\n>empty\n\n".format("A" * 60)
+
+
+@pytest.mark.parametrize("name, sequence, error", [
+    ("bad\0name", "AC", "NUL"),
+    ("ok", "ACGT\0", "NUL"),
+    ("ok", ">two", ">"),
+    ("ok", "X\r>two", ">"),
+    ("ok", "X\n>two", ">"),
+    ("ok", "XXX>two", ">"),
+])
+def test_fasta_writer_validates_before_emitting_record(name, sequence, error):
+    output = io.StringIO()
+    with pytest.raises(ValueError, match=error):
+        sequence_io.write_fasta_dict({"first": "AC", name: sequence}, output, line_width=3)
+    assert not output.closed
+    assert output.getvalue() == ">first\nAC\n"
+
+
+def test_fasta_writer_allows_internal_greater_than_and_whitespace():
+    output = io.StringIO()
+    record = sequence_io.FastaRecord("seq a > b", "A>? \t>X")
+    assert sequence_io.write_fasta_records([record], output, line_width=3) == 1
+    assert output.getvalue() == ">seq a > b\nA>?\n \t>\nX\n"
+    output.seek(0)
+    assert sequence_io.read_fasta_records(output) == [sequence_io.FastaRecord("seq a > b", "A>?>X")]
 
 
 def test_fasta_io_supports_gzip_paths(tmp_path):

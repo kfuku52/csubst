@@ -1,5 +1,6 @@
 import gzip
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -48,9 +49,24 @@ def open_gzip_input(
         raise ValueError(f'Invalid gzip input {path}: {exc}') from exc
 
 
+def _stream_lines(stream: Iterable[str]) -> Iterator[str]:
+    """Recognize CR, LF and CRLF even on streams opened with a specific delimiter."""
+    newline = re.compile(r'\r\n?|\n')
+    after_cr = False
+    for chunk in stream:
+        # A stream opened with newline='\r' can split CRLF across reads.
+        start = 1 if after_cr and chunk.startswith('\n') else 0
+        after_cr = chunk.endswith('\r')
+        for match in newline.finditer(chunk, start):
+            yield chunk[start:match.start()]
+            start = match.end()
+        if start < len(chunk):
+            yield chunk[start:]
+
+
 def _open_text_source(source: Any) -> Any:
     if hasattr(source, 'read'):
-        return nullcontext(source)
+        return nullcontext(_stream_lines(source))
     path = str(source)
     if path.lower().endswith('.gz'):
         return open_gzip_input(path)
@@ -82,9 +98,14 @@ def iter_fasta_records(source: Any) -> Generator[FastaRecord, None, None]:
     with _open_text_source(source) as handle:
         for line_no, raw_line in enumerate(handle, start=1):
             line = raw_line.rstrip('\r\n')
-            if line.startswith('>'):
-                if description is not None:
-                    yield FastaRecord(description, ''.join(sequence_parts))
+            is_header = line.startswith('>')
+            if is_header and description is not None:
+                # First-record readers stop here, before validating the next header.
+                yield FastaRecord(description, ''.join(sequence_parts))
+            if '\0' in line:
+                field = 'header' if is_header else 'sequence'
+                raise ValueError(f'Invalid FASTA {field} in {source_label} at line {line_no}: NUL byte.')
+            if is_header:
                 description = line[1:].strip()
                 if description == '':
                     txt = 'Invalid FASTA header in {} at line {}: sequence name is empty.'
@@ -140,7 +161,16 @@ def _write_fasta_stream(
         description = str(record.description).strip()
         if (description == '') or ('\n' in description) or ('\r' in description):
             raise ValueError('FASTA descriptions should be non-empty single lines.')
+        if '\0' in description:
+            raise ValueError('FASTA header contains a NUL byte.')
         sequence = str(record.sequence)
+        if '\0' in sequence:
+            raise ValueError('FASTA sequence contains a NUL byte.')
+        # Check both embedded line breaks and the starts of the chunks written below.
+        if '>' in sequence and (
+            '\r>' in sequence or '\n>' in sequence or '>' in sequence[::line_width]
+        ):
+            raise ValueError("A '>' at the start of a FASTA sequence line would create a new header.")
         handle.write('>{}\n'.format(description))
         if sequence == '':
             handle.write('\n')

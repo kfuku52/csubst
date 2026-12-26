@@ -91,9 +91,11 @@ literal `C4%2FCAM` becomes `C4%252FCAM`. Simple existing filenames are unchanged
 the encoding can be reversed with standard URL percent decoding.
 
 FASTA readers and IQ-TREE site-count inference share one streaming parser.
-Spaces, tabs, CRLF, and wrapped sequence lines do not add biological sites;
-gzip inputs use the same rules. Site-count inference stops after the first
-record. Tree-to-alignment mapping uses both complete headers and their first
+Spaces, tabs, CRLF, and wrapped sequence lines do not add biological sites.
+For plain files, gzip files, and text streams, a NUL in a header or sequence
+raises an error with the source and physical line number. Site-count inference
+stops after the first record, before validating the next header.
+Tree-to-alignment mapping uses both complete headers and their first
 whitespace-delimited identifiers. `doctor` uses the same matching rules and
 streams the entire alignment, keeping full headers in input order, identifiers,
 and distinct sequence lengths. It reports the first duplicate identifier only
@@ -110,8 +112,12 @@ symbolic or hard links created during iteration. Both writers interpret
 relative paths from the working directory at call time, even if the iterator
 changes directories.
 
-The writers stage UTF-8 text in a buffered temporary file. Allow temporary
-space for the full uncompressed output, even for gzip destinations.
+Before writing each record, even to a stream, both writers reject NUL in
+the header or sequence. They also reject `>` at the start of a sequence,
+after CR or LF, or at the start of a wrapped line. Internal `>` is allowed.
+
+For paths, the writers stage UTF-8 text in a buffered temporary file. Allow
+temporary space for the full uncompressed output, even for gzip destinations.
 If iteration, validation or encoding fails during staging, or staging is
 interrupted, the writer leaves existing file bytes intact and creates no
 destination file. This allows `iter_fasta_records(path)` to feed a rewrite
