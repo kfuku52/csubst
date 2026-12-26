@@ -1,8 +1,11 @@
 import numpy as np
 import pandas as pd
 
+import csv
+from decimal import Decimal, InvalidOperation, localcontext
 import itertools
 from functools import lru_cache
+from gzip import BadGzipFile
 import os
 import re
 import sys
@@ -1377,12 +1380,7 @@ def _parse_branch_ids(branch_id_text):
 
 
 def _is_truthy_fg_value(value):
-    if pd.isna(value):
-        return False
-    if isinstance(value, (bool, np.bool_)):
-        return bool(value)
-    value_txt = str(value).strip().lower()
-    return value_txt in ['y', 'yes', 'true', '1', 't']
+    return str(value).strip().lower() in {'y', 'yes', 'true', '1', 't'}
 
 
 def _get_node_by_branch_id(g):
@@ -1410,22 +1408,111 @@ def _validate_nonroot_branch_ids(branch_ids, node_by_id):
         raise ValueError(txt.format(','.join([str(bid) for bid in sorted(root_ids)])))
 
 
+def _foreground_branch_columns(header):
+    seen = set()
+    for name in header:
+        if name in seen:
+            raise ValueError(f'duplicate header name {name!r}.')
+        seen.add(name)
+    bid_cols = [i for i, name in enumerate(header) if name.startswith('branch_id_')]
+    fg_cols = [i for i, name in enumerate(header) if name.startswith('is_fg')]
+    if not bid_cols:
+        raise ValueError('No branch_id_* columns were found.')
+    if not fg_cols:
+        raise ValueError('No is_fg* columns were found.')
+    return bid_cols, fg_cols
+
+
+_CB_UNQUOTED = re.compile(r'[^\t\r\n]*')
+# Consume escaped pairs of double quotes up to the closing quote or line end.
+_CB_QUOTED = re.compile(r'[^"]*(?:""[^"]*)*')
+
+
+def _iter_cb_rows(handle):
+    """Stream strict TSV records with end-line numbers, independent of csv.field_size_limit."""
+    row = []
+    quoted = []
+    for line_num, line in enumerate(handle, 1):
+        if not quoted and '"' not in line:
+            line = line.rstrip('\r\n')
+            yield line_num, line.split('\t') if line else []
+            continue
+        pos = 0
+        while True:
+            if quoted or line.startswith('"', pos):
+                part = _CB_QUOTED.match(line, pos if quoted else pos + 1)
+                quoted.append(part.group().replace('""', '"'))
+                if part.end() == len(line):
+                    break  # The quoted field continues on the next physical line.
+                row.append(''.join(quoted))
+                quoted.clear()
+                pos = part.end() + 1
+            else:
+                part = _CB_UNQUOTED.match(line, pos)
+                row.append(part.group())
+                pos = part.end()
+            if pos == len(line) or line[pos] in '\r\n':
+                yield line_num, row
+                row = []
+                break
+            if line[pos] != '\t':
+                raise csv.Error(f'line {line_num}: expected a tab after the closing quote.')
+            pos += 1
+    if quoted:
+        raise csv.Error(f'line {line_num}: unexpected end of data in quoted field.')
+
+
+def _cb_branch_id(value):
+    """Expand integral scientific notation before the usual branch ID validation."""
+    text = value.strip()
+    if not re.fullmatch(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][+-]?[0-9]+', text):
+        return text
+    with localcontext() as context:
+        context.traps[InvalidOperation] = False
+        number = Decimal(text)
+    # Check bounds before int() can expand an arbitrarily large exponent.
+    bounds = np.iinfo(np.int64)
+    if not number.is_finite() or not bounds.min <= number <= bounds.max:
+        raise OverflowError
+    if number != number.to_integral_value():
+        raise ValueError('branch_ids should be integer-like.')
+    return int(number)
+
+
 def _read_foreground_branch_combinations(g, node_by_id):
-    cb = pd.read_csv(g['cb_file'], sep="\t", index_col=False, header=0)
-    bid_cols = cb.columns[cb.columns.str.startswith('branch_id_')]
-    if bid_cols.shape[0]==0:
-        raise ValueError('No branch_id_* columns were found in --cb_file.')
-    is_fg_col = cb.columns.str.startswith('is_fg')
-    if is_fg_col.sum()==0:
-        raise ValueError('No is_fg* columns were found in --cb_file.')
-    fg_mask = cb.loc[:, is_fg_col].apply(lambda col: col.map(_is_truthy_fg_value))
-    cb_fg = cb.loc[fg_mask.any(axis=1), :]
+    path = g['cb_file']
     branch_id_list = []
-    for i in cb_fg.index:
-        bids = _normalize_branch_ids(cb_fg.loc[i, bid_cols].values)
-        _validate_nonroot_branch_ids(bids, node_by_id)
-        branch_id_list.append(bids)
-    if len(branch_id_list)==0:
+    # Read literal flags and header names while retaining pandas' compression handling.
+    with pd.io.common.get_handle(path, 'r', encoding='utf-8-sig', compression='infer') as source:
+        rows = _iter_cb_rows(source.handle)
+        line_num = 0
+        try:
+            for line_num, header in rows:
+                if any(field.strip() for field in header):
+                    break
+            else:
+                header = []
+            bid_cols, fg_cols = _foreground_branch_columns(header)
+            for line_num, row in rows:
+                if len(row) > len(header):
+                    raise ValueError(f'expected at most {len(header)} fields from the header, found {len(row)}.')
+                if len(row) < len(header):
+                    row.extend([''] * (len(header) - len(row)))
+                if not any(_is_truthy_fg_value(row[i]) for i in fg_cols):
+                    continue
+                bids = _normalize_branch_ids([_cb_branch_id(row[i]) for i in bid_cols])
+                if len(set(bids)) != len(bids):
+                    raise ValueError(f'duplicate branch IDs in combination {bids.tolist()}.')
+                _validate_nonroot_branch_ids(bids, node_by_id)
+                branch_id_list.append(bids)
+        except OverflowError as exc:
+            msg = f'--cb_file {path} line {line_num}: branch ID outside the signed 64-bit integer range.'
+            raise ValueError(msg) from exc
+        except ValueError as exc:
+            raise ValueError(f'--cb_file {path} line {line_num}: {exc}') from exc
+        except (csv.Error, EOFError, BadGzipFile) as exc:
+            raise ValueError(f'--cb_file {path}: {exc}') from exc
+    if not branch_id_list:
         raise ValueError('No foreground branch combinations were found in --cb_file.')
     return branch_id_list
 

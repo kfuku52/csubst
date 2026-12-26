@@ -1,3 +1,6 @@
+import csv
+import gzip
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -311,7 +314,7 @@ def test_resolve_site_jobs_intersection_fg_reads_cb_file(tmp_path, tiny_tree):
     np.testing.assert_array_equal(out["site_jobs"][0]["branch_ids"], [labels["A"], labels["C"]])
 
 
-@pytest.mark.parametrize("fg_value", ["y", "yes", "true", "1", True])
+@pytest.mark.parametrize("fg_value", ["y", "yes", "true", "1", " T ", True])
 def test_resolve_site_jobs_intersection_fg_accepts_truthy_fg_values(tmp_path, tiny_tree, fg_value):
     labels = {n.name: int(ete.get_prop(n, "numerical_label")) for n in tiny_tree.traverse()}
     cb_path = tmp_path / "cb.tsv"
@@ -351,3 +354,153 @@ def test_resolve_site_jobs_intersection_fg_rejects_non_integer_branch_ids(tmp_pa
     }
     with pytest.raises(ValueError, match="integer-like"):
         main_sites.resolve_site_jobs(g)
+
+
+@pytest.fixture
+def ids(tiny_tree):
+    return {n.name: int(ete.get_prop(n, "numerical_label")) for n in tiny_tree.traverse()}
+
+
+def _resolve_fg_jobs(tiny_tree, cb_path):
+    g = {"tree": tiny_tree, "mode": "intersection", "branch_id": "fg", "cb_file": str(cb_path)}
+    return main_sites.resolve_site_jobs(g)["site_jobs"]
+
+
+def test_resolve_site_jobs_fg_preserves_numeric_flags_and_order_across_traits(tmp_path, tiny_tree, ids):
+    cb_path = tmp_path / "cb.tsv"
+    cb_path.write_text(
+        "branch_id_2\tis_fg_first\tbranch_id_1\tis_fg_second\tnote\n"
+        "{C}\t1\t{A}\tN\n"
+        "invalid\t\t{A}\tN\n"
+        "{B}\tNA\t{C}\t YeS \n"
+        "{A}\t1\t{B}\n"
+        "{C}\t1\t{A}\tY\n".format(**ids),
+        encoding="utf-8",
+    )
+    jobs = _resolve_fg_jobs(tiny_tree, cb_path)
+    assert [job["branch_ids"].tolist() for job in jobs] == [
+        [ids["C"], ids["A"]],
+        [ids["B"], ids["C"]],
+        [ids["A"], ids["B"]],
+        [ids["C"], ids["A"]],
+    ]
+
+
+def test_resolve_site_jobs_fg_reads_quoted_gzip_records(tmp_path, tiny_tree, ids):
+    cb_path = tmp_path / "cb.tsv.gz"
+    with gzip.open(cb_path, "wt", encoding="utf-8-sig", newline="") as handle:
+        handle.write(
+            '\n   \n"branch_id_1"\tnote\tbranch_id_2\tis_fg\n'
+            '"{B}.00"\t"tab\tand ""quote""\nsecond line"\t"+{A}"\t"1"\n'.format(**ids)
+        )
+    jobs = _resolve_fg_jobs(tiny_tree, cb_path)
+    assert [job["branch_ids"].tolist() for job in jobs] == [[ids["B"], ids["A"]]]
+
+
+@pytest.mark.parametrize("rows, line", [("{C}\t{A}\t1\tY\n", 2), ("{A}\t{B}\tY\n{C}\t{A}\tN\t\n", 3)])
+def test_resolve_site_jobs_fg_rejects_overwide_records(tmp_path, tiny_tree, ids, rows, line):
+    cb_path = tmp_path / "cb.tsv"
+    cb_path.write_text("branch_id_1\tbranch_id_2\tis_fg\n" + rows.format(**ids), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"--cb_file.*line {line}.*header"):
+        _resolve_fg_jobs(tiny_tree, cb_path)
+
+
+@pytest.mark.parametrize("duplicate", ["branch_id_1", "is_fg_a"])
+def test_resolve_site_jobs_fg_rejects_duplicate_headers(tmp_path, tiny_tree, ids, duplicate):
+    cb_path = tmp_path / "cb.tsv"
+    cb_path.write_text(
+        f'branch_id_1\tis_fg_a\t"{duplicate}"\n'
+        f'{ids["A"]}\tY\t{ids["B"]}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=rf"--cb_file.*duplicate.*{duplicate}"):
+        _resolve_fg_jobs(tiny_tree, cb_path)
+
+
+@pytest.mark.parametrize(
+    "last_field, reason",
+    [
+        ("", "integer-like"),
+        ("\tNA", "integer-like"),
+        ("\t{A}.0", "duplicate"),
+        ("\t{R}", "root"),
+        ("\t9999", "unknown"),
+        ("\t9223372036854775808", "range"),
+    ],
+)
+def test_resolve_site_jobs_fg_reports_invalid_selected_row(tmp_path, tiny_tree, ids, last_field, reason):
+    cb_path = tmp_path / "cb.tsv"
+    rows = "{A}\tY\t{B}\n{A}\t1" + last_field + "\n"
+    cb_path.write_text("branch_id_1\tis_fg\tbranch_id_2\n" + rows.format(**ids), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"--cb_file.*line 3.*{reason}"):
+        _resolve_fg_jobs(tiny_tree, cb_path)
+
+
+def test_resolve_site_jobs_fg_reads_large_quoted_field(tmp_path, tiny_tree, ids):
+    cb_path = tmp_path / "cb.tsv"
+    limit = csv.field_size_limit()
+    note = "x" * 150_000
+    cb_path.write_text(
+        "branch_id_1\tis_fg_first\tnote\tis_fg_second\n"
+        f'{ids["A"]}\tNA\t"{note}\t""quoted""\nmore"\t1\n',
+        encoding="utf-8",
+    )
+    jobs = _resolve_fg_jobs(tiny_tree, cb_path)
+    assert [job["branch_ids"].tolist() for job in jobs] == [[ids["A"]]]
+    assert csv.field_size_limit() == limit
+
+
+@pytest.mark.parametrize("note", ['"unclosed', '"closed"extra'])
+def test_resolve_site_jobs_fg_rejects_malformed_quoted_field(tmp_path, tiny_tree, ids, note):
+    cb_path = tmp_path / "cb.tsv"
+    cb_path.write_text(f'branch_id_1\tis_fg\tnote\n{ids["B"]}\tY\t{note}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match=r"--cb_file.*line 2.*quot"):
+        _resolve_fg_jobs(tiny_tree, cb_path)
+
+
+def test_resolve_site_jobs_fg_rejects_late_overwide_unselected_row(tmp_path, tiny_tree, ids):
+    cb_path = tmp_path / "cb.tsv"
+    cb_path.write_text(
+        f'branch_id_1\tis_fg\n{ids["A"]}\tY\n' + "ignored\tN\n" * 100_000 + "ignored\tN\t\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"--cb_file.*line 100003.*header"):
+        _resolve_fg_jobs(tiny_tree, cb_path)
+
+
+def test_resolve_site_jobs_fg_accepts_integral_exponents_only_for_ids(tmp_path, tiny_tree, ids):
+    cb_path = tmp_path / "cb.tsv"
+    cb_path.write_text(
+        "branch_id_1\tbranch_id_2\tis_fg\n"
+        "invalid\tignored\t1e0\n"
+        f'{ids["B"]}e0\t"+{ids["C"]}0E-1"\t1\n',
+        encoding="utf-8",
+    )
+    jobs = _resolve_fg_jobs(tiny_tree, cb_path)
+    assert [job["branch_ids"].tolist() for job in jobs] == [[ids["B"], ids["C"]]]
+
+
+@pytest.mark.parametrize(
+    "value, reason",
+    [
+        ("1.00000000000000000000000000001e0", "integer-like"),
+        ("1e-10000", "integer-like"),
+        ("9007199254740993e0", "unknown.*9007199254740993"),
+        ("9223372036854775808e0", "range"),
+        ("1e10000", "range"),
+    ],
+)
+def test_resolve_site_jobs_fg_validates_exponents_exactly(tmp_path, tiny_tree, value, reason):
+    cb_path = tmp_path / "cb.tsv"
+    cb_path.write_text(f"branch_id_1\tis_fg\n{value}\tY\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"--cb_file.*line 2.*{reason}"):
+        _resolve_fg_jobs(tiny_tree, cb_path)
+
+
+@pytest.mark.parametrize("end", [1, -4], ids=["header", "trailer"])
+def test_resolve_site_jobs_fg_reports_truncated_gzip(tmp_path, tiny_tree, ids, end):
+    cb_path = tmp_path / "cb.tsv.gz"
+    data = f'branch_id_1\tis_fg\n{ids["A"]}\tY\n'.encode()
+    cb_path.write_bytes(gzip.compress(data)[:end])
+    with pytest.raises(ValueError, match=r"--cb_file.*cb\.tsv\.gz"):
+        _resolve_fg_jobs(tiny_tree, cb_path)

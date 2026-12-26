@@ -252,6 +252,14 @@ foreground combinations from search results, use `--branch_id fg` and supply
 `--cb_file csubst_search/csubst_cb_2.tsv` for the default search layout. The
 `--cb_file` default is `csubst_cb_2.tsv` in the working directory.
 
+For `--branch_id fg`, any `is_fg*` column can select a row with `Y`, `yes`,
+`true`, `T`, or `1` (case-insensitive, ignoring surrounding whitespace).
+Blank, omitted, and `NA` flags count as false. The TSV may omit trailing
+optional fields, but rows cannot exceed the header width and column names
+must be unique. Each selected row must give distinct, integer-like IDs for
+known non-root branches in all `branch_id_*` columns. Jobs follow file order
+and IDs follow column order.
+
 ## Local structure searches
 
 `--database_search local` runs the sequence search for `sites --pdb besthit`
