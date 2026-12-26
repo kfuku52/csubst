@@ -132,11 +132,16 @@ is supplied. Even with `--force yes`, `dataset` stops before copying any files
 if a destination, including the provenance manifest, has multiple hard links.
 This is different from the search history behavior above.
 
-For analysis, inferred IQ-TREE files are reused only when all five files
-(`.iqtree`, `.log`, `.rate`, `.state`, `.treefile`), provenance, and model are
-compatible. Otherwise CSUBST attempts a new fit. Explicitly supplying all five
-`--iqtree_*` file paths uses their reported model without requiring the
-provenance manifest; `--iqtree_redo yes` requests a new fit.
+For analysis, each existing explicit or inferred IQ-TREE input (`.iqtree`,
+`.log`, `.rate`, `.state`, `.treefile`) must be a regular file or a symlink to
+one. CSUBST rejects directories, FIFOs, and other nonregular inputs before
+reading the fit or starting a new one, even if another file is missing.
+`--iqtree_redo yes` forces a new fit and skips this input check. Output
+destination checks still apply.
+
+Missing files trigger a new fit. Reuse of inferred files requires a compatible
+provenance manifest and model. Supplying all five `--iqtree_*` files
+explicitly uses their reported model without requiring a provenance manifest.
 
 `search` (including `analyze`) and `benchmark` request `ECMK07_GY0K+F+R4`
 by default. To reuse a compatible inferred fit from an earlier version or

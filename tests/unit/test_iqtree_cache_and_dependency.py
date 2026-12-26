@@ -4,6 +4,7 @@ import pathlib
 import pytest
 
 from csubst import parser_iqtree
+from csubst import parser_misc
 from csubst import runtime
 from csubst import ete
 
@@ -57,6 +58,70 @@ def test_check_intermediate_files_infer_uses_shared_iqtree_dir_for_gz_alignment(
     assert out["path_iqtree_rate"] == prefix + ".rate"
     assert out["path_iqtree_state"] == str(prefix) + ".state"
     assert out["path_iqtree_treefile"] == str(prefix) + ".treefile"
+
+
+def _intermediate_inputs(tmp_path, *, inferred=False, missing="state"):
+    g = dict(infile_type="iqtree", alignment_file="input.fa", iqtree_outdir=str(tmp_path), iqtree_redo=False)
+    prefix = runtime.infer_iqtree_output_prefix(g["alignment_file"], tmp_path) if inferred else tmp_path / "fit"
+    for ext in ("iqtree", "log", "rate", "state", "treefile"):
+        path = pathlib.Path(f"{prefix}.{ext}")
+        if ext != missing:
+            path.touch()
+        g[f"iqtree_{ext}"] = "infer" if inferred else str(path)
+    return g, pathlib.Path(f"{prefix}.{missing}")
+
+
+@pytest.mark.parametrize("inferred", [False, True], ids=["explicit", "inferred"])
+@pytest.mark.parametrize("ext", ["iqtree", "log", "rate", "state", "treefile"])
+def test_check_intermediate_files_rejects_directory(tmp_path, inferred, ext):
+    g, path = _intermediate_inputs(tmp_path, inferred=inferred, missing=ext)
+    path.mkdir()
+    with pytest.raises(ValueError, match="not a regular file") as exc:
+        parser_iqtree.check_intermediate_files(g)
+    assert str(path) in str(exc.value)
+
+
+def test_check_intermediate_files_accepts_regular_symlink(tmp_path):
+    g, state = _intermediate_inputs(tmp_path)
+    target = tmp_path / "target"
+    target.touch()
+    state.symlink_to(target)
+    out, complete = parser_iqtree.check_intermediate_files(g)
+    assert complete is True
+    assert out["path_iqtree_state"] == str(state)
+
+
+@pytest.mark.parametrize("missing_log", [False, True])
+def test_check_intermediate_files_rejects_directory_symlink(tmp_path, missing_log):
+    g, state = _intermediate_inputs(tmp_path)
+    state.symlink_to(tmp_path, target_is_directory=True)
+    if missing_log:
+        os.unlink(g["iqtree_log"])
+    with pytest.raises(ValueError, match="not a regular file") as exc:
+        parser_iqtree.check_intermediate_files(g)
+    assert str(state) in str(exc.value)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires os.mkfifo")
+def test_check_intermediate_files_rejects_fifo(tmp_path):
+    g, state = _intermediate_inputs(tmp_path, inferred=True)
+    os.mkfifo(state)
+    with pytest.raises(ValueError, match="not a regular file") as exc:
+        parser_iqtree.check_intermediate_files(g)
+    assert str(state) in str(exc.value)
+
+
+@pytest.mark.parametrize("redo", [False, True])
+def test_missing_or_forced_iqtree_inputs_trigger_refit(tmp_path, monkeypatch, redo):
+    g, state = _intermediate_inputs(tmp_path)
+    g["iqtree_redo"] = redo
+    if redo:
+        state.mkdir()
+    calls = []
+    monkeypatch.setattr(parser_iqtree, "check_iqtree_dependency", lambda g: None)
+    monkeypatch.setattr(parser_iqtree, "run_iqtree_ancestral", lambda g, **kwargs: calls.append(g))
+    parser_misc.generate_intermediate_files(g)
+    assert calls == [g]
 
 
 def test_iqtree_manifest_invalidates_reuse_when_alignment_changes(tmp_path):

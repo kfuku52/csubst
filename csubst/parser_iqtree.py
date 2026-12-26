@@ -496,14 +496,19 @@ def check_intermediate_files(g):
         iqtree_outdir=g['iqtree_outdir'],
     )
     for ext in _FIT_EXTENSIONS:
-        if (g['iqtree_'+ext]=='infer'):
-            g['path_iqtree_'+ext] = iqtree_prefix+'.'+ext
-        else:
-            g['path_iqtree_'+ext] = g['iqtree_'+ext]
-        if not os.path.exists(g['path_iqtree_'+ext]):
-            print('Intermediate file is missing: {}'.format(g['path_iqtree_'+ext]))
+        path = g['iqtree_' + ext]
+        if path == 'infer':
+            path = iqtree_prefix + '.' + ext
+        g['path_iqtree_' + ext] = path
+        try:
+            mode = os.stat(path).st_mode
+        except (OSError, ValueError):  # Preserve os.path.exists behavior for unavailable paths.
+            print(f'Intermediate file is missing: {path}')
             all_exist = False
-    return g,all_exist
+            continue
+        if not stat.S_ISREG(mode) and not g.get('iqtree_redo', False):
+            raise ValueError(f'IQ-TREE input is not a regular file: {path}. Supply a regular file with --iqtree_{ext}.')
+    return g, all_exist
 
 def _run_iqtree(command):
     returncode = runtime.run_subprocess_tee(command)
