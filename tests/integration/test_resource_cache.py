@@ -443,6 +443,94 @@ def incomplete_resource(tmp_path):
     return resource, refresh
 
 
+@pytest.mark.parametrize("kind", ["symlink", "directory", "invalid-json", "invalid-utf8"])
+def test_unusable_manifest_is_unavailable_offline_and_refreshed(incomplete_resource, tmp_path_factory, kind):
+    resource, refresh = incomplete_resource
+    refresh()
+    manifest = resource / resource_cache.RESOURCE_MANIFEST_NAME
+    outside = manifest.replace(tmp_path_factory.mktemp("outside") / "valid.json")
+    original = outside.read_bytes()
+    if kind == "symlink":
+        manifest.symlink_to(outside)
+    elif kind == "directory":
+        manifest.mkdir()
+    else:
+        manifest.write_bytes(b"{" if kind == "invalid-json" else b"\xff")
+
+    assert not resource_cache.is_directory_resource_ready(resource, "demo")
+    with pytest.raises(FileNotFoundError, match="disabled"):
+        resource_cache.ensure_directory_resource(
+            "demo", resource, pytest.fail, ["new.txt"], cache_dir=resource.parent, no_download=True,
+        )
+    assert refresh() == str(resource)
+    assert not manifest.is_symlink()
+    assert outside.read_bytes() == original
+    assert resource_cache.is_directory_resource_ready(resource, "demo", verify_hashes=True)
+
+
+@pytest.mark.parametrize("kind", [
+    "file", "symlink",
+    pytest.param("fifo", marks=pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires FIFOs")),
+])
+def test_manifest_replaced_on_open_is_never_read(incomplete_resource, monkeypatch, kind):
+    resource, refresh = incomplete_resource
+    refresh()
+    manifest = resource / resource_cache.RESOURCE_MANIFEST_NAME
+    replacement = resource / "replacement"
+    real_open = os.open
+    descriptors = []
+    if kind == "symlink":
+        monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+
+    def swap(path, flags, *args, **kwargs):
+        if path != str(manifest):
+            return real_open(path, flags, *args, **kwargs)
+        if hasattr(os, "O_NOFOLLOW"):
+            assert flags & os.O_NOFOLLOW
+        manifest.replace(replacement)
+        if kind == "fifo":
+            # Create the pipe only once a nonblocking open is guaranteed.
+            assert flags & os.O_NONBLOCK
+            os.mkfifo(manifest)
+        elif kind == "symlink":
+            manifest.symlink_to(replacement)
+        else:
+            manifest.write_bytes(replacement.read_bytes())
+        fd = real_open(path, flags, *args, **kwargs)
+        if kind == "fifo":
+            replacement.replace(manifest)  # Keep any later open safe, too.
+        descriptors.append(fd)
+        return fd
+
+    monkeypatch.setattr(os, "open", swap)
+    monkeypatch.setattr(json, "load", lambda _: pytest.fail("read a replacement manifest"))
+    assert not resource_cache.is_directory_resource_ready(resource, "demo")
+    _assert_descriptor_closed(descriptors)
+
+
+@pytest.mark.parametrize("event", ["replace", "read-error"])
+def test_manifest_failure_during_read_closes_descriptor(incomplete_resource, monkeypatch, event):
+    resource, refresh = incomplete_resource
+    refresh()
+    manifest = resource / resource_cache.RESOURCE_MANIFEST_NAME
+    real_load = json.load
+    descriptors = []
+
+    def load(handle):
+        descriptors.append(handle.fileno())
+        if event == "read-error":
+            raise OSError("unreadable manifest")
+        data = real_load(handle)
+        replacement = resource / "replacement"
+        replacement.write_bytes(manifest.read_bytes())
+        replacement.replace(manifest)
+        return data
+
+    monkeypatch.setattr(json, "load", load)
+    assert not resource_cache.is_directory_resource_ready(resource, "demo")
+    _assert_descriptor_closed(descriptors)
+
+
 @pytest.mark.parametrize("step, error", [
     ("publish", OSError), ("publish", KeyboardInterrupt), ("backup", KeyboardInterrupt),
 ])

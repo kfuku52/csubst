@@ -423,6 +423,28 @@ def validate_required_files(root_dir, required_files, expected_files=None, verif
     return file_records
 
 
+def _read_resource_manifest(path):
+    original = os.lstat(path)
+    if not stat.S_ISREG(original.st_mode):
+        return None
+    # The entry can become a symlink or FIFO between lstat and open.
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0))
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(original, opened):
+            return None
+        if not nofollow:
+            # A new symlink could still point at the original inode.
+            runtime._check_file_identity(path, opened)
+        with os.fdopen(fd, encoding="utf-8", closefd=False) as handle:
+            manifest = json.load(handle)
+        runtime._check_file_identity(path, opened)
+        return manifest
+    finally:
+        os.close(fd)
+
+
 def is_directory_resource_ready(
     resource_dir, resource_id, verify_hashes=False, *, required_files=None, expected_files=None,
 ):
@@ -437,9 +459,8 @@ def is_directory_resource_ready(
         return False
     manifest_path = os.path.join(resource_dir, RESOURCE_MANIFEST_NAME)
     try:
-        with open(manifest_path, encoding="utf-8") as handle:
-            manifest = json.load(handle)
-    except (OSError, ValueError, TypeError):
+        manifest = _read_resource_manifest(manifest_path)
+    except (OSError, ValueError, TypeError, RecursionError):
         return False
     if not isinstance(manifest, dict):
         return False

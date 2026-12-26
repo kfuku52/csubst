@@ -394,6 +394,12 @@ reuse local hit lists in memory.
 
 ## Model resource checks
 
+The CSUBST cache root may be a symlink. Each managed resource needs a valid
+`csubst-resource.json` that stays the same regular file while CSUBST reads it.
+Symlinks, named pipes (FIFOs), and unreadable or malformed manifests make the
+resource unavailable. CSUBST refreshes it unless `--no_download yes` is set,
+in which case the local check fails.
+
 `download --resource vesm-35m` always checks file sizes and SHA-256 hashes;
 `--no_download yes` also rejects missing or corrupt local files without a
 replacement download. ProstT5 checks that the tokenizer/model can load locally,
