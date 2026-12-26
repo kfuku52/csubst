@@ -193,6 +193,13 @@ non-editable installation and run outside the checkout. `CSUBST_TEST_INSTALLED=1
 disables the source override and checks the package and all six native modules
 against the active environment prefix, both before and after the suite.
 
+`package_artifact_check.py` runs offline before installation. It requires all
+six `.pyx` sources and their generated `.c` files in the sdist, plus
+`licenses/STRUCTURAL_PREDICTORS_LICENSE.txt` in both archives. The wheel must
+include the sdist's `csubst/` Python modules, `py.typed`, dataset files and
+substitution matrices at the same paths. To check artifacts elsewhere, set
+`CSUBST_SDIST_GLOB` and `CSUBST_WHEEL_GLOB` to patterns matching one file each.
+
 Process targets used by tests live in `tests/support/process_workers.py`.
 Spawned interpreters can import that support module without adding the source
 package to their path; pytest's synthetic importlib-mode test modules are not

@@ -4,7 +4,9 @@ import importlib.util
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 import sys
+import tarfile
 from types import SimpleNamespace
+import zipfile
 
 import pytest
 import cli_runner
@@ -23,6 +25,96 @@ def load_script(name):
 
 ci_scope = load_script('ci_scope')
 installed_package = load_script('_installed_package')
+
+
+@pytest.fixture
+def check_artifacts(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('CSUBST_SDIST_GLOB', str(tmp_path / 'csubst-*.tar.gz'))
+    monkeypatch.setenv('CSUBST_WHEEL_GLOB', str(tmp_path / 'csubst-*.whl'))
+    runtime = {
+        'csubst/__init__.py', 'csubst/config_types.py', 'csubst/expected_sparse.py',
+        'csubst/tsv.py', 'csubst/py.typed', 'csubst/benchmark_inputs.py',
+        'csubst/_vendor/example/module.py', 'csubst/dataset/PEPC.alignment.fa',
+        'csubst/dataset/nested/example.gz', 'csubst/substitution_matrix/example.dat',
+    }
+    notices = {
+        'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/BIOPYTHON_LICENSE.rst',
+        'licenses/STRUCTURAL_PREDICTORS_LICENSE.txt', 'csubst/_vendor/pyvolve/LICENSE.txt',
+    }
+    sources = {f'csubst/{name}.{ext}' for name in installed_package.EXTENSIONS for ext in ('pyx', 'c')}
+    support = {
+        'Makefile', 'pytest.ini', 'TESTING.md', 'tests/conftest.py', 'tests/support/process_workers.py',
+        'tools/evaluate_epistasis_simulation.py', 'tools/evaluate_urn_pipeline.py',
+        'tools/scan_evolution_benchmark.py', 'tools/validate_scan_calibration.py',
+        'tools/compare_3di_validation.py', 'tools/validate_3di_fixed_gtr.py', 'tools/validate_3di_predictions.py',
+        'reports/scientific_review_20260910/calibrate_site_selection.py',
+        '.github/scripts/_safe_workdir.py', '.github/scripts/_installed_package.py', 'tests/csubst/helper.py',
+    }
+    info = 'csubst-1.dist-info'
+    metadata = (
+        'Requires-Python: >=3.10\n'
+        'Description-Content-Type: text/markdown\n'
+        'Classifier: Programming Language :: Python :: 3.14\n'
+        'Requires-Dist: pymol-open-source<3.3,>=3.2.0a0; extra == "structure"\n'
+    )
+    for dep in ('ete4', 'numpy', 'scipy', 'pandas', 'matplotlib', 'defusedxml', 'requests'):
+        metadata += f'Requires-Dist: {dep}\n'
+    for dep in ('ruff', 'mypy', 'build', 'twine'):
+        metadata += f'Requires-Dist: {dep}; extra == "dev"\n'
+
+    def check(*, omit_sdist=None, omit_wheel=None, extra_wheel=None):
+        with tarfile.open('csubst-1.tar.gz', 'w:gz') as archive:
+            directory = tarfile.TarInfo('csubst-1/csubst/dataset/nested')
+            directory.type = tarfile.DIRTYPE
+            archive.addfile(directory)
+            for name in (runtime | sources | notices | support) - {omit_sdist}:
+                archive.addfile(tarfile.TarInfo(f'csubst-1/{name}'))
+        with zipfile.ZipFile('csubst-1-py3-none-any.whl', 'w') as archive:
+            for name in (runtime | notices) - {omit_wheel}:
+                archive.writestr(f'{info}/licenses/{name}' if name in notices else name, b'')
+            if extra_wheel:
+                archive.writestr(extra_wheel, b'')
+            archive.writestr(f'{info}/METADATA', metadata)
+            archive.writestr(f'{info}/entry_points.txt', '[console_scripts]\ncsubst = csubst.cli:main\n')
+        load_script('package_artifact_check')
+
+    return check
+
+
+def test_package_artifacts_accept_matching_archives_without_binaries(check_artifacts, capsys):
+    check_artifacts()
+    output = capsys.readouterr().out
+    assert 'Verified source distribution:' in output
+    assert 'Verified wheel:' in output
+
+
+@pytest.mark.parametrize('missing', [
+    *(f'csubst/{name}.{ext}' for name in installed_package.EXTENSIONS for ext in ('c', 'pyx')),
+    'licenses/STRUCTURAL_PREDICTORS_LICENSE.txt',
+])
+def test_package_artifacts_require_sdist_files(check_artifacts, missing):
+    with pytest.raises(RuntimeError) as error:
+        check_artifacts(omit_sdist=missing)
+    assert missing in str(error.value)
+
+
+@pytest.mark.parametrize('missing', [
+    'licenses/STRUCTURAL_PREDICTORS_LICENSE.txt', 'csubst/benchmark_inputs.py',
+    'csubst/_vendor/example/module.py', 'csubst/py.typed', 'csubst/dataset/PEPC.alignment.fa',
+    'csubst/dataset/nested/example.gz', 'csubst/substitution_matrix/example.dat',
+])
+def test_package_artifacts_require_wheel_files(check_artifacts, missing):
+    decoy = 'csubst/other/' + missing if missing.startswith('csubst/') else None
+    with pytest.raises(RuntimeError) as error:
+        check_artifacts(omit_wheel=missing, extra_wheel=decoy)
+    assert missing in str(error.value)
+
+
+@pytest.mark.parametrize('source', ['csubst/omega_cy.c', 'csubst/omega_cy.pyx'])
+def test_package_artifacts_exclude_sources_from_wheel(check_artifacts, source):
+    with pytest.raises(RuntimeError, match='runtime-unnecessary files'):
+        check_artifacts(extra_wheel=source)
 
 
 @pytest.mark.parametrize('paths, expected', [
