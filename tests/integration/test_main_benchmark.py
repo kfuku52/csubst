@@ -306,8 +306,8 @@ def test_run_single_config_refreshes_search_log_on_rerun(tmp_path, monkeypatch):
     monkeypatch.setattr(main_benchmark.main_analyze, "main_analyze", _fake_second)
     second = main_benchmark._run_single_config(g, config, run_dir)
 
-    search_log_text = open(second["search_log"], encoding="utf-8").read()
-    benchmark_log_text = open(second["run_log"], encoding="utf-8").read()
+    search_log_text = Path(second["search_log"]).read_text(encoding="utf-8")
+    benchmark_log_text = Path(second["run_log"]).read_text(encoding="utf-8")
     assert "RUN1" not in search_log_text
     assert "RUN2" in search_log_text
     assert search_log_text == benchmark_log_text
@@ -379,7 +379,7 @@ def test_run_single_config_fails_when_requested_summary_columns_are_missing(tmp_
 
     assert result["status"] == "fail"
     assert 'benchmark_score_column "typo_score" was not found' in result["error_message"]
-    assert open(result["run_log"], encoding="utf-8").read().count("Benchmark validation failure:") == 1
+    assert Path(result["run_log"]).read_text(encoding="utf-8").count("Benchmark validation failure:") == 1
 
 
 def test_main_benchmark_writes_logs_for_preparation_failures(tmp_path):
@@ -402,7 +402,7 @@ def test_main_benchmark_writes_logs_for_preparation_failures(tmp_path):
     assert os.path.exists(failed["search_log"])
     assert Path(failed["run_log"]) == Path(failed["run_dir"]) / "benchmark_run.log"
     assert Path(failed["search_log"]) == Path(failed["run_dir"]) / "csubst.log"
-    assert "requires --full_cds_alignment_file" in open(failed["run_log"], encoding="utf-8").read()
+    assert "requires --full_cds_alignment_file" in Path(failed["run_log"]).read_text(encoding="utf-8")
     log_rows = manifest.loc[
         manifest["output_kind"].isin(["benchmark_run_log", "benchmark_search_log"]),
         :,
