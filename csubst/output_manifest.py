@@ -1,12 +1,11 @@
 import datetime
 import os
 import re
-import tempfile
 
 import numpy as np
 import pandas as pd
 
-from csubst import output_safety
+from csubst import output_safety, runtime
 
 
 def _normalize_branch_ids(branch_ids):
@@ -110,22 +109,13 @@ def _serialize_manifest(manifest_rows, sort_by=None):
 
 def _write_text_atomic(path, text):
     output_safety.validate_destination(path)
-    parent_dir = os.path.dirname(path) or os.getcwd()
     output_mode = (os.stat(path).st_mode & 0o777) if os.path.exists(path) else 0o644
-    fd, temp_path = tempfile.mkstemp(prefix='.csubst_manifest_', suffix='.tmp', dir=parent_dir)
-    try:
+    with runtime.atomic_output_file(path) as (fd, temp_path):
         os.chmod(temp_path, output_mode)
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as handle:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='', closefd=False) as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp_path, path)
-    except Exception:
-        try:
-            os.remove(temp_path)
-        except FileNotFoundError:
-            pass
-        raise
 
 
 def write_output_manifest(

@@ -13,7 +13,7 @@ import time
 import uuid
 from contextlib import contextmanager
 
-from csubst import output_safety
+from csubst import output_safety, runtime
 
 
 LOCK_FORMAT = "csubst-lock-v1"
@@ -321,20 +321,12 @@ def atomic_write_text(path, text, encoding="utf-8", *, mutable_input_label=None)
     output_safety.validate_destination(path, mutable_input_label=mutable_input_label)
     parent = os.path.dirname(path) or "."
     os.makedirs(parent, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".{}.tmp.".format(os.path.basename(path)), dir=parent)
-    try:
-        with os.fdopen(fd, mode="w", encoding=encoding) as handle:
+    with runtime.atomic_output_file(path) as (fd, _):
+        with os.fdopen(fd, mode="w", encoding=encoding, closefd=False) as handle:
             handle.write(str(text))
             handle.flush()
             os.fsync(handle.fileno())
         output_safety.validate_destination(path, mutable_input_label=mutable_input_label)
-        os.replace(tmp_path, path)
-    except Exception:
-        try:
-            os.remove(tmp_path)
-        except FileNotFoundError:
-            pass
-        raise
     return path
 
 

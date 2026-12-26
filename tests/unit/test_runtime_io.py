@@ -1,3 +1,4 @@
+import errno
 import io
 import os
 import subprocess
@@ -5,7 +6,7 @@ import sys
 
 import pytest
 
-from csubst import runtime
+from csubst import output_manifest, resource_cache, runtime
 
 
 def test_run_tempdir_cleanup_uses_original_directory(tmp_path, monkeypatch):
@@ -38,14 +39,57 @@ def test_replace_file_preserves_same_file_aliases(tmp_path, alias_kind):
     assert destination.read_text() == "simulation output"
 
 
-def test_replace_file_replaces_distinct_destination(tmp_path):
+@pytest.mark.parametrize("name", ["destination.txt", "x" * 249], ids=["ordinary", "long"])
+def test_replace_file_replaces_distinct_destination(tmp_path, name):
     source = tmp_path / "source.txt"
-    destination = tmp_path / "destination.txt"
+    destination = tmp_path / name
     source.write_text("new")
     destination.write_text("old")
     runtime.replace_file_cross_device(source, destination)
     assert not source.exists()
     assert destination.read_text() == "new"
+    assert set(tmp_path.iterdir()) == {destination}
+
+
+@pytest.mark.parametrize("write", [resource_cache.atomic_write_text, output_manifest._write_text_atomic])
+def test_atomic_text_write_accepts_long_destination(tmp_path, write):
+    destination = tmp_path / ("x" * 249)
+    destination.write_text("old")
+    write(destination, "café\n")
+    assert destination.read_text(encoding="utf-8") == "café\n"
+    assert set(tmp_path.iterdir()) == {destination}
+
+
+@pytest.mark.parametrize("write", [
+    runtime.replace_file_cross_device,
+    resource_cache.atomic_write_text,
+    output_manifest._write_text_atomic,
+])
+def test_atomic_write_cleans_up_interrupted_fsync(tmp_path, monkeypatch, write):
+    source = tmp_path / "source.txt"
+    destination = tmp_path / "destination.txt"
+    source.write_text("new")
+    destination.write_text("old")
+    descriptors = []
+
+    def interrupt(fd):
+        descriptors.append(fd)
+        raise KeyboardInterrupt("fsync interrupted")
+
+    monkeypatch.setattr(os, "fsync", interrupt)
+    with pytest.raises(KeyboardInterrupt, match="fsync interrupted"):
+        if write is runtime.replace_file_cross_device:
+            write(source, destination)
+        else:
+            write(destination, "new")
+
+    fd, = descriptors
+    with pytest.raises(OSError) as exc:
+        os.fstat(fd)
+    assert exc.value.errno == errno.EBADF
+    assert source.read_text() == "new"
+    assert destination.read_text() == "old"
+    assert set(tmp_path.iterdir()) == {source, destination}
 
 
 @pytest.mark.parametrize("error_type", [BrokenPipeError, KeyboardInterrupt])

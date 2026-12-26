@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import MutableMapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from types import MappingProxyType
 
 from csubst import output_safety
@@ -355,6 +355,26 @@ def run_tempdir_context(base_dir=None):
         _cleanup_owned_tempdir(path)
 
 
+@contextmanager
+def atomic_output_file(destination):
+    """Yield a staging descriptor and path, then publish on successful exit.
+
+    This context owns the descriptor. Wrap it with closefd=False.
+    """
+    parent = os.path.dirname(destination) or "."
+    fd, staged = tempfile.mkstemp(prefix=".csubst-", suffix=".tmp", dir=parent)
+    try:
+        try:
+            yield fd, staged
+        finally:
+            os.close(fd)
+        os.replace(staged, destination)
+    except BaseException:
+        with suppress(FileNotFoundError):
+            os.remove(staged)
+        raise
+
+
 def replace_file_cross_device(source, destination):
     """Atomically materialize ``source`` at ``destination`` across filesystems."""
     source = os.path.abspath(str(source))
@@ -368,20 +388,10 @@ def replace_file_cross_device(source, destination):
         pass
     parent = os.path.dirname(destination) or "."
     os.makedirs(parent, exist_ok=True)
-    fd, staged = tempfile.mkstemp(prefix=".{}.tmp.".format(os.path.basename(destination)), dir=parent)
-    os.close(fd)
-    try:
+    with atomic_output_file(destination) as (fd, staged):
         shutil.copy2(source, staged)
-        with open(staged, mode="rb") as handle:
-            os.fsync(handle.fileno())
-        os.replace(staged, destination)
-        os.remove(source)
-    except Exception:
-        try:
-            os.remove(staged)
-        except FileNotFoundError:
-            pass
-        raise
+        os.fsync(fd)
+    os.remove(source)
     return destination
 
 
