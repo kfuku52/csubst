@@ -2,13 +2,16 @@ import numpy as np
 import pandas as pd
 
 import csv
+from contextlib import closing
 from decimal import Decimal, InvalidOperation, localcontext
 import itertools
 from functools import lru_cache
-from gzip import BadGzipFile
 import os
 import re
 import sys
+from tarfile import TarError
+from zipfile import BadZipFile
+import zlib
 
 from csubst import genetic_code
 from csubst import output_manifest
@@ -1447,6 +1450,8 @@ def _iter_cb_rows(handle):
     row = []
     quoted = []
     for line_num, line in enumerate(handle, 1):
+        if '\x00' in line:
+            raise csv.Error(f'line {line_num}: NUL byte in TSV input.')
         if not quoted and '"' not in line:
             line = line.rstrip('\r\n')
             yield line_num, line.split('\t') if line else []
@@ -1476,6 +1481,25 @@ def _iter_cb_rows(handle):
         raise csv.Error(f'line {line_num}: unexpected end of data in quoted field.')
 
 
+def _iter_cb_file(path):
+    read_errors = (OSError, EOFError, ValueError, csv.Error, zlib.error, BadZipFile, TarError)
+    try:
+        from lzma import LZMAError
+    except ImportError as exc:
+        if pd.io.common.infer_compression(path, 'infer') == 'xz':
+            raise ValueError(f'--cb_file {path}: XZ input requires Python with lzma support ({exc}).') from exc
+    else:
+        read_errors += (LZMAError,)
+
+    # Opening an archive and decoding buffered text can both raise ValueError.
+    # Neither failure belongs to the last record returned to the caller.
+    try:
+        with pd.io.common.get_handle(path, 'r', encoding='utf-8-sig', compression='infer') as source:
+            yield from _iter_cb_rows(source.handle)
+    except read_errors as exc:
+        raise ValueError(f'--cb_file {path}: {exc}') from exc
+
+
 def _cb_branch_id(value):
     """Expand integral scientific notation before the usual branch ID validation."""
     text = value.strip()
@@ -1496,18 +1520,15 @@ def _cb_branch_id(value):
 def _read_foreground_branch_combinations(g, node_by_id):
     path = g['cb_file']
     branch_id_list = []
-    # Read literal flags and header names while retaining pandas' compression handling.
-    with pd.io.common.get_handle(path, 'r', encoding='utf-8-sig', compression='infer') as source:
-        rows = _iter_cb_rows(source.handle)
-        line_num = 0
-        try:
-            for line_num, header in rows:
-                if any(field.strip() for field in header):
-                    break
-            else:
-                header = []
-            bid_cols, fg_cols = _foreground_branch_columns(header)
-            for line_num, row in rows:
+    header = None
+    with closing(_iter_cb_file(path)) as rows:
+        for line_num, row in rows:
+            try:
+                if header is None:
+                    if any(field.strip() for field in row):
+                        header = row
+                        bid_cols, fg_cols = _foreground_branch_columns(header)
+                    continue
                 if len(row) > len(header):
                     raise ValueError(f'expected at most {len(header)} fields from the header, found {len(row)}.')
                 if len(row) < len(header):
@@ -1519,13 +1540,13 @@ def _read_foreground_branch_combinations(g, node_by_id):
                     raise ValueError(f'duplicate branch IDs in combination {bids.tolist()}.')
                 _validate_nonroot_branch_ids(bids, node_by_id)
                 branch_id_list.append(bids)
-        except OverflowError as exc:
-            msg = f'--cb_file {path} line {line_num}: branch ID outside the signed 64-bit integer range.'
-            raise ValueError(msg) from exc
-        except ValueError as exc:
-            raise ValueError(f'--cb_file {path} line {line_num}: {exc}') from exc
-        except (csv.Error, EOFError, BadGzipFile) as exc:
-            raise ValueError(f'--cb_file {path}: {exc}') from exc
+            except OverflowError as exc:
+                msg = f'--cb_file {path} line {line_num}: branch ID outside the signed 64-bit integer range.'
+                raise ValueError(msg) from exc
+            except ValueError as exc:
+                raise ValueError(f'--cb_file {path} line {line_num}: {exc}') from exc
+    if header is None:
+        raise ValueError(f'--cb_file {path}: No branch_id_* columns were found.')
     if not branch_id_list:
         raise ValueError('No foreground branch combinations were found in --cb_file.')
     return branch_id_list

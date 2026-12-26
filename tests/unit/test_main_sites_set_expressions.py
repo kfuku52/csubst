@@ -1,5 +1,9 @@
 import csv
 import gzip
+import sys
+import tarfile
+import zipfile
+import zlib
 
 import numpy as np
 import pandas as pd
@@ -8,6 +12,11 @@ import pytest
 from csubst import main_sites
 from csubst import substitution_sparse
 from csubst import ete
+
+try:
+    from lzma import LZMAError as XZ_READ_ERROR
+except ImportError:
+    XZ_READ_ERROR = ImportError
 
 
 def test_set_expression_requires_parentheses_for_multiple_operators():
@@ -397,6 +406,27 @@ def test_resolve_site_jobs_fg_reads_quoted_gzip_records(tmp_path, tiny_tree, ids
     assert [job["branch_ids"].tolist() for job in jobs] == [[ids["B"], ids["A"]]]
 
 
+@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        ("branch_id_1\tis_fg\n{A}\tY\n{B}\t1\x00\n", 3),
+        ("branch_id_1\tis_fg\tno\x00te\n{A}\tY\n", 1),
+        ("branch_id_1\tis_fg\tnote\n{A}\tY\t#\x00\n", 2),
+        ("branch_id_1\tis_fg\n{A}\tY\nignored\x00\tN", 3),
+        ('\r\nbranch_id_1\tis_fg\tnote\r\n{A}\tY\t"first\r\nmid\x00dle\r\nlast"\r\n', 4),
+    ],
+    ids=["flag", "header", "unused", "unselected", "multiline"],
+)
+def test_resolve_site_jobs_fg_rejects_nul_on_physical_line(tmp_path, tiny_tree, ids, text, line, compressed):
+    cb_path = tmp_path / ("cb.tsv.gz" if compressed else "cb.tsv")
+    data = text.format(**ids).encode("utf-8-sig")
+    cb_path.write_bytes(gzip.compress(data) if compressed else data)
+    with pytest.raises(ValueError, match=rf"--cb_file.*line {line}:.*NUL") as error:
+        _resolve_fg_jobs(tiny_tree, cb_path)
+    assert str(cb_path) in str(error.value)
+
+
 @pytest.mark.parametrize("rows, line", [("{C}\t{A}\t1\tY\n", 2), ("{A}\t{B}\tY\n{C}\t{A}\tN\t\n", 3)])
 def test_resolve_site_jobs_fg_rejects_overwide_records(tmp_path, tiny_tree, ids, rows, line):
     cb_path = tmp_path / "cb.tsv"
@@ -504,3 +534,64 @@ def test_resolve_site_jobs_fg_reports_truncated_gzip(tmp_path, tiny_tree, ids, e
     cb_path.write_bytes(gzip.compress(data)[:end])
     with pytest.raises(ValueError, match=r"--cb_file.*cb\.tsv\.gz"):
         _resolve_fg_jobs(tiny_tree, cb_path)
+
+
+def _assert_cb_read_error(tiny_tree, cb_path, cause):
+    with pytest.raises(ValueError, match="--cb_file") as error:
+        _resolve_fg_jobs(tiny_tree, cb_path)
+    assert str(cb_path) in str(error.value)
+    assert "line " not in str(error.value)
+    assert isinstance(error.value.__cause__, cause)
+    assert str(error.value.__cause__) in str(error.value)
+
+
+def test_resolve_site_jobs_fg_reports_unreadable_input(tmp_path, tiny_tree):
+    _assert_cb_read_error(tiny_tree, tmp_path / "missing.tsv", FileNotFoundError)
+    _assert_cb_read_error(tiny_tree, tmp_path, OSError)
+
+
+@pytest.mark.parametrize("padding", [0, 10_000])
+def test_resolve_site_jobs_fg_reports_invalid_utf8_without_guessing_line(tmp_path, tiny_tree, ids, padding):
+    cb_path = tmp_path / "cb.tsv"
+    data = f'branch_id_1\tis_fg\n{ids["A"]}\tY\n'.encode()
+    cb_path.write_bytes(data + b"ignored\tN\n" * padding + b"\xff")
+    _assert_cb_read_error(tiny_tree, cb_path, UnicodeDecodeError)
+
+
+@pytest.mark.parametrize(
+    "suffix, data, cause",
+    [
+        # A valid gzip header followed by a reserved DEFLATE block type.
+        (".gz", gzip.compress(b"")[:10] + b"\x07", zlib.error),
+        (".bz2", b"invalid", OSError),
+        (".xz", b"invalid", XZ_READ_ERROR),
+        (".zip", b"invalid", zipfile.BadZipFile),
+        (".tar", b"invalid", tarfile.ReadError),
+    ],
+    ids=["deflate", "bz2", "xz", "zip", "tar"],
+)
+def test_resolve_site_jobs_fg_reports_invalid_compression(tmp_path, tiny_tree, suffix, data, cause):
+    cb_path = tmp_path / ("cb.tsv" + suffix)
+    cb_path.write_bytes(data)
+    _assert_cb_read_error(tiny_tree, cb_path, cause)
+
+
+def test_resolve_site_jobs_fg_reports_missing_lzma(tmp_path, tiny_tree, monkeypatch):
+    monkeypatch.setitem(sys.modules, "lzma", None)
+    cb_path = tmp_path / "cb.tsv.xz"
+    cb_path.write_bytes(b"invalid")
+    with pytest.raises(ValueError, match=r"--cb_file .*cb\.tsv\.xz: .*lzma support") as error:
+        _resolve_fg_jobs(tiny_tree, cb_path)
+    assert isinstance(error.value.__cause__, ImportError)
+
+
+def test_resolve_site_jobs_fg_requires_one_zip_member(tmp_path, tiny_tree, ids):
+    cb_path = tmp_path / "cb.zip"
+    data = f'branch_id_1\tnote\tis_fg\n{ids["B"]}\t#literal\t1\n'
+    with zipfile.ZipFile(cb_path, "w") as archive:
+        archive.writestr("one.tsv", data)
+    jobs = _resolve_fg_jobs(tiny_tree, cb_path)
+    assert [job["branch_ids"].tolist() for job in jobs] == [[ids["B"]]]
+    with zipfile.ZipFile(cb_path, "a") as archive:
+        archive.writestr("two.tsv", data)
+    _assert_cb_read_error(tiny_tree, cb_path, ValueError)

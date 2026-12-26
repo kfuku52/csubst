@@ -350,6 +350,14 @@ must be unique. Each selected row must give distinct, integer-like IDs for
 known non-root branches in all `branch_id_*` columns. Jobs follow file order
 and IDs follow column order.
 
+Use UTF-8 for `--cb_file`. A leading BOM is allowed. With `--branch_id fg`,
+`sites` reports the physical line of a NUL byte anywhere in the decompressed
+TSV, including unused fields and unselected rows. For NUL bytes, missing or
+unreadable local files, invalid UTF-8, or corruption reported by gzip, bzip2,
+XZ, ZIP or tar readers, `sites` names `--cb_file` and the path and exits with
+status 2. ZIP archives must contain exactly one member. XZ input requires
+Python's optional `lzma` module.
+
 ## Local structure searches
 
 `--database_search local` runs the sequence search for `sites --pdb besthit`
