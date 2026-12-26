@@ -179,11 +179,15 @@ States `?` and `???` are treated as missing and their probabilities are cleared.
 When a tree/site category table is disabled, `sites` leaves an existing table
 untouched and omits it from the current output manifest.
 
-For `sites --mode intersection`, a per-job directory name over 255 UTF-8 bytes
-is shortened to `csubst.branch_id.sha256-<digest>`. All selected branch IDs are
-recorded in the output manifest when it is enabled. Consumers can predict the
-directory name with `csubst.site_output.intersection_job_dirname` using the
-comma-separated integer IDs in the order supplied to CSUBST.
+`sites` keeps job directory names up to 255 UTF-8 bytes. Longer names become
+`csubst.branch_id.sha256-<digest>` for intersection jobs or
+`csubst.set.sha256-<digest>` for set jobs. The digest is the first 32 hex digits
+of SHA-256 over the full original UTF-8 basename, including the output prefix
+and, for set jobs, the statistic and canonical expression label. Only the
+directory name changes. The optional manifest retains all selected branch IDs.
+Consumers can predict intersection names with
+`csubst.site_output.intersection_job_dirname` using the comma-separated integer
+IDs in the order supplied to CSUBST.
 
 ## Input paths and bundled examples
 
@@ -247,8 +251,13 @@ exits 2 for this failure at the default `error` level or at `warning`.
 be reused. For a check of existing inputs without the executable check, use
 `--check_iqtree_exe no`; this does not verify that a future refit will work.
 
-`sites` selects branches with `--branch_id`, not `--foreground`. To select
-foreground combinations from search results, use `--branch_id fg` and supply
+`sites` uses `--branch_id` for intersection and lineage. Spaces around IDs are
+allowed, but leading, trailing or consecutive commas create invalid empty
+entries. IDs must fit in a signed 64-bit integer. The same limit applies to
+`--mode set` expressions, which supply their own IDs and ignore `--branch_id`.
+
+The `sites` command does not accept `--foreground`. To select foreground
+combinations from search results, use `--branch_id fg` and supply
 `--cb_file csubst_search/csubst_cb_2.tsv` for the default search layout. The
 `--cb_file` default is `csubst_cb_2.tsv` in the working directory.
 

@@ -1361,16 +1361,30 @@ def add_branch_sub_prob(df, branch_ids, sub_tensor, attr):
     return df
 
 
+def _parse_branch_id(value, option):
+    try:
+        branch_id = int(value)
+    except ValueError as exc:
+        raise ValueError(f'{option} expects a signed 64-bit integer branch ID, got {value!r}.') from exc
+    bounds = np.iinfo(np.int64)
+    if not bounds.min <= branch_id <= bounds.max:
+        raise ValueError(f'{option}: branch ID {value!r} is outside the signed 64-bit integer range.')
+    return branch_id
+
+
 def _parse_branch_ids(branch_id_text):
     if branch_id_text is None:
         raise ValueError('Missing --branch_id.')
-    values = [v.strip() for v in str(branch_id_text).split(',') if v.strip()!='']
-    if len(values)==0:
+    text = str(branch_id_text).strip()
+    if not text:
         raise ValueError('No branch ID was specified in --branch_id.')
-    try:
-        branch_ids = np.array([int(v) for v in values], dtype=np.int64)
-    except ValueError as exc:
-        raise ValueError('--branch_id should be a comma-delimited list of integers.') from exc
+    values = []
+    for position, member in enumerate(text.split(','), start=1):
+        value = member.strip()
+        if not value:
+            raise ValueError(f'--branch_id contains an empty branch ID at position {position}.')
+        values.append(_parse_branch_id(value, '--branch_id'))
+    branch_ids = np.array(values, dtype=np.int64)
     unique_ids, counts = np.unique(branch_ids, return_counts=True)
     duplicated_ids = unique_ids[counts > 1]
     if duplicated_ids.shape[0] > 0:
@@ -1391,12 +1405,12 @@ def _get_node_by_branch_id(g):
     return node_by_id
 
 
-def _validate_existing_branch_ids(branch_ids, node_by_id):
+def _validate_existing_branch_ids(branch_ids, node_by_id, option='--branch_id'):
     normalized_branch_ids = _normalize_branch_ids(branch_ids).tolist()
     missing_ids = [int(bid) for bid in normalized_branch_ids if int(bid) not in node_by_id]
     if len(missing_ids)>0:
-        txt = '--branch_id contains unknown branch IDs: {}'
-        raise ValueError(txt.format(','.join([str(bid) for bid in sorted(missing_ids)])))
+        missing = ','.join(str(bid) for bid in sorted(missing_ids))
+        raise ValueError(f'{option} contains unknown branch IDs: {missing}')
 
 
 def _validate_nonroot_branch_ids(branch_ids, node_by_id):
@@ -1552,7 +1566,7 @@ def _tokenize_set_expression(mode_expression):
             j = i + 1
             while (j < len(txt)) and txt[j].isdigit():
                 j += 1
-            tokens.append(int(txt[i:j]))
+            tokens.append(_parse_branch_id(txt[i:j], '--mode set expression'))
             i = j
             continue
         if ch in ['A', 'a']:
@@ -1999,7 +2013,8 @@ def _build_site_outdir(
         if set_stat_type is None:
             raise ValueError('Missing set substitution type for --mode set.')
         mode_expr_label = _get_set_expression_label(mode_expression)
-        suffix = '.set.' + str(set_stat_type) + '.expr' + mode_expr_label
+        dirname = site_output.set_job_dirname(set_stat_type, mode_expr_label, str(output_prefix))
+        return os.path.join(str(base_dir), dirname)
     else:
         suffix = '.mode' + mode + '.branch_id' + branch_txt
     return os.path.join(str(base_dir), str(output_prefix) + suffix)
@@ -2058,7 +2073,7 @@ def resolve_site_jobs(g):
             raise ValueError('--mode set expects a substitution type, e.g., --mode "set,any,1|5".')
         _validate_set_expression_syntax(mode_expression=mode_expression)
         expression_branch_ids = _extract_set_expression_branch_ids(mode_expression)
-        _validate_existing_branch_ids(expression_branch_ids, node_by_id)
+        _validate_existing_branch_ids(expression_branch_ids, node_by_id, option='--mode set expression')
         selected_nonroot = [bid for bid in expression_branch_ids.tolist() if not ete.is_root(node_by_id[int(bid)])]
         if len(selected_nonroot)==0:
             raise ValueError('--mode set expression should include at least one non-root branch ID.')

@@ -1,6 +1,6 @@
 from hashlib import sha256
 
-from csubst.site_output import intersection_job_dirname
+from csubst.site_output import intersection_job_dirname, set_job_dirname
 
 
 def test_intersection_job_name_uses_utf8_byte_limit():
@@ -21,3 +21,14 @@ def test_shortened_intersection_name_preserves_branch_order():
     assert forward.startswith('csubst.branch_id.sha256-')
     assert reverse.startswith('csubst.branch_id.sha256-')
     assert forward != reverse
+
+
+def test_set_job_name_uses_utf8_byte_limit():
+    prefix = 'é' * 118
+    short = prefix + '.set.any.expr0_or_3'
+    assert len(short.encode('utf-8')) == 255
+    assert set_job_dirname('any', '0_or_3', prefix) == short
+
+    long = prefix + '.set.any.expr0_or_30'
+    digest = sha256(long.encode('utf-8')).hexdigest()[:32]
+    assert set_job_dirname('any', '0_or_30', prefix) == 'csubst.set.sha256-' + digest

@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from hashlib import sha256
 from pathlib import Path
 
 from csubst import main_sites
@@ -175,6 +176,34 @@ def test_resolve_site_jobs_rejects_duplicate_branch_ids(tiny_tree):
         main_sites.resolve_site_jobs(g)
 
 
+@pytest.mark.parametrize(
+    "mode,branch_id,reason",
+    [
+        ("intersection", "0,,3", "empty"),
+        ("intersection", "0,3,", "empty"),
+        ("lineage", ",3,0", "empty"),
+        ("lineage", "3, \t,0", "empty"),
+        ("intersection", "0,3.5", "integer"),
+        ("intersection", "9223372036854775808", "signed 64-bit"),
+        ("lineage", "3,9223372036854775808", "signed 64-bit"),
+        ("lineage", "-9223372036854775809,0", "signed 64-bit"),
+        ("intersection", "-9223372036854775808,9223372036854775807", "unknown branch IDs"),
+    ],
+)
+def test_resolve_site_jobs_reports_invalid_explicit_ids(tiny_tree, mode, branch_id, reason):
+    with pytest.raises(ValueError, match=rf"--branch_id.*{reason}"):
+        main_sites.resolve_site_jobs({"tree": tiny_tree, "mode": mode, "branch_id": branch_id})
+
+
+def test_resolve_site_jobs_preserves_spaced_ids_and_checks_numeric_duplicates(tiny_tree):
+    g = {"tree": tiny_tree, "mode": "intersection", "branch_id": " 03 , 0 "}
+    job = main_sites.resolve_site_jobs(g)["site_jobs"][0]
+    assert job["branch_ids"].tolist() == [3, 0]
+    assert job["site_outdir"] == "./csubst_sites.branch_id3,0"
+    with pytest.raises(ValueError, match="--branch_id.*duplicate IDs"):
+        main_sites.resolve_site_jobs(dict(g, branch_id=" 03 , 3 "))
+
+
 def test_maybe_relocate_site_log_file_keeps_open_log_at_original_path(tmp_path, monkeypatch):
     default_log = Path(runtime.default_site_log_path(base_dir=tmp_path, create_dir=True))
     default_log.write_text("hello\n", encoding="utf-8")
@@ -310,10 +339,42 @@ def test_resolve_site_jobs_set_mode_without_branch_id(tiny_tree):
     np.testing.assert_array_equal(out["site_jobs"][0]["branch_ids"], sorted([labels["A"], labels["B"]]))
 
 
-def test_resolve_site_jobs_set_mode_rejects_unknown_branch_ids(tiny_tree):
-    g = {"tree": tiny_tree, "mode": "set,any,999|1", "branch_id": "unused"}
-    with pytest.raises(ValueError, match="unknown branch IDs"):
+@pytest.mark.parametrize(
+    "operand,reason",
+    [
+        ("999", "unknown branch IDs"),
+        ("9223372036854775807", "unknown branch IDs"),
+        ("9223372036854775808", "signed 64-bit"),
+        ("²", "integer"),
+    ],
+)
+def test_resolve_site_jobs_set_mode_rejects_invalid_branch_ids(tiny_tree, operand, reason):
+    g = {"tree": tiny_tree, "mode": f"set,any,{operand}|1", "branch_id": "unused"}
+    with pytest.raises(ValueError, match=rf"--mode set.*{reason}"):
         main_sites.resolve_site_jobs(g)
+
+
+@pytest.mark.parametrize(
+    "expression,label",
+    [
+        ("(" * 45 + "03 | 0" + ")" * 45, "lp_" * 45 + "3_or_0" + "_rp" * 45),
+        (" | ".join(["3", "0"] * 30), "_or_".join(["3", "0"] * 30)),
+    ],
+    ids=["nested", "many-operands"],
+)
+def test_resolve_site_jobs_shortens_only_long_set_basename(tiny_tree, tmp_path, expression, label):
+    g = {"tree": tiny_tree, "mode": f"set,spe,{expression}", "outdir": str(tmp_path), "output_prefix": "result"}
+    out = main_sites.resolve_site_jobs(g)
+    job = out["site_jobs"][0]
+    original = "result.set.spe.expr" + label
+    digest = sha256(original.encode("utf-8")).hexdigest()[:32]
+    directory = tmp_path / ("csubst.set.sha256-" + digest)
+    assert job["site_outdir"] == str(directory)
+    directory.mkdir()
+    assert job["mode_expression"] == out["mode_expression"] == expression
+    assert job["set_stat_type"] == out["set_stat_type"] == "spe"
+    assert job["branch_ids"].tolist() == [0, 3]
+    assert main_sites._get_set_expression_display_branch_ids(job).tolist() == [3, 0]
 
 
 def test_resolve_site_jobs_set_mode_rejects_invalid_expression_syntax(tiny_tree):
