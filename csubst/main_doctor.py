@@ -1,4 +1,3 @@
-import json
 import os
 import re
 
@@ -11,7 +10,6 @@ from csubst import runtime
 from csubst import sequence_io
 from csubst import tree
 from csubst import ete
-from csubst import tsv
 from csubst.recoding_config import DEFAULT_SA_BACKEND
 
 
@@ -363,8 +361,6 @@ def _check_3di_related_inputs(rows, g):
 
 
 def _write_doctor_outputs(rows, g):
-    summary_tsv = runtime.output_path(g, "doctor_summary.tsv")
-    summary_json = runtime.output_path(g, "doctor_summary.json")
     df = pd.DataFrame(rows)
     if df.shape[0] > 0:
         df.loc[:, "_severity_rank"] = df["severity"].map(lambda value: _SEVERITY_RANK.get(value, -1))
@@ -373,7 +369,6 @@ def _write_doctor_outputs(rows, g):
             ascending=[False, True, True, True],
         ).reset_index(drop=True)
         df = df.drop(columns=["_severity_rank"])
-    tsv.write_dataframe(df, summary_tsv)
     summary_payload = {
         "counts": {
             "pass": int((df["status"] == "pass").sum()) if df.shape[0] > 0 else 0,
@@ -383,10 +378,9 @@ def _write_doctor_outputs(rows, g):
         },
         "rows": df.to_dict(orient="records"),
     }
-    with open(summary_json, "w", encoding="utf-8") as handle:
-        json.dump(summary_payload, handle, indent=2, ensure_ascii=True)
-    print("Writing doctor summary TSV: {}".format(summary_tsv), flush=True)
-    print("Writing doctor summary JSON: {}".format(summary_json), flush=True)
+    summary_tsv, summary_json = runtime.write_summary_pair(
+        g, "doctor", df, summary_payload, write_manifest=bool(g.get("output_manifest", True)),
+    )
     return df, summary_tsv, summary_json
 
 
@@ -429,6 +423,7 @@ def _failing_checks(df, fail_level):
 
 
 def main_doctor(g):
+    runtime.checked_summary_paths(g, "doctor", bool(g.get("output_manifest", True)))
     g = runtime.ensure_output_layout(g, create_dir=True)
     rows = list()
     alignment_summary = _summarize_alignment(rows, "alignment", g.get("alignment_file", ""))

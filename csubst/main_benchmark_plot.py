@@ -1,7 +1,5 @@
-import json
 import os
-import stat
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 
 import numpy as np
 import pandas as pd
@@ -331,22 +329,6 @@ def _parameter_overview_figure(runs, parameter_summary, parameter_columns, metri
     return fig
 
 
-@contextmanager
-def _stage_report(publication, path, mode, **kwargs):
-    """Close each writer now, but defer replacement until all four succeed."""
-    try:
-        permissions = os.stat(path).st_mode & 0o777
-    except FileNotFoundError:
-        permissions = None
-    creation_mode = 0o666 if permissions is None else None
-    fd, staged = publication.enter_context(runtime.atomic_output_file(path, creation_mode=creation_mode))
-    with os.fdopen(fd, mode, closefd=False, **kwargs) as handle:
-        yield handle
-    if permissions is not None:
-        runtime._set_staged_metadata(fd, staged, permissions)
-    os.fsync(fd)
-
-
 def _write_output_manifest(g, runs_tsv, summary_tsv, summary_json, overview_plot, manifest_path):
     manifest_rows = list()
     for output_path, output_kind in [
@@ -379,26 +361,7 @@ def _checked_plot_paths(g, inputs, plot_format):
     # writing even the first table, including a late figure or manifest alias.
     protected = list(inputs.protected_paths())
     output_safety.check_destination(g["log_file"], protected)
-    protected.append(("log --log_file", g["log_file"]))
-    # Defer type errors so input and log collisions take precedence.
-    nonregular = []
-    for path in paths:
-        try:
-            output_safety.check_destination(path, protected)
-        except OSError:
-            # samefile cannot follow some links, such as symlink loops.
-            if not os.path.islink(path):
-                raise
-            nonregular.append(path)
-            continue
-        try:
-            mode = os.lstat(path).st_mode
-        except FileNotFoundError:
-            continue
-        if not stat.S_ISREG(mode):
-            nonregular.append(path)
-    if nonregular:
-        raise ValueError(f"Benchmark-plot destination is not a regular file: {nonregular[0]}")
+    output_safety.check_report_destinations(paths, g["log_file"], protected)
     if not write_manifest:
         paths.append(None)
     return paths
@@ -465,12 +428,10 @@ def main_benchmark_plot(g):
         "parameter_summary": table.dataframe_records_for_json(parameter_summary),
     }
     with ExitStack() as publication:
-        for frame, path in ((runs, runs_tsv), (parameter_summary, summary_tsv)):
-            with _stage_report(publication, path, "w", encoding="utf-8", newline="") as handle:
-                tsv.write_dataframe(frame, handle)
-        with _stage_report(publication, summary_json, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, ensure_ascii=True, allow_nan=False)
-        with _stage_report(publication, overview_plot, "wb") as handle:
+        with runtime.stage_report(publication, runs_tsv, "w", encoding="utf-8", newline="") as handle:
+            tsv.write_dataframe(runs, handle)
+        runtime.stage_summary(publication, summary_tsv, summary_json, parameter_summary, payload)
+        with runtime.stage_report(publication, overview_plot, "wb") as handle:
             _plot_parameter_overview(
                 runs=runs,
                 parameter_summary=parameter_summary,

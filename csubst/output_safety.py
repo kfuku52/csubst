@@ -1,8 +1,10 @@
 """Shared destination checks and finalization for one CLI invocation."""
 
 import os
+import stat
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 from typing import Callable, TypedDict
 from urllib.parse import quote
 
@@ -43,6 +45,31 @@ def validate_destination(path, *, mutable_input_label=None):
     state = _active.get()
     if state is not None and isinstance(path, (str, os.PathLike)):
         check_destination(path, state['protected'], mutable_input_label=mutable_input_label)
+
+
+def check_report_destinations(paths, log_path, protected=()):
+    """Check all aliases before reporting a nonregular destination."""
+    paths = [Path(path) for path in paths]
+    protected = dict.fromkeys([*protected, ('log --log_file', log_path)])
+    for path in paths:
+        try:
+            validate_destination(path)
+            check_destination(path, protected)
+        except OSError:
+            # samefile cannot follow a symlink loop. Reject it via lstat below.
+            if not os.path.islink(path):
+                raise
+
+    log_parents = Path(os.path.realpath(log_path)).parents
+    for path in paths:
+        if (path.parent.resolve() / path.name) in log_parents:
+            raise ValueError(f'--log_file must not be inside a report destination: {path}')
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode):
+            raise ValueError(f'Report destination is not a regular file: {path}')
 
 
 def register_finalizer(path, callback):

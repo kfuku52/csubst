@@ -175,7 +175,13 @@ def test_benchmark_writes_strict_json_without_changing_summary_or_tsv(tmp_path):
     original = summary.copy()
     g = _base_benchmark_config(tmp_path, outdir=str(tmp_path))
 
-    summary_tsv, summary_json = main_benchmark._write_benchmark_outputs(g, summary)
+    old_umask = os.umask(0o027)
+    try:
+        summary_tsv, summary_json = main_benchmark._write_benchmark_outputs(g, summary)
+    finally:
+        os.umask(old_umask)
+    for path in (summary_tsv, summary_json):
+        assert os.stat(path).st_mode & 0o777 == 0o640
 
     with open(summary_json, encoding="utf-8") as handle:
         row, = json.load(handle, parse_constant=pytest.fail)["rows"]
@@ -187,6 +193,54 @@ def test_benchmark_writes_strict_json_without_changing_summary_or_tsv(tmp_path):
     pd.testing.assert_frame_equal(summary, original)
     with open(summary_tsv, encoding="utf-8") as handle:
         assert handle.read() == original.to_csv(sep="\t", index=False)
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_benchmark_preserves_reports_on_partial_json(tmp_path, monkeypatch, error):
+    g = _base_benchmark_config(tmp_path)
+    outdir = tmp_path / "benchmark"
+    outdir.mkdir()
+    for name in ("csubst_benchmark_summary.tsv", "csubst_benchmark_summary.json", "csubst_outputs.tsv"):
+        (outdir / name).write_text("old " + name)
+    before = {path: path.read_bytes() for path in outdir.iterdir()}
+
+    def fail_dump(payload, handle, **kwargs):
+        handle.write("{")
+        raise error("interrupted write")
+
+    monkeypatch.setattr(json, "dump", fail_dump)
+    monkeypatch.setattr(main_benchmark, "_run_single_config", lambda **kw: {"status": "fail", "label": "a", "elapsed_sec": 1})
+    with pytest.raises(error, match="interrupted write"):
+        main_benchmark.main_benchmark(g)
+    assert {path: path.read_bytes() for path in outdir.iterdir() if path.name != "runs"} == before
+
+
+@pytest.mark.parametrize("kind", ["input", "log", "symlink", "manifest"])
+def test_benchmark_rechecks_destinations_after_json(tmp_path, monkeypatch, kind):
+    g = _base_benchmark_config(tmp_path, outdir=str(tmp_path), log_file=str(tmp_path / "run.log"))
+    source = tmp_path / ("run.log" if kind == "log" else "input.tsv")
+    source.write_text("protected")
+    summary = tmp_path / "csubst_benchmark_summary.tsv"
+    summary.write_text("previous")
+    target = tmp_path / ("csubst_outputs.tsv" if kind == "manifest" else "csubst_benchmark_summary.json")
+    dump = json.dump
+
+    def change_destination(*args, **kwargs):
+        dump(*args, **kwargs)
+        if kind == "manifest":
+            target.mkdir()
+        elif kind == "symlink":
+            target.symlink_to("missing")
+        else:
+            target.hardlink_to(source)
+
+    monkeypatch.setattr(json, "dump", change_destination)
+    protected = [("input table", source)] if kind == "input" else []
+    message = "regular file" if kind in ("symlink", "manifest") else "must not overwrite"
+    with output_safety.output_context(protected), pytest.raises(ValueError, match=message):
+        main_benchmark._write_benchmark_outputs(g, pd.DataFrame({"status": ["pass"]}))
+    assert source.read_text() == "protected" and summary.read_text() == "previous"
+    assert set(tmp_path.iterdir()) == {source, summary, target}
 
 
 def test_prepare_run_context_keeps_shared_cache_paths_at_benchmark_root(tmp_path):

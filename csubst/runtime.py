@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -8,10 +9,10 @@ import tempfile
 import uuid
 import weakref
 from collections.abc import MutableMapping
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from types import MappingProxyType
 
-from csubst import output_safety
+from csubst import output_safety, tsv
 
 
 _RUN_TMPDIR_ENV = "CSUBST_RUN_TMPDIR"
@@ -497,6 +498,49 @@ def atomic_output_file(destination, *, creation_mode=None):
                 _check_file_identity(staged, original)
                 os.remove(staged)
         raise
+
+
+@contextmanager
+def stage_report(publication, path, mode, **kwargs):
+    """Close the writer now and let the caller's ExitStack publish on success."""
+    try:
+        permissions = os.lstat(path).st_mode & 0o777
+    except FileNotFoundError:
+        permissions = None
+    creation_mode = 0o666 if permissions is None else None
+    fd, staged = publication.enter_context(atomic_output_file(path, creation_mode=creation_mode))
+    with os.fdopen(fd, mode, closefd=False, **kwargs) as handle:
+        yield handle
+    if permissions is not None:
+        _set_staged_metadata(fd, staged, permissions)
+    os.fsync(fd)
+
+
+def stage_summary(publication, summary_tsv, summary_json, frame, payload):
+    with stage_report(publication, summary_tsv, "w", encoding="utf-8", newline="") as handle:
+        tsv.write_dataframe(frame, handle)
+    with stage_report(publication, summary_json, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2, ensure_ascii=True, allow_nan=False)
+
+
+def checked_summary_paths(g, command, write_manifest, protected=()):
+    ensure_output_layout(g)
+    paths = [output_path(g, f"{command}_summary.{ext}") for ext in ("tsv", "json")]
+    if write_manifest:
+        paths.append(output_path(g, "outputs.tsv"))
+    output_safety.check_report_destinations(paths, g["log_file"], protected)
+    return paths
+
+
+def write_summary_pair(g, command, frame, payload, *, write_manifest):
+    paths = checked_summary_paths(g, command, write_manifest)
+    summary_tsv, summary_json = paths[:2]
+    with ExitStack() as publication:
+        stage_summary(publication, summary_tsv, summary_json, frame, payload)
+        output_safety.check_report_destinations(paths, g["log_file"])
+    print(f"Writing {command} summary TSV: {summary_tsv}", flush=True)
+    print(f"Writing {command} summary JSON: {summary_json}", flush=True)
+    return summary_tsv, summary_json
 
 
 def replace_file_cross_device(source, destination):

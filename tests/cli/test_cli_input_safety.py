@@ -495,16 +495,85 @@ def test_benchmark_plot_checks_all_outputs_before_logging(tmp_path, monkeypatch,
     assert not imports.intersection({'numpy', 'pandas', 'scipy', 'matplotlib'})
 
 
-@pytest.mark.parametrize('error', [[], ['--benchmark_plot_format', 'invalid']])
-def test_benchmark_plot_protects_report_from_log(tmp_path, error):
-    report = tmp_path / 'plot_benchmark_plot_summary.json'
+@pytest.mark.parametrize('command', ['doctor', 'benchmark', 'benchmark-plot'])
+@pytest.mark.parametrize('parse_error', [False, True])
+def test_report_protected_from_log_before_type_errors(tmp_path, command, parse_error):
+    stem = command.replace('-', '_')
+    earlier = tmp_path / f'plot_{stem}_summary.tsv'
+    if parse_error:
+        earlier.mkdir()
+    else:
+        earlier.symlink_to(tmp_path, target_is_directory=True)
+    report = tmp_path / f'plot_{stem}_summary.json'
     report.write_bytes(b'previous report\n')
     (tmp_path / 'alias.log').hardlink_to(report)
-    result = run_csubst(['benchmark-plot', *error, '--outdir', '.', '--output_prefix', 'plot',
+    args = [command]
+    if command == 'benchmark-plot':
+        # Keep the directory symlink distinct from the protected scan root.
+        (tmp_path / 'inputs').mkdir()
+        args += ['--benchmark_dir', 'inputs']
+    option = '--benchmark_plot_format' if command == 'benchmark-plot' else '--threads'
+    if parse_error:
+        args += [option, 'invalid']
+    result = run_csubst([*args, '--outdir', '.', '--output_prefix', 'plot',
                          '--log_file', 'alias.log'], tmp_path)
     assert result.returncode == 2
+    if parse_error:
+        assert f'argument {option}' in result.stderr
     assert report.read_bytes() == b'previous report\n'
     assert 'Output must not overwrite log --log_file' in result.stderr
+    assert 'Traceback' not in result.stderr
+
+
+@pytest.mark.parametrize('command,suffix', [
+    ('doctor', 'doctor_summary.json'), ('benchmark', 'benchmark_summary.tsv'),
+    ('benchmark-plot', 'benchmark_plot_overview.svg'), ('doctor', 'outputs.tsv'),
+    ('benchmark', 'outputs.tsv'), ('benchmark-plot', 'outputs.tsv'),
+])
+@pytest.mark.parametrize('nested', [False, True])
+def test_report_preflight_precedes_log_and_jobs(tmp_path, command, suffix, nested):
+    report = tmp_path / ('test_' + suffix)
+    log = tmp_path / 'test.log'
+    log.write_text('prior log')
+    if nested:
+        log_name = report.name + '/logs/run.txt'
+    else:
+        log_name = log.name
+        report.symlink_to('missing')
+    args = ['--benchmark_plot_format', 'svg'] if command == 'benchmark-plot' else []
+    before = set(tmp_path.iterdir())
+    result = run_csubst([command, *args, '--outdir', '.', '--output_prefix', 'test',
+                         '--log_file', log_name], tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert report.name in result.stderr and 'Traceback' not in result.stderr
+    assert ('--log_file' if nested else 'regular file') in result.stderr
+    assert log.read_text() == 'prior log' and set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize('command', ['doctor', 'benchmark', 'benchmark-plot'])
+def test_parse_error_with_log_under_existing_report_preserves_fallback_log(tmp_path, command):
+    outdir = tmp_path / 'reports'
+    outdir.mkdir()
+    report = outdir / 'csubst_outputs.tsv'
+    report.write_text('prior manifest')
+    log = tmp_path / 'csubst.log'
+    log.write_text('prior log')
+    option = '--benchmark_plot_format' if command == 'benchmark-plot' else '--threads'
+    result = run_csubst([command, option, 'invalid', '--outdir', 'reports',
+                         '--log_file', report.name + '/log.txt'], tmp_path)
+    assert result.returncode == 2
+    assert f'argument {option}' in result.stderr and '--log_file' in result.stderr
+    assert log.read_text() == 'prior log' and report.read_text() == 'prior manifest'
+    assert 'Traceback' not in result.stderr
+
+
+@pytest.mark.parametrize('command', ['doctor', 'benchmark', 'benchmark-plot'])
+def test_report_parse_error_ignores_disabled_manifest(tmp_path, command):
+    (tmp_path / 'csubst_outputs.tsv').mkdir()
+    option = '--benchmark_plot_format' if command == 'benchmark-plot' else '--threads'
+    result = run_csubst([command, option, 'invalid', '--outdir', '.', '--output_manifest=no'], tmp_path)
+    assert result.returncode == 2
+    assert f'argument {option}' in (tmp_path / 'csubst.log').read_text()
     assert 'Traceback' not in result.stderr
 
 

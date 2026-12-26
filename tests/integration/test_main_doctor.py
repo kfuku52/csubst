@@ -84,6 +84,25 @@ def test_main_doctor_writes_summary_outputs_for_valid_inputs(tmp_path):
     assert (manifest_df["output_kind"] == "output_manifest").any()
 
 
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_doctor_preserves_reports_on_partial_json(tmp_path, monkeypatch, error):
+    _write_doctor_inputs(tmp_path)
+    outdir = tmp_path / "doctor"
+    outdir.mkdir()
+    for name in ("csubst_doctor_summary.tsv", "csubst_doctor_summary.json", "csubst_outputs.tsv"):
+        (outdir / name).write_text("old " + name)
+    before = {path: path.read_bytes() for path in outdir.iterdir()}
+
+    def fail_dump(payload, handle, **kwargs):
+        handle.write("{")
+        raise error("interrupted write")
+
+    monkeypatch.setattr(json, "dump", fail_dump)
+    with pytest.raises(error, match="interrupted write"):
+        main_doctor.main_doctor(_base_doctor_config(tmp_path))
+    assert {path: path.read_bytes() for path in outdir.iterdir()} == before
+
+
 @pytest.mark.parametrize("level", ["error", "warning"])
 def test_doctor_checks_explicit_iqtree_inputs_without_alignment(tmp_path, level):
     _write_doctor_inputs(tmp_path)
@@ -154,12 +173,23 @@ def test_main_doctor_accepts_symlinks_to_regular_files(tmp_path):
 def test_main_doctor_raises_after_writing_summary_for_taxon_mismatch(tmp_path):
     _write_doctor_inputs(tmp_path, mismatch_taxa=True)
     g = _base_doctor_config(tmp_path)
+    outdir = tmp_path / "doctor"
+    outdir.mkdir()
+    summary_tsv = outdir / "csubst_doctor_summary.tsv"
+    summary_json = outdir / "csubst_doctor_summary.json"
+    summary_tsv.write_text("old")
+    summary_tsv.chmod(0o600)
+    summary_json.hardlink_to(summary_tsv)
 
     with pytest.raises(ValueError, match="Doctor checks found issues"):
         main_doctor.main_doctor(g)
 
-    summary_tsv = tmp_path / "doctor" / "csubst_doctor_summary.tsv"
-    assert summary_tsv.exists() is True
+    assert not summary_tsv.samefile(summary_json)
+    assert json.loads(summary_json.read_text())["counts"]["fail"] > 0
+    manifest = pd.read_csv(outdir / "csubst_outputs.tsv", sep="\t").set_index("output_file")
+    for report in (summary_tsv, summary_json):
+        assert report.stat().st_mode & 0o777 == 0o600
+        assert manifest.loc[report.name, "file_size_bytes"] == report.stat().st_size
     df = pd.read_csv(summary_tsv, sep="\t")
     row = df.loc[df["check_name"] == "tree_alignment_taxa", :].iloc[0]
     assert row["status"] == "fail"

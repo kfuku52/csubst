@@ -1,4 +1,3 @@
-import json
 import contextlib
 import os
 import re
@@ -657,9 +656,6 @@ def _write_benchmark_output_manifest(g, summary_tsv, summary):
 
 
 def _write_benchmark_outputs(g, summary):
-    summary_tsv = runtime.output_path(g, "benchmark_summary.tsv")
-    summary_json = runtime.output_path(g, "benchmark_summary.json")
-    tsv.write_dataframe(summary, summary_tsv)
     payload = {
         "counts": {
             "pass": int((summary["status"] == "pass").sum()) if summary.shape[0] > 0 else 0,
@@ -671,14 +667,13 @@ def _write_benchmark_outputs(g, summary):
         "min_ocn": float(g.get("benchmark_min_ocn", 2.0)),
         "rows": table.dataframe_records_for_json(summary),
     }
-    with open(summary_json, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, ensure_ascii=True, allow_nan=False)
-    print("Writing benchmark summary TSV: {}".format(summary_tsv), flush=True)
-    print("Writing benchmark summary JSON: {}".format(summary_json), flush=True)
-    return summary_tsv, summary_json
+    return runtime.write_summary_pair(
+        g, "benchmark", summary, payload, write_manifest=_as_bool(g.get("output_manifest", True)),
+    )
 
 
 def main_benchmark(g):
+    runtime.checked_summary_paths(g, "benchmark", _as_bool(g.get("output_manifest", True)))
     g = runtime.ensure_output_layout(g, create_dir=True)
     g["benchmark_min_score"] = _validate_benchmark_threshold(
         g.get("benchmark_min_score", 5.0),
