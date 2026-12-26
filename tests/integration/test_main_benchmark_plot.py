@@ -43,6 +43,73 @@ def _write_benchmark_manifest(dir_path, summary_path):
     return manifest_path
 
 
+@pytest.fixture
+def plot_input(tmp_path):
+    return _write_benchmark_summary(tmp_path, [{
+        "label": "run", "expectation_method": "codon_model", "asrv": "each",
+        "nonsyn_recode": "no", "sa_asr_mode": "direct", "pseudocount_mode": "none",
+        "elapsed_sec": 1.0,
+    }])
+
+
+@pytest.mark.parametrize("destination", ["runs", "figure", "manifest", "log"])
+def test_direct_plot_checks_destinations_before_writing(
+    tmp_path, plot_input, destination, stub_benchmark_renderer,
+):
+    runs = tmp_path / "csubst_benchmark_plot_runs.tsv"
+    figure = tmp_path / "csubst_benchmark_plot_overview.png"
+    log = tmp_path / "csubst.log"
+    if destination == "manifest":
+        _write_benchmark_manifest(tmp_path, plot_input)
+    elif destination == "runs":
+        runs.hardlink_to(plot_input)
+    elif destination == "figure":
+        figure.symlink_to(plot_input)
+    else:
+        log.write_bytes(b"prior log\n")
+        figure.hardlink_to(log)
+    if not runs.exists():
+        runs.write_bytes(b"prior runs\n")
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="must not overwrite"):
+        main_benchmark_plot.main_benchmark_plot({
+            "benchmark_dir": str(tmp_path), "outdir": str(tmp_path),
+            "benchmark_plot_format": "png", "benchmark_plot_metrics": "elapsed_sec",
+        })
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_plot_reruns_scan_once_and_respect_disabled_options(
+    tmp_path, plot_input, monkeypatch, stub_benchmark_renderer,
+):
+    from csubst import cli
+
+    monkeypatch.chdir(tmp_path)
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (nested / plot_input.name).write_bytes(plot_input.read_bytes())
+    walk = os.walk
+    scans = []
+
+    def count_walk(root, *args, **kwargs):
+        if Path(root).resolve() == tmp_path.resolve():
+            scans.append(root)
+        return walk(root, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", count_walk)
+    args = ["benchmark-plot", "--outdir", ".", "--benchmark_plot_recursive", "no",
+            "--benchmark_plot_metrics", "elapsed_sec"]
+    for _ in range(2):
+        cli.main(args)
+        assert (tmp_path / "csubst_outputs.tsv").is_file()
+        assert len(pd.read_csv(tmp_path / "csubst_benchmark_plot_runs.tsv", sep="\t")) == 1
+    assert len(scans) == 2
+    source = _write_benchmark_manifest(tmp_path, plot_input)
+    original = source.read_bytes()
+    cli.main([*args, "--output_manifest", "no"])
+    assert source.read_bytes() == original
+
+
 def test_collect_copied_benchmark_prefers_local_summary(tmp_path):
     original = _write_benchmark_summary(tmp_path / "original", [{"label": "old"}])
     copied = _write_benchmark_summary(tmp_path / "copy", [{"label": "new"}])
@@ -51,6 +118,21 @@ def test_collect_copied_benchmark_prefers_local_summary(tmp_path):
     rows["output_path"] = str(original)
     rows.to_csv(manifest, sep="\t", index=False)
     assert main_benchmark_plot._collect_benchmark_summary_paths(copied.parent, False) == [str(copied)]
+
+
+def test_discovery_never_opens_nonregular_manifests(tmp_path, monkeypatch, plot_input):
+    fifo = tmp_path / "pipe_outputs.tsv"
+    os.mkfifo(fifo)
+    (tmp_path / "alias_outputs.tsv").symlink_to(fifo)
+    original_open = open
+
+    def guard_open(path, *args, **kwargs):
+        if os.path.samefile(path, fifo):
+            pytest.fail("opening a FIFO would block discovery")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", guard_open)
+    assert main_benchmark_plot._collect_benchmark_summary_paths(tmp_path, True) == [str(plot_input)]
 
 
 def test_collect_benchmark_summaries_keeps_manifest_alias_and_distinct_copy(tmp_path):

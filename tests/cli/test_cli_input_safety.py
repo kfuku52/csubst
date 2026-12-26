@@ -284,6 +284,99 @@ def test_simulate_log_collision_preserves_expected_omega(tmp_path, parse_error):
     assert 'Output must not overwrite log --log_file' in result.stderr
 
 
+@pytest.mark.parametrize('source,alias', [
+    ('summary', 'same'), ('summary', 'symlink'), ('summary', 'hardlink'),
+    ('custom', 'hardlink'), ('manifest', 'same'),
+])
+@pytest.mark.parametrize('error', [[], ['--unknown'], ['--benchmark_plot_format', 'invalid']])
+def test_benchmark_plot_protects_discovered_inputs(tmp_path, source, alias, error):
+    work = tmp_path / 'work'
+    work.mkdir()
+    bench = tmp_path / 'bench' / 'nested'
+    bench.mkdir(parents=True)
+    summary = bench / 'a_benchmark_summary.tsv'
+    summary.write_bytes(b'previous summary\n')
+    custom = bench / 'a\t"quoted".tsv'
+    custom.write_bytes(b'custom summary\n')
+    manifest = bench / 'a_outputs.tsv'
+    manifest.write_text('output_kind\toutput_file\toutput_path\n'
+                        'benchmark_summary_tsv\t"a\t""quoted"".tsv"\t/old/copy.tsv\n')
+    path = {'summary': summary, 'custom': custom, 'manifest': manifest}[source]
+    original = path.read_bytes()
+    log = path if alias == 'same' else work / 'alias.log'
+    if alias == 'symlink':
+        log.symlink_to(path)
+    elif alias == 'hardlink':
+        log.hardlink_to(path)
+    result = run_csubst(['benchmark-plot', *error, '--benchmark_dir=../bench',
+                         '--log_file', str(log)], work)
+    assert result.returncode == 2
+    assert path.read_bytes() == log.read_bytes() == original
+    assert '--log_file must not overwrite input' in result.stderr
+    assert 'Traceback' not in result.stderr
+
+
+def test_plot_parse_error_checks_manifest_fallback_before_appending(tmp_path):
+    bench = tmp_path / 'bench'
+    bench.mkdir()
+    report = tmp_path / 'plot_benchmark_plot_overview.png'
+    report.write_bytes(b'previous figure\n')
+    custom = tmp_path / 'custom.tsv'
+    custom.hardlink_to(report)
+    (bench / 'run_outputs.tsv').write_text(
+        f'output_kind\toutput_file\toutput_path\nbenchmark_summary_tsv\tmissing.tsv\t{custom}\n'
+    )
+    log = tmp_path / 'plot.log'
+    log.write_bytes(b'previous log\n')
+    result = run_csubst(['benchmark-plot', '--benchmark_plot_format', 'bad',
+                         '--benchmark_dir', 'bench', '--benchmark_plot_recursive=no',
+                         '--outdir', '.', '--output_prefix', 'plot'], tmp_path)
+    assert result.returncode == 2
+    assert 'invalid choice' in result.stderr
+    assert 'Output must not overwrite input' in result.stderr
+    assert 'Traceback' not in result.stderr
+    assert log.read_bytes() == b'previous log\n'
+    assert report.read_bytes() == custom.read_bytes() == b'previous figure\n'
+
+
+@pytest.mark.parametrize('suffix', [
+    'benchmark_plot_runs.tsv', 'benchmark_plot_summary.tsv', 'benchmark_plot_summary.json',
+    'benchmark_plot_overview.svg', 'outputs.tsv',
+])
+def test_benchmark_plot_checks_all_outputs_before_logging(tmp_path, monkeypatch, suffix):
+    summary = tmp_path / 'sample_benchmark_summary.tsv'
+    summary.write_bytes(b'preserve summary\n')
+    manifest = tmp_path / 'sample_outputs.tsv'
+    manifest.write_text('output_kind\toutput_file\nbenchmark_summary_tsv\t' + summary.name + '\n')
+    if suffix != 'outputs.tsv':
+        (tmp_path / ('sample_' + suffix)).hardlink_to(summary)
+    (tmp_path / 'sample.log').write_bytes(b'previous log\n')
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    monkeypatch.setenv('PYTHONPROFILEIMPORTTIME', '1')
+    result = run_csubst(['benchmark-plot', '--outdir', '.', '--output_prefix', 'sample',
+                         '--benchmark_plot_format', 'svg'], tmp_path)
+    assert result.returncode == 2
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
+    assert 'Output must not overwrite input' in result.stderr
+    assert 'Traceback' not in result.stderr
+    imports = {line.rsplit('|', 1)[-1].strip().split('.')[0]
+               for line in result.stderr.splitlines() if line.startswith('import time:')}
+    assert not imports.intersection({'numpy', 'pandas', 'scipy', 'matplotlib'})
+
+
+@pytest.mark.parametrize('error', [[], ['--benchmark_plot_format', 'invalid']])
+def test_benchmark_plot_protects_report_from_log(tmp_path, error):
+    report = tmp_path / 'plot_benchmark_plot_summary.json'
+    report.write_bytes(b'previous report\n')
+    (tmp_path / 'alias.log').hardlink_to(report)
+    result = run_csubst(['benchmark-plot', *error, '--outdir', '.', '--output_prefix', 'plot',
+                         '--log_file', 'alias.log'], tmp_path)
+    assert result.returncode == 2
+    assert report.read_bytes() == b'previous report\n'
+    assert 'Output must not overwrite log --log_file' in result.stderr
+    assert 'Traceback' not in result.stderr
+
+
 @pytest.mark.parametrize('kind,force,message', [
     ('hardlink', 'yes', 'hard-linked'),
     ('hardlink', 'no', '--force yes'),

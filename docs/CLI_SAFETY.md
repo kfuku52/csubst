@@ -95,6 +95,19 @@ tables remain available if setup fails before search starts; search archives
 them once it starts. A failed configuration never counts an earlier table in
 its new summary.
 
+`benchmark-plot` protects discovered `*_benchmark_summary.tsv` files and
+`*_outputs.tsv` manifests with a `benchmark_summary_tsv` row. It also protects
+the summary named by that row, preferring an existing local `output_file` over
+`output_path` when a benchmark has been copied. Discovery starts at
+`--benchmark_dir` and stays in that directory with `--benchmark_plot_recursive no`.
+
+Before opening the log, even to append a parse error, CSUBST checks the log,
+runs TSV, summary TSV and JSON, overview figure, and enabled output manifest
+for input aliases. Plot outputs must also be separate from the log. A collision
+exits with status 2 and leaves earlier logs and reports intact. Use a different
+`--outdir` or `--output_prefix` if the plot manifest would replace a benchmark
+manifest. A rerun can replace its own plot manifest.
+
 `inspect` leaves legacy plot directories and older state PDFs in place.
 When a tree/site category table is disabled, `sites` leaves an existing table
 untouched and omits it from the current output manifest.

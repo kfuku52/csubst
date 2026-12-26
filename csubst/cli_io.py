@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from csubst import local_search_config, output_safety, runtime
+from csubst import benchmark_inputs, local_search_config, output_safety, runtime
 
 
 def _path_actions(parser: argparse.ArgumentParser) -> Iterator[argparse.Action]:
@@ -16,6 +16,43 @@ def _path_actions(parser: argparse.ArgumentParser) -> Iterator[argparse.Action]:
                 yield from _path_actions(child)
         elif isinstance(action.metavar, str) and action.metavar.startswith('PATH'):
             yield action
+
+
+def _raw_options(argv):
+    for index, token in enumerate(argv):
+        option, sep, value = str(token).partition('=')
+        if not option.startswith('--'):
+            continue
+        if not sep:
+            if index + 1 == len(argv) or str(argv[index + 1]).startswith('--'):
+                continue
+            value = str(argv[index + 1])
+        yield option, value
+
+
+def _recover_plot_options(command, args, argv):
+    # A failed subparser may leave only the subcommand on the parent namespace.
+    # Recover the scan root and output choices even after the offending option.
+    options = command._option_string_actions
+    for option, value in _raw_options(argv):
+        matches = [action for name, action in options.items() if name.startswith(option)]
+        if len(matches) != 1:
+            continue
+        action = matches[0]
+        if action.dest in ('benchmark_dir', 'benchmark_plot_recursive', 'benchmark_plot_format', 'output_manifest'):
+            try:
+                setattr(args, action.dest, action.type(value))
+            except argparse.ArgumentTypeError:
+                pass  # Keep the conservative default for an invalid boolean.
+
+
+def _plot_inputs(args):
+    # Both CLI checks and the command consume this invocation's snapshot.
+    if not hasattr(args, 'benchmark_plot_inputs'):
+        args.benchmark_plot_inputs = benchmark_inputs.discover(
+            getattr(args, 'benchmark_dir', '.'), getattr(args, 'benchmark_plot_recursive', True),
+        )
+    return args.benchmark_plot_inputs
 
 
 def input_paths(
@@ -36,23 +73,21 @@ def input_paths(
             command = action.choices.get(subcommand)
             if command is not None:
                 defaults.update({item.dest: item.default for item in _path_actions(command)})
+                if subcommand == 'benchmark-plot' and not hasattr(args, 'benchmark_dir'):
+                    _recover_plot_options(command, args, argv)
     paths: dict[str, set[str]] = {}
     for action in actions:
         value = getattr(args, action.dest, defaults.get(action.dest))
         if isinstance(value, str) and value:
             paths.setdefault(action.dest, set()).add(value)
     options = {option: action.dest for action in actions for option in action.option_strings}
-    for index, token in enumerate(argv):
-        option, sep, value = str(token).partition('=')
-        if not option.startswith('--'):
-            continue
+    for option, value in _raw_options(argv):
         matches = [name for name in options if name == option or name.startswith(option)]
-        if not sep:
-            if index + 1 == len(argv) or str(argv[index + 1]).startswith('--'):
-                continue
-            value = str(argv[index + 1])
         for name in matches:
             paths.setdefault(options[name], set()).add(value)
+
+    if subcommand == 'benchmark-plot':
+        yield from _plot_inputs(args).protected_paths()
 
     # IQ-TREE files are also inputs when their locations are inferred. Protect
     # both alignment prefixes, including the full-CDS structure-aware mode.
@@ -134,6 +169,12 @@ def validate_output_destinations(layout, args, protected):
         suffixes.extend(['doctor_summary.tsv', 'doctor_summary.json'])
         if getattr(args, 'output_manifest', True):
             suffixes.append('outputs.tsv')
+    elif command == 'benchmark-plot':
+        # On parse errors the caller supplies only the log as a protected path.
+        protected = dict.fromkeys([*protected, *_plot_inputs(args).protected_paths()])
+        suffixes.extend(benchmark_inputs.plot_output_suffixes(
+            getattr(args, 'benchmark_plot_format', 'pdf'), getattr(args, 'output_manifest', True),
+        ))
     elif command == 'simulate':
         suffixes.append('expected_omega.tsv')
         if getattr(args, 'foreground', None) or getattr(args, 'simulate_scenario', '').startswith('epistasis_'):

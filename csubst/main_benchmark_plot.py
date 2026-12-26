@@ -1,10 +1,10 @@
 import json
 import os
-import stat
 
 import numpy as np
 import pandas as pd
 
+from csubst import benchmark_inputs
 from csubst import output_manifest
 from csubst import output_safety
 from csubst import runtime
@@ -82,56 +82,8 @@ def _as_bool(value):
     return bool(value)
 
 
-def _manifest_summary_paths(manifest_path):
-    try:
-        manifest = pd.read_csv(manifest_path, sep="\t", keep_default_na=False)
-    except Exception as exc:
-        print("Skipping unreadable manifest {}: {}".format(manifest_path, exc), flush=True)
-        return
-    if "output_kind" not in manifest:
-        return
-    for _, row in manifest.loc[manifest["output_kind"] == "benchmark_summary_tsv"].iterrows():
-        output_file = str(row.get("output_file", "")).strip()
-        if output_file:
-            local_path = os.path.join(os.path.dirname(manifest_path), output_file)
-            if os.path.isfile(local_path):
-                yield local_path
-                continue
-        output_path = str(row.get("output_path", "")).strip()
-        if output_path or output_file:
-            yield output_path or local_path
-
-
 def _collect_benchmark_summary_paths(root_dir, recursive):
-    manifest_paths = []
-    summaries = []
-    for directory, dirnames, filenames in os.walk(os.path.abspath(root_dir)):
-        dirnames.sort()
-        for name in sorted(filenames):
-            path = os.path.join(directory, name)
-            if name.endswith("_benchmark_summary.tsv"):
-                summaries.append(path)
-            elif name.endswith("_outputs.tsv"):
-                manifest_paths.extend(_manifest_summary_paths(path))
-        if not recursive:
-            break
-    # Keep the first manifest spelling for display even when an alias was scanned earlier.
-    paths = dict.fromkeys(os.path.abspath(p) for p in manifest_paths + summaries)
-    found = []
-    seen_files = set()
-    for path in paths:
-        try:
-            info = os.stat(path)
-        except (OSError, ValueError):
-            info = None
-        if info is None or not stat.S_ISREG(info.st_mode):
-            print("Skipping missing benchmark summary: {}".format(path), flush=True)
-            continue
-        identity = (info.st_dev, info.st_ino)
-        if identity not in seen_files:
-            seen_files.add(identity)
-            found.append(path)
-    return found
+    return benchmark_inputs.discover(root_dir, recursive).summaries
 
 
 def _read_benchmark_runs(summary_path):
@@ -363,7 +315,7 @@ def _plot_parameter_overview(runs, parameter_summary, parameter_columns, metric_
     plt.close(fig)
 
 
-def _write_output_manifest(g, runs_tsv, summary_tsv, summary_json, overview_plot):
+def _write_output_manifest(g, runs_tsv, summary_tsv, summary_json, overview_plot, manifest_path):
     manifest_rows = list()
     for output_path, output_kind in [
         (runs_tsv, "benchmark_plot_runs_tsv"),
@@ -378,7 +330,6 @@ def _write_output_manifest(g, runs_tsv, summary_tsv, summary_json, overview_plot
             output_kind=output_kind,
             base_dir=g["outdir"],
         )
-    manifest_path = runtime.output_path(g, "outputs.tsv")
     manifest_path = output_manifest.write_output_manifest(
         manifest_rows=manifest_rows,
         manifest_path=manifest_path,
@@ -388,17 +339,39 @@ def _write_output_manifest(g, runs_tsv, summary_tsv, summary_json, overview_plot
     return manifest_path
 
 
+def _checked_plot_paths(g, inputs, plot_format):
+    write_manifest = _as_bool(g.get("output_manifest", True))
+    suffixes = benchmark_inputs.plot_output_suffixes(plot_format, write_manifest)
+    paths = [runtime.output_path(g, suffix) for suffix in suffixes]
+    # Direct callers have no CLI output context. Check the entire set before
+    # writing even the first table, including a late figure or manifest alias.
+    protected = list(inputs.protected_paths())
+    output_safety.check_destination(g["log_file"], protected)
+    protected.append(("log --log_file", g["log_file"]))
+    for path in paths:
+        output_safety.check_destination(path, protected)
+    if not write_manifest:
+        paths.append(None)
+    return paths
+
+
 def main_benchmark_plot(g):
-    g = runtime.ensure_output_layout(g, create_dir=True)
-    benchmark_dir = os.path.abspath(str(g.get("benchmark_dir", ".")).strip() or ".")
+    g = runtime.ensure_output_layout(g, create_dir=False)
+    benchmark_dir = benchmark_inputs.benchmark_root(g.get("benchmark_dir", "."))
     if not os.path.isdir(benchmark_dir):
         raise ValueError("--benchmark_dir was not found or is not a directory: {}.".format(benchmark_dir))
     recursive = _as_bool(g.get("benchmark_plot_recursive", True))
     plot_format = str(g.get("benchmark_plot_format", "pdf")).strip().lower()
-    if plot_format not in ["pdf", "png", "svg"]:
+    if plot_format not in benchmark_inputs.PLOT_FORMATS:
         raise ValueError('--benchmark_plot_format should be one of pdf, png, svg.')
     requested_metrics = _normalize_metric_list(g.get("benchmark_plot_metrics", ""))
-    summary_paths = _collect_benchmark_summary_paths(root_dir=benchmark_dir, recursive=recursive)
+    inputs = g.get("benchmark_plot_inputs")
+    if inputs is None:
+        inputs = benchmark_inputs.discover(benchmark_dir, recursive)
+    for warning in inputs.warnings:
+        print(warning, flush=True)
+    summary_paths = inputs.summaries
+    runs_tsv, summary_tsv, summary_json, overview_plot, manifest_path = _checked_plot_paths(g, inputs, plot_format)
     if len(summary_paths) == 0:
         raise ValueError("No benchmark summary TSV files were found under {}.".format(benchmark_dir))
     print("Benchmark summary files discovered: {:,}".format(len(summary_paths)), flush=True)
@@ -423,10 +396,7 @@ def main_benchmark_plot(g):
         parameter_columns=parameter_columns,
         metric_columns=metric_columns,
     )
-    runs_tsv = runtime.output_path(g, "benchmark_plot_runs.tsv")
-    summary_tsv = runtime.output_path(g, "benchmark_plot_summary.tsv")
-    summary_json = runtime.output_path(g, "benchmark_plot_summary.json")
-    overview_plot = runtime.output_path(g, "benchmark_plot_overview.{}".format(plot_format))
+    runtime.ensure_output_layout(g, create_dir=True)
     tsv.write_dataframe(runs, runs_tsv)
     tsv.write_dataframe(parameter_summary, summary_tsv)
     payload = {
@@ -459,13 +429,14 @@ def main_benchmark_plot(g):
     print("Writing benchmark-plot summary TSV: {}".format(summary_tsv), flush=True)
     print("Writing benchmark-plot summary JSON: {}".format(summary_json), flush=True)
     print("Writing benchmark-plot overview figure: {}".format(overview_plot), flush=True)
-    if _as_bool(g.get("output_manifest", True)):
+    if manifest_path is not None:
         _write_output_manifest(
             g=g,
             runs_tsv=runs_tsv,
             summary_tsv=summary_tsv,
             summary_json=summary_json,
             overview_plot=overview_plot,
+            manifest_path=manifest_path,
         )
     print(
         "Benchmark-plot summary: {} runs, {} pass, {} fail".format(
