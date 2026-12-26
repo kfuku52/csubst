@@ -50,6 +50,13 @@ including through symbolic links to the output directory. The namespace lock
 is acquired before opening or appending to the log and held through finalization,
 so a rejected concurrent search leaves the active run's log and tables intact.
 
+If setup fails before analysis starts, CSUBST removes a `running` record only
+if it can verify that it belongs to this invocation. It restores the previous
+tables before their run record and leaves occupied paths untouched, including
+dangling symlinks. If a table cannot be restored, the old record and any
+unrestored files stay in the rerun's history directory. Follow the recovery
+steps below if rollback is incomplete.
+
 After a forced stop or power loss, stop other writers and copy the entire output
 directory, including its hidden history, before retrying. For a new analysis, use
 a fresh output directory. To recover the previous result, find its `complete`
