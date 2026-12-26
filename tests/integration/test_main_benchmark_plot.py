@@ -171,6 +171,60 @@ def test_main_benchmark_plot_collects_manifest_and_fallback_outputs(tmp_path):
     assert (manifest.loc[:, "output_kind"] == "output_manifest").any()
 
 
+def test_main_benchmark_plot_defaults_status_only_for_legacy_summaries(tmp_path, stub_benchmark_renderer):
+    parameters = {
+        "expectation_method": "codon_model",
+        "asrv": "each",
+        "nonsyn_recode": "no",
+        "sa_asr_mode": "direct",
+        "pseudocount_mode": "none",
+    }
+    _write_benchmark_summary(tmp_path / "legacy", [{**parameters, "label": "legacy", "elapsed_sec": 12}])
+    _write_benchmark_summary(
+        tmp_path / "modern",
+        [
+            {**parameters, "label": "passed", "status": "pass", "elapsed_sec": 24},
+            {**parameters, "label": "blank", "status": "", "elapsed_sec": 48},
+            {**parameters, "label": "failed", "status": "fail", "elapsed_sec": 96},
+        ],
+    )
+    outdir = tmp_path / "plot"
+    g = runtime.ensure_run_context(
+        {
+            "benchmark_dir": str(tmp_path),
+            "benchmark_plot_metrics": "elapsed_sec",
+            "outdir": str(outdir),
+            "output_prefix": "csubst",
+            "output_manifest": False,
+        }
+    )
+
+    main_benchmark_plot.main_benchmark_plot(g)
+
+    runs = pd.read_csv(outdir / "csubst_benchmark_plot_runs.tsv", sep="\t")
+    assert runs.set_index("label")["status"].to_dict() == {
+        "legacy": "pass",
+        "passed": "pass",
+        "blank": "unknown",
+        "failed": "fail",
+    }
+    payload = json.loads((outdir / "csubst_benchmark_plot_summary.json").read_text(encoding="utf-8"))
+    assert payload["counts"] == {
+        "summary_files": 2,
+        "summary_files_skipped": 0,
+        "runs": 4,
+        "pass": 2,
+        "fail": 2,
+    }
+    summary = pd.read_csv(outdir / "csubst_benchmark_plot_summary.tsv", sep="\t")
+    codon_model = summary.set_index(["parameter", "value"]).loc[("expectation_method", "codon_model")]
+    assert codon_model["total_runs"] == 4
+    assert codon_model["pass_runs"] == 2
+    assert codon_model["fail_runs"] == 2
+    assert codon_model["elapsed_sec_n"] == 2
+    assert codon_model["elapsed_sec_mean"] == 18.0
+
+
 def test_main_benchmark_plot_skips_unreadable_summaries(
     tmp_path,
     capsys,

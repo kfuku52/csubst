@@ -150,6 +150,8 @@ def _read_benchmark_runs(summary_path):
     df.loc[:, "benchmark_summary_tsv"] = os.path.abspath(summary_path)
     df.loc[:, "benchmark_source_dir"] = os.path.dirname(os.path.abspath(summary_path))
     df.loc[:, "benchmark_source_name"] = os.path.basename(os.path.dirname(os.path.abspath(summary_path)))
+    if "status" not in df.columns:
+        df.loc[:, "status"] = "pass"
     return df
 
 
@@ -406,8 +408,6 @@ def main_benchmark_plot(g):
     if len(run_tables) == 0:
         raise ValueError("No readable benchmark summary TSV files were found under {}.".format(benchmark_dir))
     runs = pd.concat(run_tables, axis=0, ignore_index=True, sort=False)
-    if "status" not in runs.columns:
-        runs.loc[:, "status"] = "pass"
     runs.loc[:, "status"] = runs.loc[:, "status"].fillna("unknown").astype(str).str.strip().str.lower()
     parameter_columns = _get_parameter_columns(runs)
     if len(parameter_columns) == 0:
