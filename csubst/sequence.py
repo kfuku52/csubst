@@ -1,4 +1,3 @@
-import os
 import itertools
 import re
 from collections import OrderedDict
@@ -41,12 +40,7 @@ def _initialize_state_array(axis, dtype, mmap_name=None):
     axis = tuple(axis)
     if mmap_name is None:
         return np.zeros(axis, dtype=dtype)
-    mmap_path = runtime.temp_path(mmap_name)
-    if os.path.exists(mmap_path):
-        os.unlink(mmap_path)
-    txt = 'Generating memory map: dtype={}, axis={}, path={}'
-    print(txt.format(dtype, axis, mmap_path), flush=True)
-    return np.memmap(mmap_path, dtype=dtype, shape=axis, mode='w+')
+    return runtime.create_state_memmap(axis, dtype, mmap_name)
 
 
 def _normalize_branch_ids(branch_ids):

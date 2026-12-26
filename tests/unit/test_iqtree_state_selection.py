@@ -1,8 +1,11 @@
+import gc
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from csubst import parser_iqtree
+from csubst import substitution_scan
 from csubst import tree
 from csubst import ete
 
@@ -34,6 +37,54 @@ def _make_state_tensor_g(tmp_path, alignment_text):
         "float_type": np.float64,
         "ml_anc": False,
     }
+
+
+def test_selective_ml_tensors_preserve_borrowed_files(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    sentinel = tmp_path / "tmp.csubst.state_tensor.mmap"
+    sentinel.write_bytes(b"keep")
+    link = tmp_path / "tmp.csubst.state_tensor_ml.mmap"
+    target = tmp_path / "missing"
+    link.symlink_to(target)
+    g = _make_state_tensor_g(tmp_path, ">A\nAAAAAC\n>B\nAAGAAG\n")
+    g["ml_anc"] = True
+    selected = parser_iqtree.get_state_tensor(g, selected_branch_ids=[0])
+    assert isinstance(selected, np.memmap)
+    assert selected.dtype == np.dtype(bool)
+    assert Path(selected.filename).parent == tmp_path
+    assert sentinel.read_bytes() == b"keep"
+    assert link.is_symlink() and not target.exists()
+    del selected
+    gc.collect()
+    assert set(tmp_path.glob("*.mmap")) == {sentinel, link}
+
+
+def test_selective_tensor_worker_can_reopen_first_allocation_while_view_lives(tmp_path, capsys):
+    name = "tmp.csubst.state_tensor.mmap"
+    axis = (2, 3, 4)
+    first = parser_iqtree._initialize_state_tensor(axis, np.float32, True, name)
+    assert isinstance(first, np.memmap)
+    assert first.shape == axis and first.dtype == np.float32
+    assert first.flags.writeable and not first.any()
+    path = Path(first.filename)
+    assert path.parent == tmp_path
+    assert f"Generating memory map: dtype={np.float32}, axis={axis}, path={path}" in capsys.readouterr().out
+    first[1] = 7
+    descriptor = substitution_scan._pack_scan_tensor_for_worker(first)
+    second = parser_iqtree._initialize_state_tensor(axis, np.float32, True, name)
+    assert not second.any()
+    view = first[1:]
+    del first
+    gc.collect()
+    reopened = substitution_scan._unpack_scan_tensor_for_worker(descriptor)
+    np.testing.assert_array_equal(reopened[1], 7)
+    assert Path(second.filename) != path
+    assert path.stat().st_mode & 0o077 == 0
+    np.testing.assert_array_equal(view, reopened[1:])
+    del reopened, view
+    gc.collect()
+    assert not path.exists()
+    assert Path(second.filename).is_file()
 
 
 def test_get_state_tensor_selected_branch_ids_preserve_global_branch_index(tmp_path):

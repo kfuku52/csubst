@@ -1,9 +1,12 @@
 import errno
+import gc
 import io
 import os
+from pathlib import Path
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 
 from csubst import output_manifest, resource_cache, runtime
@@ -19,6 +22,81 @@ def test_run_tempdir_cleanup_uses_original_directory(tmp_path, monkeypatch):
     assert borrowed.is_dir()
     runtime.cleanup_run_tempdir()
     assert borrowed.is_dir()
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_state_memmap_cleans_up_failed_allocation(tmp_path, monkeypatch, error):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
+    scratch = tmp_path / "scratch"
+    monkeypatch.setenv("CSUBST_TMPDIR", str(scratch))
+    handles = []
+
+    def fail(handle, **kwargs):
+        handles.append(handle)
+        assert Path(handle.name).parent == scratch
+        raise error("mapping failed")
+
+    monkeypatch.setattr(np, "memmap", fail)
+    with pytest.raises(error, match="mapping failed"):
+        runtime.create_state_memmap((2, 3), float, "tmp.csubst.state_tensor.mmap")
+    assert handles[0].closed
+    assert not list(scratch.iterdir())
+    assert "CSUBST_RUN_TMPDIR" not in os.environ
+
+
+def test_state_memmap_rejects_replacement_before_worker_handoff(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
+    target = tmp_path / "foreign"
+    target.write_bytes(b"keep")
+    memmap = np.memmap
+
+    def replace_path(handle, **kwargs):
+        path = Path(handle.name)
+        path.unlink()
+        path.symlink_to(target)
+        return memmap(handle, **kwargs)
+
+    monkeypatch.setattr(np, "memmap", replace_path)
+    with pytest.raises(OSError, match="replaced during allocation"):
+        runtime.create_state_memmap((2, 3), float, "tmp.csubst.state_tensor.mmap")
+    assert target.read_bytes() == b"keep"
+    link, = tmp_path.glob("*.mmap")
+    assert link.is_symlink()
+
+
+@pytest.mark.parametrize("replacement", ["file", "symlink"])
+def test_state_memmap_cleanup_preserves_replacement(tmp_path, monkeypatch, replacement):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
+    state = runtime.create_state_memmap((2, 3), float, "tmp.csubst.state_tensor.mmap")
+    path = Path(state.filename)
+    moved = path.rename(tmp_path / "moved")
+    if replacement == "symlink":
+        path.symlink_to(moved)
+    else:
+        path.write_bytes(b"keep")
+    del state
+    gc.collect()
+    assert moved.is_file()
+    if replacement == "symlink":
+        assert path.is_symlink()
+    else:
+        assert path.read_bytes() == b"keep"
+
+
+def test_state_memmap_inherited_cleanup_leaves_parent_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
+    with runtime.run_tempdir_context(base_dir=tmp_path) as directory:
+        state = runtime.create_state_memmap((2, 3), float, "tmp.csubst.state_tensor.mmap")
+        path = Path(state.filename)
+        assert path.parent == Path(directory)
+        child_pid = os.getpid() + 1
+        with monkeypatch.context() as child:
+            child.setattr(os, "getpid", lambda: child_pid)
+            del state
+            gc.collect()
+        assert path.is_file()
+    assert not path.exists()
 
 
 @pytest.mark.parametrize("alias_kind", ["directory_symlink", "file_symlink", "hardlink"])

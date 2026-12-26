@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import weakref
 from collections.abc import MutableMapping
 from contextlib import contextmanager, suppress
 from types import MappingProxyType
@@ -288,6 +289,11 @@ def resolve_user_output_prefix(g, prefix, default_suffix=None, separator="_", cr
     return resolved
 
 
+def _configured_tempdir():
+    configured = os.environ.get("CSUBST_TMPDIR", "").strip()
+    return os.path.abspath(os.path.expanduser(configured)) if configured else None
+
+
 def get_run_tempdir(create=False, base_dir=None):
     path = str(os.environ.get(_RUN_TMPDIR_ENV, "")).strip()
     if path != "":
@@ -297,14 +303,46 @@ def get_run_tempdir(create=False, base_dir=None):
     if not create:
         return None
     if base_dir is None:
-        configured_tmpdir = str(os.environ.get("CSUBST_TMPDIR", "")).strip()
-        base_dir = os.path.abspath(os.path.expanduser(configured_tmpdir)) if configured_tmpdir else None
+        base_dir = _configured_tempdir()
     if base_dir is not None:
         os.makedirs(base_dir, exist_ok=True)
     path = tempfile.mkdtemp(prefix=_RUN_TMPDIR_PREFIX, dir=base_dir)
     _owned_tempdirs.add((os.getpid(), path))
     os.environ[_RUN_TMPDIR_ENV] = path
     return path
+
+
+def _unlink_state_memmap(path, original, pid):
+    if os.getpid() != pid:
+        return
+    with suppress(FileNotFoundError):
+        if os.path.samestat(os.lstat(path), original):
+            os.unlink(path)
+
+
+def create_state_memmap(axis, dtype, mmap_name):
+    """Keep a unique worker-reopenable file until the last mapping view is gone."""
+    import numpy as np
+
+    directory = get_run_tempdir() or _configured_tempdir()
+    if directory is not None:
+        os.makedirs(directory, exist_ok=True)
+    prefix = os.path.splitext(os.path.basename(mmap_name))[0] + "."
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=prefix, suffix=".mmap", delete=False) as scratch:
+        path = scratch.name
+        original = os.fstat(scratch.fileno())
+        pid = os.getpid()
+        try:
+            print(f"Generating memory map: dtype={dtype}, axis={axis}, path={path}", flush=True)
+            # Only workers reopen by name. The writer uses the exclusive handle.
+            state = np.memmap(scratch, dtype=dtype, shape=axis, mode="w+")
+            if not os.path.samestat(original, os.lstat(path)):
+                raise OSError(f"State memory map replaced during allocation: {path}")
+            weakref.finalize(state.base, _unlink_state_memmap, path, original, pid)
+        except BaseException:
+            _unlink_state_memmap(path, original, pid)
+            raise
+    return state
 
 
 def temp_path(path):

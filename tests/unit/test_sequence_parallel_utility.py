@@ -1,5 +1,7 @@
+import gc
 import gzip
 import os
+import tempfile
 import numpy as np
 import pytest
 from pathlib import Path
@@ -133,6 +135,45 @@ def test_cdn2nsy_state_sums_recoded_codon_groups():
     out = sequence.cdn2nsy_state(state_cdn=state_cdn, g=g)
     expected = np.array([[[0.7, 0.3], [0.3, 0.7]]], dtype=float)
     np.testing.assert_allclose(out, expected, atol=1e-12)
+
+
+@pytest.mark.parametrize("location", ["default", "configured", "borrowed"])
+def test_selective_group_maps_use_private_scratch(tmp_path, monkeypatch, location):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
+    monkeypatch.delenv("CSUBST_TMPDIR", raising=False)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    if location == "default":
+        monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    elif location == "configured":
+        monkeypatch.setenv("CSUBST_TMPDIR", str(scratch))
+    else:
+        monkeypatch.setenv("CSUBST_TMPDIR", str(tmp_path / "unused"))
+        monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(scratch))
+    old_dir = scratch if location == "borrowed" else tmp_path
+    sentinel = old_dir / "tmp.csubst.state_pep.mmap"
+    sentinel.write_bytes(b"keep")
+    link = old_dir / "tmp.csubst.state_nsy.mmap"
+    target = tmp_path / "missing"
+    link.symlink_to(target)
+    g = {
+        "amino_acid_orders": ["K"], "synonymous_indices": {"K": [0]},
+        "nonsyn_state_orders": ["K"], "nonsynonymous_indices": {"K": [0]},
+    }
+    codons = np.ones((2, 1, 1), dtype=np.float32)
+    pep = sequence.cdn2pep_state(codons, g, selected_branch_ids=[0])
+    nsy = sequence.cdn2nsy_state(codons, g, selected_branch_ids=[1])
+    assert sentinel.read_bytes() == b"keep"
+    assert link.is_symlink() and not target.exists()
+    assert os.environ.get("CSUBST_RUN_TMPDIR") == (str(scratch) if location == "borrowed" else None)
+    assert isinstance(pep, np.memmap) and isinstance(nsy, np.memmap)
+    assert Path(pep.filename).parent == Path(nsy.filename).parent == scratch
+    np.testing.assert_array_equal(pep[:, 0, 0], [1, 0])
+    np.testing.assert_array_equal(nsy[:, 0, 0], [0, 1])
+    del pep, nsy
+    gc.collect()
+    assert set(scratch.iterdir()) == ({sentinel, link} if location == "borrowed" else set())
 
 
 def test_cdn2pep_state_selected_branch_ids_keeps_global_branch_index(monkeypatch, tmp_path):
