@@ -141,6 +141,7 @@ def test_main_simulate_assigns_simulation_seeds_when_requested(monkeypatch):
 
 
 def test_main_simulate_routes_outputs_into_configured_namespace(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
     captured = {"file_base": None}
     _patch_simulation_index_helpers(monkeypatch)
 
@@ -221,6 +222,7 @@ def test_main_simulate_routes_outputs_into_configured_namespace(tmp_path, monkey
 
 
 def test_main_simulate_infers_true_asr_prefix_from_output_namespace(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
     captured = {"prefix": None}
     _patch_simulation_index_helpers(monkeypatch)
 
