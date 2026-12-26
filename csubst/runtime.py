@@ -1,6 +1,7 @@
 import hashlib
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -441,6 +442,26 @@ def run_tempdir_context(base_dir=None):
         _cleanup_owned_tempdir(path)
 
 
+def _check_file_identity(path, original, *, target=None):
+    if not os.path.samestat(original, os.lstat(path)) or (
+        target is not None and not os.path.samestat(target, os.stat(path))
+    ):
+        raise OSError(f"File replaced during atomic output: {path}")
+
+
+def _set_staged_metadata(fd, staged, mode, *, times=None):
+    def destination(operation):
+        if operation in os.supports_fd:
+            return fd
+        # Some platforms only accept a path. Check it before each operation.
+        _check_file_identity(staged, os.fstat(fd))
+        return staged
+
+    if times is not None:
+        os.utime(destination(os.utime), ns=times)
+    os.chmod(destination(os.chmod), mode)
+
+
 @contextmanager
 def atomic_output_file(destination):
     """Yield a staging descriptor and path, then publish on successful exit.
@@ -449,15 +470,24 @@ def atomic_output_file(destination):
     """
     parent = os.path.dirname(destination) or "."
     fd, staged = tempfile.mkstemp(prefix=".csubst-", suffix=".tmp", dir=parent)
+    original = None
     try:
         try:
+            original = os.fstat(fd)
             yield fd, staged
-        finally:
-            os.close(fd)
+        except BaseException:
+            with suppress(OSError):
+                os.close(fd)
+            raise
+        # Windows requires closing the file before replacing it.
+        os.close(fd)
+        _check_file_identity(staged, original)
         os.replace(staged, destination)
     except BaseException:
-        with suppress(FileNotFoundError):
-            os.remove(staged)
+        if original is not None:
+            with suppress(OSError):
+                _check_file_identity(staged, original)
+                os.remove(staged)
         raise
 
 
@@ -474,9 +504,24 @@ def replace_file_cross_device(source, destination):
         pass
     parent = os.path.dirname(destination) or "."
     os.makedirs(parent, exist_ok=True)
-    with atomic_output_file(destination) as (fd, staged):
-        shutil.copy2(source, staged)
-        os.fsync(fd)
+    # Copy through symlinks, but remove only the original directory entry.
+    entry = os.lstat(source)
+    target = os.stat(source) if stat.S_ISLNK(entry.st_mode) else None
+    info = target or entry
+    if stat.S_ISFIFO(info.st_mode):
+        raise shutil.SpecialFileError(f"`{source}` is a named pipe")
+    with open(source, "rb") as src:
+        if not os.path.samestat(info, os.fstat(src.fileno())):
+            raise OSError(f"Source file replaced while opening: {source}")
+        with atomic_output_file(destination) as (fd, staged):
+            with os.fdopen(fd, "wb", closefd=False) as out:
+                shutil.copyfileobj(src, out)
+            _set_staged_metadata(
+                fd, staged, stat.S_IMODE(info.st_mode), times=(info.st_atime_ns, info.st_mtime_ns)
+            )
+            os.fsync(fd)
+            _check_file_identity(source, entry, target=target)
+    _check_file_identity(source, entry, target=target)
     os.remove(source)
     return destination
 

@@ -111,7 +111,7 @@ def _write_text_atomic(path, text):
     output_safety.validate_destination(path)
     output_mode = (os.stat(path).st_mode & 0o777) if os.path.exists(path) else 0o644
     with runtime.atomic_output_file(path) as (fd, temp_path):
-        os.chmod(temp_path, output_mode)
+        runtime._set_staged_metadata(fd, temp_path, output_mode)
         with os.fdopen(fd, 'w', encoding='utf-8', newline='', closefd=False) as handle:
             handle.write(text)
             handle.flush()

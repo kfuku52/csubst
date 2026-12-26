@@ -3,6 +3,7 @@ import gc
 import io
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 
@@ -234,37 +235,110 @@ def test_replace_file_replaces_distinct_destination(tmp_path, name):
     assert set(tmp_path.iterdir()) == {destination}
 
 
+def test_replace_file_copies_symlink_target_metadata_and_unlinks_only_link(tmp_path):
+    target = tmp_path / "target"
+    target.write_bytes(b"new\x00data")
+    target.chmod(0o751)
+    os.utime(target, ns=(1_600_000_000_000_000_000, 1_600_000_000_123_456_789))
+    original = target.stat()
+    source = tmp_path / "source"
+    source.symlink_to(target)
+    destination = tmp_path / "destination"
+    runtime.replace_file_cross_device(source, destination)
+    assert set(tmp_path.iterdir()) == {target, destination}
+    assert not destination.is_symlink()
+    assert destination.read_bytes() == target.read_bytes() == b"new\x00data"
+    assert stat.S_IMODE(destination.stat().st_mode) == stat.S_IMODE(original.st_mode)
+    assert destination.stat().st_mtime_ns == original.st_mtime_ns
+
+
+@pytest.mark.parametrize("when", ["fsync", "after_publish"])
+@pytest.mark.parametrize("replacement", ["file", "symlink", "target"])
+def test_replace_file_preserves_replaced_source(tmp_path, monkeypatch, when, replacement):
+    source = tmp_path / "source"
+    path = tmp_path / "target" if replacement == "target" else source
+    destination = tmp_path / "destination"
+    moved = tmp_path / "moved"
+    path.write_bytes(b"new")
+    if path != source:
+        source.symlink_to(path)
+    destination.write_bytes(b"old")
+    replace = os.replace
+
+    def swap(*args):
+        if when == "after_publish":
+            replace(*args)
+        path.rename(moved)
+        if replacement == "symlink":
+            path.symlink_to(moved)
+        else:
+            path.write_bytes(b"keep")
+
+    monkeypatch.setattr(os, "fsync" if when == "fsync" else "replace", swap)
+    with pytest.raises(OSError, match="replaced"):
+        runtime.replace_file_cross_device(source, destination)
+    if replacement == "symlink":
+        assert source.is_symlink() and source.samefile(moved)
+    else:
+        assert source.read_bytes() == b"keep"
+    assert moved.read_bytes() == b"new"
+    assert destination.read_bytes() == (b"old" if when == "fsync" else b"new")
+    assert set(tmp_path.iterdir()) == {source, path, moved, destination}
+
+
 @pytest.mark.parametrize("write", [resource_cache.atomic_write_text, output_manifest._write_text_atomic])
 def test_atomic_text_write_accepts_long_destination(tmp_path, write):
     destination = tmp_path / ("x" * 249)
     destination.write_text("old")
+    destination.chmod(0o640)
+    mode = destination.stat().st_mode
     write(destination, "café\n")
     assert destination.read_text(encoding="utf-8") == "café\n"
+    if write is output_manifest._write_text_atomic:
+        assert destination.stat().st_mode == mode
     assert set(tmp_path.iterdir()) == {destination}
 
 
+@pytest.mark.parametrize("replacement, interrupt", [
+    (None, True), ("file", False), ("file", True), ("symlink", False), ("directory", True),
+])
 @pytest.mark.parametrize("write", [
     runtime.replace_file_cross_device,
     resource_cache.atomic_write_text,
     output_manifest._write_text_atomic,
 ])
-def test_atomic_write_cleans_up_interrupted_fsync(tmp_path, monkeypatch, write):
+def test_atomic_write_preserves_replacements_and_fsync_errors(tmp_path, monkeypatch, write, replacement, interrupt):
     source = tmp_path / "source.txt"
     destination = tmp_path / "destination.txt"
+    moved = tmp_path / "moved"
     source.write_text("new")
     destination.write_text("old")
     descriptors = []
+    error = KeyboardInterrupt("fsync interrupted")
 
-    def interrupt(fd):
+    def on_fsync(fd):
         descriptors.append(fd)
-        raise KeyboardInterrupt("fsync interrupted")
+        if replacement:
+            stage, = tmp_path.glob(".csubst-*.tmp")
+            assert os.path.samestat(stage.lstat(), os.fstat(fd))
+            stage.rename(moved)
+            if replacement == "symlink":
+                stage.symlink_to(moved)
+            elif replacement == "directory":
+                stage.mkdir()
+            else:
+                stage.write_bytes(b"keep")
+        if interrupt:
+            raise error
 
-    monkeypatch.setattr(os, "fsync", interrupt)
-    with pytest.raises(KeyboardInterrupt, match="fsync interrupted"):
+    monkeypatch.setattr(os, "fsync", on_fsync)
+    with pytest.raises(KeyboardInterrupt if interrupt else OSError) as failure:
         if write is runtime.replace_file_cross_device:
             write(source, destination)
         else:
             write(destination, "new")
+    if interrupt:
+        assert failure.value is error
 
     fd, = descriptors
     with pytest.raises(OSError) as exc:
@@ -272,7 +346,55 @@ def test_atomic_write_cleans_up_interrupted_fsync(tmp_path, monkeypatch, write):
     assert exc.value.errno == errno.EBADF
     assert source.read_text() == "new"
     assert destination.read_text() == "old"
-    assert set(tmp_path.iterdir()) == {source, destination}
+    if not replacement:
+        assert set(tmp_path.iterdir()) == {source, destination}
+        return
+    stage, = tmp_path.glob(".csubst-*.tmp")
+    assert moved.read_bytes() == b"new"
+    if replacement == "symlink":
+        assert stage.is_symlink() and stage.samefile(moved)
+    elif replacement == "directory":
+        assert stage.is_dir()
+    else:
+        assert stage.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("write", [runtime.replace_file_cross_device, output_manifest._write_text_atomic])
+@pytest.mark.parametrize("path_only", [False, True])
+def test_atomic_write_does_not_modify_redirected_stage(tmp_path, monkeypatch, write, path_only):
+    source = tmp_path / "source"
+    destination = tmp_path / "destination"
+    foreign = tmp_path / "foreign"
+    source.write_bytes(b"new")
+    destination.write_bytes(b"old")
+    destination.chmod(0o640)
+    foreign.write_bytes(b"keep")
+    foreign.chmod(0o600)
+    original = foreign.stat()
+    mkstemp = runtime.tempfile.mkstemp
+
+    def redirect(**kwargs):
+        fd, name = mkstemp(**kwargs)
+        stage = Path(name)
+        stage.rename(tmp_path / "moved")
+        stage.symlink_to(foreign)
+        return fd, name
+
+    monkeypatch.setattr(runtime.tempfile, "mkstemp", redirect)
+    if path_only:
+        monkeypatch.setattr(os, "supports_fd", set())
+    with pytest.raises(OSError, match="replaced"):
+        if write is runtime.replace_file_cross_device:
+            write(source, destination)
+        else:
+            write(destination, "new")
+    stage, = tmp_path.glob(".csubst-*.tmp")
+    assert stage.is_symlink() and stage.samefile(foreign)
+    assert foreign.read_bytes() == b"keep"
+    assert foreign.stat().st_mode == original.st_mode
+    assert foreign.stat().st_mtime_ns == original.st_mtime_ns
+    assert source.read_bytes() == b"new"
+    assert destination.read_bytes() == b"old"
 
 
 @pytest.mark.parametrize("error_type", [BrokenPipeError, KeyboardInterrupt])
