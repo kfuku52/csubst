@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 
 import numpy as np
 import pandas as pd
@@ -103,8 +104,9 @@ def _manifest_summary_paths(manifest_path):
 def _collect_benchmark_summary_paths(root_dir, recursive):
     manifest_paths = []
     summaries = []
-    for directory, _, filenames in os.walk(os.path.abspath(root_dir)):
-        for name in filenames:
+    for directory, dirnames, filenames in os.walk(os.path.abspath(root_dir)):
+        dirnames.sort()
+        for name in sorted(filenames):
             path = os.path.join(directory, name)
             if name.endswith("_benchmark_summary.tsv"):
                 summaries.append(path)
@@ -112,13 +114,22 @@ def _collect_benchmark_summary_paths(root_dir, recursive):
                 manifest_paths.extend(_manifest_summary_paths(path))
         if not recursive:
             break
+    # Keep the first manifest spelling for display even when an alias was scanned earlier.
     paths = dict.fromkeys(os.path.abspath(p) for p in manifest_paths + summaries)
     found = []
+    seen_files = set()
     for path in paths:
-        if os.path.isfile(path):
-            found.append(path)
-        else:
+        try:
+            info = os.stat(path)
+        except (OSError, ValueError):
+            info = None
+        if info is None or not stat.S_ISREG(info.st_mode):
             print("Skipping missing benchmark summary: {}".format(path), flush=True)
+            continue
+        identity = (info.st_dev, info.st_ino)
+        if identity not in seen_files:
+            seen_files.add(identity)
+            found.append(path)
     return found
 
 

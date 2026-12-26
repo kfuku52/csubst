@@ -53,6 +53,39 @@ def test_collect_copied_benchmark_prefers_local_summary(tmp_path):
     assert main_benchmark_plot._collect_benchmark_summary_paths(copied.parent, False) == [str(copied)]
 
 
+def test_collect_benchmark_summaries_keeps_manifest_alias_and_distinct_copy(tmp_path):
+    original = _write_benchmark_summary(tmp_path, [{"label": "run"}])
+    (tmp_path / "a_benchmark_summary.tsv").hardlink_to(original)
+    copy = tmp_path / "copy_benchmark_summary.tsv"
+    copy.write_bytes(original.read_bytes())
+    preferred = tmp_path / "nested" / "z_benchmark_summary.tsv"
+    preferred.parent.mkdir()
+    preferred.symlink_to(original)
+    _write_benchmark_manifest(preferred.parent, preferred)
+
+    paths = main_benchmark_plot._collect_benchmark_summary_paths(tmp_path, True)
+    assert paths == [str(preferred), str(copy)]
+
+
+def test_collect_benchmark_summaries_sorts_directories_and_filenames(tmp_path, monkeypatch):
+    first = _write_benchmark_summary(tmp_path, [{"label": "first"}])
+    second = tmp_path / "z_benchmark_summary.tsv"
+    second.touch()
+    third = _write_benchmark_summary(tmp_path / "a", [{"label": "third"}])
+    fourth = _write_benchmark_summary(tmp_path / "b", [{"label": "fourth"}])
+    walk = os.walk
+
+    def reverse_walk(root):
+        for directory, dirs, files in walk(root):
+            dirs.sort(reverse=True)
+            yield directory, dirs, sorted(files, reverse=True)
+
+    monkeypatch.setattr(os, "walk", reverse_walk)
+    collect = main_benchmark_plot._collect_benchmark_summary_paths
+    assert collect(tmp_path, False) == [str(first), str(second)]
+    assert collect(tmp_path, True) == [str(first), str(second), str(third), str(fourth)]
+
+
 @pytest.mark.slow
 def test_main_benchmark_plot_collects_manifest_and_fallback_outputs(tmp_path):
     bench_a = tmp_path / "bench_a"
