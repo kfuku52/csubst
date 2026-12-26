@@ -4,6 +4,7 @@ import scipy.sparse as sp
 
 import os
 import re
+import tempfile
 import time
 from collections import OrderedDict, defaultdict
 
@@ -201,13 +202,6 @@ def _resolve_cb_stat_columns(selected, arity):
     )
 
 
-
-
-def _remove_file_if_exists(path):
-    if os.path.exists(path):
-        os.unlink(path)
-
-
 def _build_branch_id_columns(arity):
     return ["branch_id_" + str(num + 1) for num in range(0, arity)]
 
@@ -217,23 +211,46 @@ def _resolve_reducer_chunks(id_combinations, n_jobs):
     return parallel.get_chunks(id_combinations, n_jobs, chunk_factor=chunk_factor)
 
 
-def _run_parallel_reducer_to_dataframe(write_func, args_iterable, n_jobs, mmap_out, axis, dtype, columns):
-    _remove_file_if_exists(mmap_out)
-    df_mmap = np.memmap(mmap_out, dtype=dtype, shape=axis, mode='w+')
-    backend = parallel.resolve_parallel_backend()
-    try:
-        parallel.run_starmap(
-            func=write_func,
-            args_iterable=args_iterable,
-            n_jobs=n_jobs,
-            backend=backend,
-        )
+def _write_reducer_chunk_to_mmap(writer, ids, sub_tensor, path, original, axis, dtype, mmap_start, writer_kwargs):
+    # Check the reopened handle before mapping it writable, even if the path was swapped.
+    with open(path, 'r+b') as scratch:
+        if not os.path.samestat(original, os.fstat(scratch.fileno())):
+            raise OSError(f"Reducer memory map replaced before worker write: {path}")
+        df_mmap = np.memmap(scratch, dtype=dtype, shape=axis, mode='r+')
+        writer(ids, sub_tensor, mmap=True, df_mmap=df_mmap, mmap_start=mmap_start, **writer_kwargs)
         df_mmap.flush()
-        df = pd.DataFrame(df_mmap, columns=columns)
-    finally:
-        del df_mmap
-        _remove_file_if_exists(mmap_out)
-    return df
+
+
+def _run_parallel_reducer_to_dataframe(task, writer, id_combinations, sub_tensor, n_jobs, axis, columns, **writer_kwargs):
+    id_chunks, mmap_starts = _resolve_reducer_chunks(id_combinations=id_combinations, n_jobs=n_jobs)
+    dtype = _resolve_output_dtype(source_dtype=sub_tensor.dtype, default_dtype=sub_tensor.dtype)
+    directory = runtime.get_run_tempdir() or runtime._configured_tempdir()
+    if directory is not None:
+        os.makedirs(directory, exist_ok=True)
+    pid = os.getpid()
+    with tempfile.NamedTemporaryFile(
+        dir=directory, prefix=f'tmp.csubst.{task}.out.', suffix='.mmap', delete=False,
+    ) as scratch:
+        try:
+            original = os.fstat(scratch.fileno())
+            df_mmap = np.memmap(scratch, dtype=dtype, shape=axis, mode='w+')
+            if not os.path.samestat(original, os.lstat(scratch.name)):
+                raise OSError(f"Reducer memory map replaced during allocation: {scratch.name}")
+            tasks = [
+                (writer, ids, sub_tensor, scratch.name, original, axis, dtype, ms, writer_kwargs)
+                for ids, ms in zip(id_chunks, mmap_starts)
+            ]
+            parallel.run_starmap(
+                func=_write_reducer_chunk_to_mmap,
+                args_iterable=tasks,
+                n_jobs=n_jobs,
+                backend=parallel.resolve_parallel_backend(),
+            )
+            df_mmap.flush()
+            return pd.DataFrame(df_mmap, columns=columns)
+        finally:
+            # Unlink only our file. Pandas may still hold a view of the mapping.
+            runtime._unlink_state_memmap(scratch.name, os.fstat(scratch.fileno()), pid)
 
 
 def _initialize_reducer_output_array(mmap, df_mmap, shape, source_dtype, default_dtype):
@@ -2053,11 +2070,6 @@ def sub_tensor2cb_sparse(
     if not mmap:
         return (df)
 
-def _write_cb_chunk_to_mmap(writer, ids, sub_tensor, mmap_out, axis, dtype, mmap_start, float_type, selected_base_stats):
-    df_mmap = np.memmap(mmap_out, dtype=dtype, shape=axis, mode='r+')
-    writer(ids, sub_tensor, True, df_mmap, mmap_start, float_type, selected_base_stats=selected_base_stats)
-    df_mmap.flush()
-
 
 def _resolve_cb_writer_and_columns(sub_tensor, attr, arity, selected):
     columns = _build_branch_id_columns(arity=arity) + [attr + subs for subs in selected]
@@ -2163,22 +2175,16 @@ def _run_cb_parallel_jobs(writer, id_combinations, sub_tensor, g, arity, selecte
             selected=selected,
             columns=columns,
         )
-    id_chunks, mmap_starts = _resolve_reducer_chunks(id_combinations=id_combinations, n_jobs=n_jobs)
-    mmap_out = runtime.temp_path('tmp.csubst.cb.out.mmap')
-    axis = (id_combinations.shape[0], arity + len(selected))
-    my_dtype = _resolve_output_dtype(source_dtype=sub_tensor.dtype, default_dtype=sub_tensor.dtype)
-    tasks = [
-        (writer, ids, sub_tensor, mmap_out, axis, my_dtype, ms, g['float_type'], selected)
-        for ids, ms in zip(id_chunks, mmap_starts)
-    ]
     return _run_parallel_reducer_to_dataframe(
-        write_func=_write_cb_chunk_to_mmap,
-        args_iterable=tasks,
+        task='cb',
+        writer=writer,
+        id_combinations=id_combinations,
+        sub_tensor=sub_tensor,
         n_jobs=n_jobs,
-        mmap_out=mmap_out,
-        axis=axis,
-        dtype=my_dtype,
+        axis=(id_combinations.shape[0], arity + len(selected)),
         columns=columns,
+        float_type=g['float_type'],
+        selected_base_stats=selected,
     )
 
 
@@ -2372,11 +2378,6 @@ def sub_tensor2cbs_sparse(id_combinations, sub_tensor, mmap=False, df_mmap=None,
     if not mmap:
         return df
 
-def _write_cbs_chunk_to_mmap(writer, ids, sub_tensor, mmap_out, axis, dtype, mmap_start):
-    df_mmap = np.memmap(mmap_out, dtype=dtype, shape=axis, mode='r+')
-    writer(ids, sub_tensor, True, df_mmap, mmap_start)
-    df_mmap.flush()
-
 
 def _resolve_cbs_writer_and_columns(sub_tensor, attr, arity):
     branch_columns = _build_branch_id_columns(arity=arity)
@@ -2431,21 +2432,13 @@ def _run_cbs_parallel_jobs(writer, id_combinations, sub_tensor, g, arity, column
             sub_tensor=sub_tensor,
             columns=columns,
         )
-    id_chunks, mmap_starts = _resolve_reducer_chunks(id_combinations=id_combinations, n_jobs=n_jobs)
-    mmap_out = runtime.temp_path('tmp.csubst.cbs.out.mmap')
-    axis = (id_combinations.shape[0] * sub_tensor.shape[1], arity + 5)
-    my_dtype = _resolve_output_dtype(source_dtype=sub_tensor.dtype, default_dtype=sub_tensor.dtype)
-    tasks = [
-        (writer, ids, sub_tensor, mmap_out, axis, my_dtype, ms)
-        for ids, ms in zip(id_chunks, mmap_starts)
-    ]
     return _run_parallel_reducer_to_dataframe(
-        write_func=_write_cbs_chunk_to_mmap,
-        args_iterable=tasks,
+        task='cbs',
+        writer=writer,
+        id_combinations=id_combinations,
+        sub_tensor=sub_tensor,
         n_jobs=n_jobs,
-        mmap_out=mmap_out,
-        axis=axis,
-        dtype=my_dtype,
+        axis=(num_rows, arity + 5),
         columns=columns,
     )
 

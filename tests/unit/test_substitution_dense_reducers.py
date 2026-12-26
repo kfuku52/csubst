@@ -22,6 +22,93 @@ def _toy_sub_tensor():
     return sub
 
 
+@pytest.fixture
+def run_parallel_reducer(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
+    monkeypatch.setenv("CSUBST_TMPDIR", str(tmp_path / "configured"))
+    monkeypatch.setattr(substitution.parallel, "resolve_parallel_backend", lambda: "threading")
+    for task in ("cb", "cbs"):
+        monkeypatch.setitem(substitution.parallel._ADAPTIVE_JOB_POLICIES, task, (0, 1))
+
+    def run(task="cb"):
+        ids = np.array([[2, 0], [1, 2]], dtype=np.int64)
+        g = {"threads": 2, "float_type": np.float64}
+        if task == "cb":
+            return substitution.get_cb(ids, _toy_sub_tensor(), g=g, attr="OCN")
+        return substitution.get_cbs(ids, _toy_sub_tensor(), g=g, attr="N")
+
+    return run
+
+
+@pytest.mark.parametrize("task", ["cb", "cbs"])
+@pytest.mark.parametrize("dangling", [False, True])
+def test_parallel_reducer_preserves_legacy_path(tmp_path, monkeypatch, run_parallel_reducer, task, dangling):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(run_dir))
+    legacy = run_dir / f"tmp.csubst.{task}.out.mmap"
+    target = tmp_path / "missing"
+    if dangling:
+        legacy.symlink_to(target)
+    else:
+        legacy.write_bytes(b"keep")
+    paths = []
+    starmap = substitution.parallel.run_starmap
+
+    def record_scratch(**kwargs):
+        paths.extend(path for path in run_dir.iterdir() if path != legacy)
+        return starmap(**kwargs)
+
+    monkeypatch.setattr(substitution.parallel, "run_starmap", record_scratch)
+    first = run_parallel_reducer(task)
+    second = run_parallel_reducer(task)
+    if dangling:
+        assert legacy.is_symlink() and legacy.readlink() == target
+        assert not target.exists()
+    else:
+        assert legacy.read_bytes() == b"keep"
+    assert len(paths) == len(set(paths)) == 2
+    assert list(run_dir.iterdir()) == [legacy]
+    assert list(tmp_path.iterdir()) == [run_dir]
+    assert first.equals(second)
+
+
+@pytest.mark.parametrize("module, name, error", [
+    (np, "memmap", KeyboardInterrupt),
+    (substitution.parallel, "resolve_parallel_backend", RuntimeError),
+    (substitution.parallel, "run_starmap", KeyboardInterrupt),
+])
+def test_parallel_reducer_cleans_up_on_error(tmp_path, monkeypatch, run_parallel_reducer, module, name, error):
+    scratch_dir = tmp_path / "configured"
+
+    def fail(*args, **kwargs):
+        assert len(list(scratch_dir.iterdir())) == 1
+        raise error("forced failure")
+
+    monkeypatch.setattr(module, name, fail)
+    with pytest.raises(error, match="forced failure"):
+        run_parallel_reducer()
+    assert not list(scratch_dir.iterdir())
+
+
+def test_parallel_reducer_rejects_replaced_scratch(tmp_path, monkeypatch, run_parallel_reducer):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(tmp_path))
+    starmap = substitution.parallel.run_starmap
+
+    def replace_scratch(**kwargs):
+        path, = tmp_path.iterdir()
+        path.unlink()
+        path.write_bytes(b"replacement")
+        return starmap(**kwargs)
+
+    monkeypatch.setattr(substitution.parallel, "run_starmap", replace_scratch)
+    with pytest.raises(OSError, match="replaced"):
+        run_parallel_reducer()
+    remaining, = tmp_path.iterdir()
+    assert remaining.read_bytes() == b"replacement"
+
+
 def test_sub_tensor2cb_mmap_chunk_writer_matches_non_mmap(tmp_path):
     sub = _toy_sub_tensor()
     ids = np.array([[2, 0], [1, 2]], dtype=np.int64)
