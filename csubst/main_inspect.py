@@ -1,12 +1,14 @@
 import math
 import os
 import time
+from itertools import islice
 
 import numpy as np
 import pandas as pd
 
 from csubst import ete
 from csubst import combination
+from csubst import foreground
 from csubst import genetic_code
 from csubst import output_manifest
 from csubst import parser_iqtree
@@ -330,14 +332,7 @@ def _should_use_fast_state_plot_bypass(g):
 
 
 def _prepare_fast_inspect_context(g):
-    return parser_misc.prepare_input_context(
-        g,
-        include_foreground=True,
-        include_marginal=True,
-        resolve_state_subset=True,
-        prepare_state=False,
-        state_metadata_only=True,
-    )
+    return parser_misc.prepare_input_context(g, state_metadata_only=True)
 
 
 def _ensure_tree_alignment_for_fast_inspect(g):
@@ -418,6 +413,13 @@ def _get_branch_id_matrix_dtype(num_state):
     return np.int32
 
 
+def _iter_mapped_state_rows(state_path, internal_name_to_branch_id):
+    for row in parser_iqtree._iter_state_rows(state_path):
+        if internal_name_to_branch_id.get(row[0], -1) < 0:
+            raise _FastStatePlotBypassUnavailable("State file contained node names that were absent from the annotated tree.")
+        yield row
+
+
 def _stream_internal_states_for_fast_inspect(g, selected_site_indices, aa_config):
     num_node = int(g["num_node"])
     num_site = int(g["num_input_site"])
@@ -430,7 +432,7 @@ def _stream_internal_states_for_fast_inspect(g, selected_site_indices, aa_config
         dtype=g["float_type"],
     )
     internal_name_to_branch_id = dict()
-    mapped_internal_branch_ids = list()
+    required_node_names = set()
     for node in g["tree"].traverse():
         if ete.is_leaf(node):
             continue
@@ -442,64 +444,42 @@ def _stream_internal_states_for_fast_inspect(g, selected_site_indices, aa_config
             txt = 'Duplicate internal node name "{}" remained after tree preparation.'
             raise _FastStatePlotBypassUnavailable(txt.format(node_name))
         internal_name_to_branch_id[node_name] = branch_id
-        mapped_internal_branch_ids.append(branch_id)
-    if len(mapped_internal_branch_ids) == 0:
+        if not ete.is_root(node) and node_name.strip():
+            required_node_names.add(node_name)
+    if not internal_name_to_branch_id:
         raise _FastStatePlotBypassUnavailable("tree has no internal nodes.")
-    mapped_internal_branch_ids = np.array(sorted(set(mapped_internal_branch_ids)), dtype=np.int64)
-    seen = np.zeros(shape=(num_node, num_site), dtype=bool)
+    missing_node_names = set(internal_name_to_branch_id)
     selected_local_by_site = np.full(shape=(num_site,), fill_value=-1, dtype=np.int64)
     selected_local_by_site[selected_site_indices] = np.arange(selected_site_indices.shape[0], dtype=np.int64)
-    state_columns = g.get("state_probability_columns", None)
-    if state_columns is None:
-        state_columns = ["p_" + str(state_name) for state_name in g["input_state"]]
-    reader = pd.read_csv(
-        g["iqtree_state"],
-        sep="\t",
-        index_col=False,
-        header=0,
-        comment="#",
-        usecols=["Node", "Site"] + list(state_columns),
-        chunksize=_FAST_STATE_PLOT_CHUNK_ROWS,
+    rows = parser_iqtree._iter_validated_internal_state_rows(
+        rows=_iter_mapped_state_rows(parser_iqtree._get_state_file_path(g), internal_name_to_branch_id),
+        num_state=num_state,
+        expected_num_site=num_site,
+        required_node_names=required_node_names,
+        dtype=g["float_type"],
     )
     float_tol = float(g.get("float_tol", 0))
-    for chunk in reader:
-        site_values = pd.to_numeric(chunk.loc[:, "Site"], errors="coerce").to_numpy(dtype=float, copy=False)
-        if not np.isfinite(site_values).all():
-            raise _FastStatePlotBypassUnavailable("Non-numeric Site value(s) were found in .state file.")
-        rounded_site_values = np.round(site_values)
-        if not np.isclose(site_values, rounded_site_values, rtol=0.0, atol=1e-12).all():
-            raise _FastStatePlotBypassUnavailable("Non-integer Site value(s) were found in .state file.")
-        row_site_indices = rounded_site_values.astype(np.int64) - 1
-        if ((row_site_indices < 0) | (row_site_indices >= num_site)).any():
-            raise _FastStatePlotBypassUnavailable("State file contained out-of-range Site labels.")
-        node_names = chunk.loc[:, "Node"].astype(str).to_numpy(dtype=object, copy=False)
-        branch_ids = np.array(
-            [internal_name_to_branch_id.get(str(node_name), -1) for node_name in node_names.tolist()],
-            dtype=np.int64,
-        )
-        if (branch_ids < 0).any():
-            raise _FastStatePlotBypassUnavailable("State file contained node names that were absent from the annotated tree.")
-        if seen[branch_ids, row_site_indices].any():
-            raise _FastStatePlotBypassUnavailable("Duplicate Node/Site row(s) were found in .state file.")
-        seen[branch_ids, row_site_indices] = True
-        row_probs = chunk.loc[:, state_columns].to_numpy(dtype=g["float_type"], copy=False)
-        row_probs = np.nan_to_num(row_probs, copy=False)
-        if bool(g.get("ml_anc", False)):
-            ml_probs = np.zeros_like(row_probs)
-            row_argmax = row_probs.argmax(axis=1)
-            row_nonmissing = (row_probs.max(axis=1) >= float_tol)
-            if row_nonmissing.any():
-                ml_probs[row_nonmissing, row_argmax[row_nonmissing]] = 1
-            row_probs = ml_probs
+    while chunk := list(islice(rows, _FAST_STATE_PLOT_CHUNK_ROWS)):
+        node_names, site_indices, probabilities = zip(*chunk)
+        missing_node_names.difference_update(node_names)
+        branch_ids = np.array([internal_name_to_branch_id[name] for name in node_names], dtype=np.int64)
+        row_site_indices = np.asarray(site_indices, dtype=np.int64)
+        row_probs = np.asarray(probabilities)
         row_max = row_probs.max(axis=1)
         row_argmax = row_probs.argmax(axis=1)
-        nonmissing_rows = (row_max >= float_tol)
+        # A cleared unknown row stays missing even when float_tol is zero.
+        nonmissing_rows = (row_max > 0) & (row_max >= float_tol)
+        if bool(g.get("ml_anc", False)):
+            ml_probs = np.zeros_like(row_probs)
+            if nonmissing_rows.any():
+                ml_probs[nonmissing_rows, row_argmax[nonmissing_rows]] = 1
+            row_probs = ml_probs
         if nonmissing_rows.any():
             codon_symbol_index[branch_ids[nonmissing_rows], row_site_indices[nonmissing_rows]] = row_argmax[nonmissing_rows]
         row_group_probs = row_probs.dot(aa_config["group_matrix"])
         row_group_max = row_group_probs.max(axis=1)
         row_group_argmax = row_group_probs.argmax(axis=1)
-        nonmissing_group_rows = (row_group_max >= float_tol)
+        nonmissing_group_rows = (row_group_max > 0) & (row_group_max >= float_tol)
         if nonmissing_group_rows.any():
             aa_symbol_index[branch_ids[nonmissing_group_rows], row_site_indices[nonmissing_group_rows]] = (
                 row_group_argmax[nonmissing_group_rows]
@@ -508,9 +488,9 @@ def _stream_internal_states_for_fast_inspect(g, selected_site_indices, aa_config
         is_selected_row = (row_selected_local >= 0)
         if is_selected_row.any():
             state_cdn_subset[branch_ids[is_selected_row], row_selected_local[is_selected_row], :] = row_probs[is_selected_row, :]
-    is_missing_internal_site = (~seen[mapped_internal_branch_ids, :].all(axis=1))
-    if is_missing_internal_site.any():
-        missing_branch_ids = mapped_internal_branch_ids[is_missing_internal_site][:10].tolist()
+    # The standard loader can represent an absent root without a .state row.
+    if missing_node_names:
+        missing_branch_ids = sorted(internal_name_to_branch_id[name] for name in missing_node_names)[:10]
         missing_txt = ",".join([str(int(v)) for v in missing_branch_ids])
         raise _FastStatePlotBypassUnavailable(
             "State file did not contain a complete site set for all internal nodes: {}".format(missing_txt)
@@ -641,7 +621,6 @@ def _plot_fast_unfiltered_state_trees(g, selected_site_indices, state_cdn_subset
 def _run_fast_unfiltered_outputs(g):
     print('Fast inspect state-plot bypass enabled: streaming selected-site outputs without full state tensors.', flush=True)
     g = _prepare_fast_inspect_context(g)
-    g = _record_inspect_foreground_branch_files(g)
     g = _configure_3di_smoke_mode(g)
     g = _ensure_tree_alignment_for_fast_inspect(g)
     selected_site_indices = _get_selected_plot_site_indices(g)
@@ -666,6 +645,13 @@ def _run_fast_unfiltered_outputs(g):
         aa_symbol_index=aa_symbol_index,
         state_cdn_subset=state_cdn_subset,
     )
+    # Foreground and marginal annotation can write branch files. Defer both
+    # until the entire state stream and the alignment have been validated.
+    if "foreground" in g:
+        g = foreground.get_foreground_branch(g)
+        g = foreground.get_marginal_branch(g)
+    g = parser_misc.resolve_state_loading(g)
+    g = _record_inspect_foreground_branch_files(g)
     _write_fast_unfiltered_alignments(
         g=g,
         codon_symbol_index=codon_symbol_index,

@@ -1101,17 +1101,15 @@ def _get_internal_site_nonzero_masks_by_leaves(tree, state_tensor, selected_inte
 
 
 
-def _state_probability_batches(state_path, target_names, num_state, dtype, batch_size=256):
+def _state_probability_batches(rows, num_state, dtype, batch_size=256):
     """Batch reductions while retaining row-order validation and parse errors."""
-    rows = iter(_iter_state_rows(state_path))
+    rows = iter(rows)
     exhausted = False
     while not exhausted:
         batch, pending_error = [], None
         try:
             while len(batch) < batch_size:
-                row = next(rows)
-                if row[0] in target_names:
-                    batch.append(row)
+                batch.append(next(rows))
         except StopIteration:
             exhausted = True
         except Exception as error:
@@ -1142,26 +1140,19 @@ def _state_probability_batches(state_path, target_names, num_state, dtype, batch
             raise pending_error
 
 
-def _load_internal_state_rows_one_pass(
-    state_tensor,
-    state_path,
-    state_columns,
+def _iter_validated_internal_state_rows(
+    rows,
+    num_state,
     expected_num_site,
-    internal_id_by_name,
-    target_node_names,
     required_node_names,
     dtype,
 ):
-    """Validate and load selected internal-state rows in one file pass."""
-    target_node_names = set(target_node_names or [])
+    """Yield (node, zero-based site, probabilities) and check coverage on exhaustion."""
     required_node_names = set(required_node_names or [])
     expected_num_site = int(expected_num_site)
-    num_state = len(state_columns)
     sites_by_node = OrderedDict()
-    loaded_names = set()
-    for row, values, invalid, probability_sum in _state_probability_batches(
-            state_path, target_node_names, num_state, dtype):
-        node_name, site_text, state_text, probabilities, line_number = row
+    for row, values, invalid, probability_sum in _state_probability_batches(rows, num_state, dtype):
+        node_name, site_text, state_text, _, line_number = row
         site_label = _parse_state_site_label(site_text)
         if site_label < 1 or site_label > expected_num_site:
             raise ValueError(
@@ -1201,8 +1192,7 @@ def _load_internal_state_rows_one_pass(
                         line_number, probability_sum
                     )
                 )
-        state_tensor[int(internal_id_by_name[node_name]), site_label - 1, :] = values
-        loaded_names.add(node_name)
+        yield node_name, site_label - 1, values
 
     # The range and uniqueness checks above make full coverage sufficient.
     invalid_nodes = [(name, seen.count(1)) for name, seen in sites_by_node.items() if 0 in seen]
@@ -1223,6 +1213,26 @@ def _load_internal_state_rows_one_pass(
         raise ValueError(
             'Internal node(s) were missing from .state file: {}'.format(missing_txt)
         )
+
+
+def _load_internal_state_rows_one_pass(
+    state_tensor,
+    state_path,
+    state_columns,
+    expected_num_site,
+    internal_id_by_name,
+    target_node_names,
+    required_node_names,
+    dtype,
+):
+    """Validate and load selected internal-state rows in one file pass."""
+    target_node_names = set(target_node_names or [])
+    rows = (row for row in _iter_state_rows(state_path) if row[0] in target_node_names)
+    loaded_names = set()
+    for node_name, site_index, values in _iter_validated_internal_state_rows(
+            rows, len(state_columns), expected_num_site, required_node_names, dtype):
+        state_tensor[int(internal_id_by_name[node_name]), site_index, :] = values
+        loaded_names.add(node_name)
     return loaded_names
 
 

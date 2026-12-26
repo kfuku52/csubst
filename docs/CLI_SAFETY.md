@@ -142,6 +142,13 @@ exits with status 2 and leaves earlier logs and reports intact. Use a different
 `--outdir` or `--output_prefix` if the plot manifest would replace a benchmark
 manifest. A rerun can replace its own plot manifest.
 
+When `inspect` streams selected-site plots with `--substitution_posterior marginal`,
+it validates IQ-TREE `.state` rows at every site before writing branch tables,
+alignments, or plots. Node names such as `001` and `NA` are literal. Each loaded
+node must have one row per site with the expected number of probabilities.
+For known states, probabilities must be finite, nonnegative and sum to 1 within 0.001.
+States `?` and `???` are treated as missing and their probabilities are cleared.
+
 `inspect` leaves legacy plot directories and older state PDFs in place.
 When a tree/site category table is disabled, `sites` leaves an existing table
 untouched and omits it from the current output manifest.
