@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import zlib
 from collections import OrderedDict
 from contextlib import closing
 from itertools import zip_longest
@@ -689,9 +690,108 @@ def read_state_header(g):
     print('')
     return g
 
+
+_RATE_UNQUOTED = re.compile(r'[^\t#\r\n]*')
+_RATE_QUOTED = re.compile(r'[^"]*(?:""[^"]*)*')
+
+
+def _rate_records(handle):
+    """Keep raw TSV fields, including quoted tabs, newlines and # characters."""
+    row = []
+    quoted = []
+    for number, line in enumerate(handle, 1):
+        if '\x00' in line:
+            raise ValueError(f'NUL byte on line {number}.')
+        if not quoted and '"' not in line:
+            text = line.partition('#')[0].rstrip('\r\n')
+            if text.strip(' '):
+                yield number, text.split('\t')
+            continue
+        if not quoted and line.lstrip(' ').startswith('#'):
+            continue
+        pos = 0
+        while True:
+            start = pos
+            if quoted or line.startswith('"', pos):
+                part = _RATE_QUOTED.match(line, pos if quoted else pos + 1)
+                if part.end() == len(line):  # The quoted field continues on the next line.
+                    quoted.append(line[pos:])
+                    break
+                pos = part.end() + 1
+                while pos < len(line) and line[pos] == ' ':
+                    pos += 1
+                if pos < len(line) and line[pos] not in '\t#\r\n':
+                    raise ValueError(f'Unexpected text after closing quote on line {number}.')
+                quoted.append(line[start:pos])
+                row.append(''.join(quoted))
+                quoted.clear()
+            else:
+                pos = _RATE_UNQUOTED.match(line, pos).end()
+                row.append(line[start:pos])
+            if pos == len(line) or line[pos] != '\t':
+                yield number, row
+                row = []
+                break
+            pos += 1
+    if quoted:
+        raise ValueError(f'Unterminated quoted field at line {number}.')
+
+
+class _RateTableReader:
+    """Check the full row width but pass only the original site and rate fields to pandas."""
+
+    def __init__(self, handle):
+        self.records = _rate_records(handle)
+        _, header = next(self.records, (0, []))
+        if not header:
+            raise ValueError('Missing site-rate header.')
+        self.width = len(header)
+        self.columns = {}
+        self.positions = []
+        for index, field in enumerate(header):
+            name = field.strip()
+            if field.startswith('"'):
+                name = name[1:-1].replace('""', '"').strip()
+            key = name.lower()
+            if key not in ('site', 'rate', 'c_rate'):
+                continue
+            if key in self.columns:
+                raise ValueError(f'Duplicate {name} column in site-rate header.')
+            self.columns[key] = name
+            self.positions.append(index)
+        if 'site' not in self.columns:
+            raise ValueError('Unable to find Site column in header.')
+        if 'rate' not in self.columns and 'c_rate' not in self.columns:
+            raise ValueError('Unable to find site-rate column ("C_Rate" or "Rate") in header.')
+        self.pending = '\t'.join(self.columns.values()) + '\n'
+
+    def read(self, size=-1):
+        lines = [self.pending]
+        length = len(self.pending)
+        while size < 0 or length < size:
+            record = next(self.records, None)
+            if record is None:
+                break
+            number, row = record
+            if len(row) != self.width:
+                raise ValueError(f'Line {number}: expected {self.width} fields, found {len(row)}.')
+            line = '\t'.join(row[i] for i in self.positions) + '\n'
+            lines.append(line)
+            length += len(line)
+        text = ''.join(lines)
+        self.pending = text[size:] if size >= 0 else ''
+        return text[:size] if size >= 0 else text
+
+
 def read_rate(g):
-    rate_table = pd.read_csv(g['path_iqtree_rate'], sep='\t', header=0, comment='#')
-    rate_table.columns = [str(col).strip() for col in rate_table.columns]
+    path = g['path_iqtree_rate']
+    try:
+        with pd.io.common.get_handle(path, 'r', encoding='utf-8-sig', compression='infer') as source:
+            reader = _RateTableReader(source.handle)
+            column_by_lower = reader.columns
+            rate_table = pd.read_csv(reader, sep='\t', header=0)
+    except (ValueError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
+        raise ValueError(f'Invalid IQ-TREE rate file {path}: {exc}') from exc
     if rate_table.shape[0] == 0:
         model = g.get('substitution_model', '')
         asrv_mode = g.get('asrv', 'each')
@@ -703,9 +803,6 @@ def read_rate(g):
         g['iqtree_rate_column'] = None
         g['iqtree_categorized_rate_values'] = np.ones(g['num_input_site'])
         return np.ones(g['num_input_site'])
-    column_by_lower = {str(col).lower(): str(col) for col in rate_table.columns}
-    if 'site' not in column_by_lower:
-        raise ValueError('Unable to find Site column in {}.'.format(g['path_iqtree_rate']))
     site_col = column_by_lower['site']
     site_values = pd.to_numeric(rate_table.loc[:, site_col], errors='coerce').to_numpy(dtype=float)
     rounded_sites = np.round(site_values)
@@ -714,7 +811,6 @@ def read_rate(g):
         or (not np.isclose(site_values, rounded_sites, rtol=0.0, atol=1e-12).all())
     ):
         raise ValueError('Invalid Site value(s) were found in {}.'.format(g['path_iqtree_rate']))
-    site_values = rounded_sites.astype(np.int64)
     expected_sites = int(g['num_input_site'])
     if site_values.shape[0] != expected_sites:
         raise ValueError(
@@ -722,25 +818,20 @@ def read_rate(g):
                 g['path_iqtree_rate'], site_values.shape[0], expected_sites
             )
         )
-    if not np.array_equal(np.sort(site_values), np.arange(1, expected_sites + 1)):
+    # Check the rounded labels directly. A finite label can still overflow int64.
+    order = np.argsort(rounded_sites, kind='stable')
+    if not np.array_equal(rounded_sites[order], np.arange(1, expected_sites + 1)):
         raise ValueError(
             'Site values in {} should contain each integer from 1 through {} exactly once.'.format(
                 g['path_iqtree_rate'], expected_sites
             )
         )
-    rate_table = rate_table.assign(_csubst_site=site_values).sort_values(
-        '_csubst_site', kind='stable'
-    )
     if 'rate' in column_by_lower:
         rate_col = column_by_lower['rate']
-    elif 'c_rate' in column_by_lower:
+    else:
         rate_col = column_by_lower['c_rate']
         txt = 'Using categorized "C_Rate" because posterior-mean "Rate" was not found in the IQ-TREE rate file.'
         print(txt, flush=True)
-    else:
-        available_cols = ','.join([str(c) for c in rate_table.columns.tolist()])
-        txt = 'Unable to find site-rate column ("C_Rate" or "Rate") in {}. Columns: {}'
-        raise ValueError(txt.format(g['path_iqtree_rate'], available_cols))
     rate_sites = pd.to_numeric(rate_table.loc[:, rate_col], errors='coerce').to_numpy(dtype=float)
     if (not np.isfinite(rate_sites).all()) or np.any(rate_sites < 0):
         txt = 'Non-finite or negative site-rate value(s) were found in {} column of {}.'
@@ -758,11 +849,11 @@ def read_rate(g):
             or np.any(categorized < 0)
         ):
             raise ValueError('Invalid categorized site-rate values were found in {}.'.format(g['path_iqtree_rate']))
-        g['iqtree_categorized_rate_values'] = categorized
+        g['iqtree_categorized_rate_values'] = categorized[order]
     else:
         g['iqtree_categorized_rate_values'] = None
     g['iqtree_rate_column'] = rate_col
-    return rate_sites
+    return rate_sites[order]
 
 def _read_mg_frequencies(g, report):
     """Rebuild counted F1X4/F3X4 from the fitted alignment, excluding unknown codons.

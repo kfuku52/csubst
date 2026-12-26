@@ -247,6 +247,15 @@ Missing IQ-TREE files trigger a new fit. Reuse of inferred files requires a comp
 provenance manifest and model. Supplying all five `--iqtree_*` files
 explicitly uses their reported model without requiring a provenance manifest.
 
+IQ-TREE `.rate` files need a tab-separated header with one `Site` column and
+`Rate`, `C_Rate`, or both. CSUBST ignores case and surrounding spaces when
+matching these names and rejects duplicates, NUL bytes, and rows with fewer
+or more fields than the header. Extra columns are allowed. Rows can appear
+in any order and must cover each alignment site exactly once. Errors identify
+the file and cause. CSUBST uses `Rate` when present and falls back to `C_Rate`.
+A valid header alone still gives unit rates unless the fitted model and
+urn options require site-rate rows.
+
 `search` (including `analyze`) and `benchmark` request `ECMK07_GY0K+F+R4`
 by default. To reuse a compatible inferred fit from an earlier version or
 from `dataset` made with `ECMK07+F+R4`, select that model explicitly. To reuse

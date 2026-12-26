@@ -97,6 +97,34 @@ def test_inspect_rejects_corrupt_gzip_before_iqtree(tmp_path, cache, damage):
     assert {p: p.read_bytes() for p in fits.glob('*')} == before
 
 
+def test_inspect_rejects_shifted_iqtree_rate_rows(tmp_path):
+    from csubst import genetic_code
+
+    (tmp_path / 'alignment.fa').write_text('>A\nATGAAA\n>B\nGCTAAC\n>C\nGCTAAA\n')
+    (tmp_path / 'tree.nwk').write_text('((A:1,B:1):1,C:1);')
+    codons = [codon for aa, codon in genetic_code.get_codon_table(1) if aa != '*']
+    fit = {
+        'treefile': '(A:1,B:1,C:2)Node1;',
+        'state': 'Node\tSite\tState\t' + '\t'.join('p_' + codon for codon in codons) + '\n',
+        'iqtree': 'IQ-TREE version 3.0.1\nModel of substitution: GY+FQ\n',
+        'log': 'IQ-TREE version 3.0.1\n',
+        'rate': 'Site\tRate\tCat\tC_Rate\n1\t1\t3\t0.5\t9\n2\t2\t4\t1.3\t8\n',
+    }
+    args = ['inspect', '--alignment_file', 'alignment.fa', '--rooted_tree_file', 'tree.nwk',
+            '--iqtree_exe', './missing-iqtree']
+    for suffix, content in fit.items():
+        path = tmp_path / ('fit.' + suffix)
+        path.write_text(content)
+        args.extend(['--iqtree_' + suffix, path.name])
+    result = run_csubst(args, tmp_path)
+
+    assert result.returncode == 2, result.stderr
+    assert 'fit.rate' in result.stderr and 'expected 4 fields' in result.stderr
+    assert 'Traceback' not in result.stderr
+    assert 'Starting IQ-TREE' not in result.stdout
+    assert {p.suffix[1:]: p.read_text() for p in tmp_path.glob('fit.*')} == fit
+
+
 def test_doctor_protects_literal_whitespace_alignment_alias(tmp_path):
     source = tmp_path / '   '
     source.write_bytes(b'original input\n')

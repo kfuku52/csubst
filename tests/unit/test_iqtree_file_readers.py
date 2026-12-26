@@ -1,3 +1,5 @@
+import bz2
+import gzip
 
 import numpy as np
 import pytest
@@ -196,6 +198,75 @@ def test_read_rate_prefers_posterior_mean_rate_and_retains_categorized_rate(tmp_
     assert g['iqtree_rate_column'] == 'Rate'
 
 
+@pytest.mark.parametrize('suffix,compress', [('.gz', gzip.compress), ('.bz2', bz2.compress)])
+def test_read_rate_preserves_quoted_fields_comments_and_column_spelling(tmp_path, suffix, compress):
+    rate_file = tmp_path / ('fit.rate' + suffix)
+    data = (
+        '\ufeff# IQ-TREE\t"notes\n\n'
+        '" C_rATe "\t"note\t#1"\t sITe \t" rATE "\tRate.1\n'
+        '"1.25"\t"two ""words""\n#still a field"\t2e0\t"1.5"\t9\n'
+        '# ignored\n   \n'
+        '0.25\t\t1.0000000000005\t5e-1\t8 # ignored\ttoo\n'
+    )
+    rate_file.write_bytes(compress(data.encode('utf-8')))
+    g = dict(path_iqtree_rate=rate_file, num_input_site=2)
+    np.testing.assert_array_equal(parser_iqtree.read_rate(g), [0.5, 1.5])
+    np.testing.assert_array_equal(g['iqtree_categorized_rate_values'], [0.25, 1.25])
+    assert g['iqtree_rate_column'] == 'rATE'
+
+
+@pytest.mark.parametrize('data,cause', [
+    ('Site\tRate\tCat\tC_Rate\n1\t1\t3\t0.5\t9\n2\t2\t4\t1.3\t8\n', 'expected 4 fields'),
+    ('Site\tRate\n1\t1\n2\t2\t3\n', 'expected 2 fields'),
+    ('Site\tRate\tCat\n1\t1\t3\n2\t2\n', 'expected 3 fields'),
+    ('Site\tRate\n1\t1\n2\t"1.5"9\n', 'quote'),
+    ('Site\tRate\n1\t1\n2\t"1.5\n', 'quote'),
+    ('Site\tRate\x00junk\n1\t1\n2\t2\n', 'NUL'),
+    ('Site\tRate\n1\t1\n2\x00.5\t2\n', 'NUL'),
+    ('Site\tRate\n1\t1\x009\n2\t2\n', 'NUL'),
+    ('Site\tRate\tC_Rate\n1\t1\t"0.5\x009"\n2\t2\t1.5\n', 'NUL'),
+    ('# no header\n\n', 'header'),
+    ('1\t0.5\n', 'Site'),
+    ('Site\tCat\n', 'Rate'),
+    ('Site\tRate\n1.000000000002\t1\n2\t2\n', 'Invalid Site'),
+    ('Site\tRate\n1\t1_0\n2\t2\n', 'site-rate value'),
+    ('Site\tRate\tC_Rate\n1\t1\tinf\n2\t2\t0.5\n', 'categorized'),
+])
+def test_read_rate_rejects_malformed_table_before_setting_rates(tmp_path, data, cause):
+    rate_file = tmp_path / 'bad.rate'
+    rate_file.write_text(data)
+    g = dict(path_iqtree_rate=str(rate_file), num_input_site=2)
+    with pytest.raises(ValueError, match=cause) as error:
+        parser_iqtree.read_rate(g)
+    assert str(rate_file) in str(error.value)
+    assert 'iqtree_rate_column' not in g
+    assert 'iqtree_categorized_rate_values' not in g
+
+
+@pytest.mark.parametrize('column', ['Site', 'Rate', 'C_Rate'])
+@pytest.mark.parametrize('variant', ['exact', 'padded', 'mixed_case', 'header_only'])
+def test_read_rate_rejects_duplicate_columns_before_pandas_renames_them(tmp_path, column, variant):
+    rate_file = tmp_path / 'duplicate.rate.gz'
+    duplicate = {'padded': f'" {column} "', 'mixed_case': column.swapcase()}.get(variant, column)
+    data = f'Site\tRate\tC_Rate\t{duplicate}\n'
+    if variant != 'header_only':
+        data += '1\t0.5\t0.25\t1\n'
+    rate_file.write_bytes(gzip.compress(data.encode()))
+    with pytest.raises(ValueError, match=rf'(?i)duplicate.*{column}') as error:
+        parser_iqtree.read_rate(dict(path_iqtree_rate=str(rate_file), num_input_site=1))
+    assert str(rate_file) in str(error.value)
+
+
+@pytest.mark.parametrize('site', ['9223372036854775807', '1e300', '-1e300'])
+@pytest.mark.filterwarnings('error::RuntimeWarning')
+def test_read_rate_rejects_huge_site_without_cast_warning(tmp_path, site):
+    rate_file = tmp_path / 'huge.rate'
+    rate_file.write_text(f'Site\tRate\n{site}\t1\n')
+    with pytest.raises(ValueError, match='Site') as error:
+        parser_iqtree.read_rate(dict(path_iqtree_rate=str(rate_file), num_input_site=1))
+    assert str(rate_file) in str(error.value)
+
+
 def test_read_rate_accepts_whitespace_padded_column_name(tmp_path):
     rate_file = tmp_path / "toy.rate"
     rate_file.write_text(
@@ -250,6 +321,16 @@ def test_read_rate_requires_rows_for_file_weighted_urn_with_freerate(tmp_path, m
     with pytest.raises(ValueError, match=r'requires site-rate rows for fitted model GY\+FQ\+R3'):
         parser_iqtree.read_rate(dict(g, substitution_model='GY+FQ+R3'))
     np.testing.assert_array_equal(parser_iqtree.read_rate(dict(g, substitution_model='GY+FQ')), [1., 1.])
+
+
+def test_read_rate_accepts_header_alone_for_posterior_draws(tmp_path):
+    rate_file = tmp_path / 'fit.rate'
+    rate_file.write_text('# comment\n\n" Site "\t" Rate "\tCat\tc_RATE\n\n# no rows\n')
+    g = dict(path_iqtree_rate=str(rate_file), num_input_site=2, asrv='file', expectation_method='urn',
+             substitution_model='GY+FQ+G4', asrv_posterior_draws=5)
+    np.testing.assert_array_equal(parser_iqtree.read_rate(g), [1., 1.])
+    np.testing.assert_array_equal(g['iqtree_categorized_rate_values'], [1., 1.])
+    assert g['iqtree_rate_column'] is None
 
 
 def test_read_rate_rejects_site_count_mismatch(tmp_path):
