@@ -13,6 +13,14 @@ the matching checkpoint and `<state-path>.csubst-manifest.json` from log and
 output collisions. A new IQ-TREE fit can replace its own provenance manifest
 only if the destination does not alias another protected input or the CLI log.
 
+Before launching a direct IQ-TREE fit, CSUBST checks the `--prefix` destinations
+(`.iqtree`, `.log`, `.rate`, `.state`, `.treefile`, and `.ckp.gz`). A fit can reuse
+its own regular files. CSUBST rejects collisions with other protected inputs
+or the CLI log, symbolic links, files with multiple hard links, and nonregular
+files. Checkpoint cleanup applies only to `<prefix>.ckp.gz` and leaves
+`<alignment>.ckp.gz` untouched. Joint and bridge observations, parametric
+bootstrap, and models that require full precision retain the prefix checkpoint.
+
 Doctor checks all report destinations before opening its log. Dataset checks
 its generated files and provenance manifest before opening its log, including
 with `--force yes` and on parse errors. Search reserves

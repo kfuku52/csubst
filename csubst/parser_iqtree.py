@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -514,10 +515,31 @@ def _set_fit_paths(g, prefix):
     g.update({'path_iqtree_' + ext: prefix + '.' + ext for ext in _FIT_EXTENSIONS})
 
 
+def _fit_input_labels(prefix):
+    labels = {prefix + '.' + ext: 'input --iqtree_' + ext for ext in _FIT_EXTENSIONS}
+    labels[prefix + '.ckp.gz'] = 'input IQ-TREE checkpoint'
+    return labels
+
+
 def _validate_fit_manifest_destination(prefix):
     label, manifest = output_safety.iqtree_manifest_input(prefix + '.state')
     output_safety.validate_destination(manifest, mutable_input_label=label)
     return Path(manifest)
+
+
+def _validate_direct_fit_destinations(prefix):
+    _validate_fit_manifest_destination(prefix)
+    for path, label in _fit_input_labels(prefix).items():
+        output_safety.validate_destination(path, mutable_input_label=label)
+        # IQ-TREE writes in place, so a link could redirect or share the write.
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f'IQ-TREE output is not a regular file: {path}')
+        if info.st_nlink > 1:
+            raise ValueError(f'Refusing to overwrite hard-linked IQ-TREE output: {path}')
 
 
 def _run_guarded_hybrid(g, command, prefix, previous_check):
@@ -554,13 +576,11 @@ def _run_guarded_hybrid(g, command, prefix, previous_check):
                 ), flush=True)
             # Validate every file before publishing any of them. A failed
             # fitting attempt leaves the existing bundle and its manifest intact.
-            required = {os.path.basename(prefix) + '.' + ext for ext in (*_FIT_EXTENSIONS, 'ckp.gz')}
+            mutable = _fit_input_labels(os.path.basename(prefix))
             staged = {path.name: path for path in folder.iterdir() if path.is_file()}
-            if not required.issubset(staged):
+            if not set(mutable).issubset(staged):
                 raise ValueError('IQ-TREE did not produce a complete model fit.')
             destinations = {name: Path(prefix).with_name(name) for name in staged}
-            mutable = {os.path.basename(prefix) + '.' + ext: 'input --iqtree_' + ext for ext in _FIT_EXTENSIONS}
-            mutable[os.path.basename(prefix) + '.ckp.gz'] = 'input IQ-TREE checkpoint'
             for name, path in destinations.items():
                 output_safety.validate_destination(path, mutable_input_label=mutable.get(name))
                 if path.exists() and not path.is_file():
@@ -609,18 +629,14 @@ def run_iqtree_ancestral(g, force_notree_run=False, previous_omega_check=None):
         if iqtree_fit.checks_hybrid_omega(g):
             _run_guarded_hybrid(g, command, iqtree_prefix, previous_omega_check)
             return None
-        # Ordinary fits write directly to the shared prefix. Check before
-        # IQ-TREE can replace states still described by the old manifest.
-        _validate_fit_manifest_destination(iqtree_prefix)
+        _validate_direct_fit_destinations(iqtree_prefix)
         _run_iqtree(command)
         _set_fit_paths(g, iqtree_prefix)
         _write_iqtree_manifest(g)
-        ckp_paths = [g['alignment_file']+'.ckp.gz', iqtree_prefix+'.ckp.gz']
-        for ckp_path in ckp_paths:
-            if (os.path.exists(ckp_path) and g.get('scan_pvalue_calibration') != 'parametric_bootstrap'
-                    and g.get('scan_observation', 'marginal') == 'marginal'
-                    and not keep_model_precision):
-                os.remove(ckp_path)
+        if (g.get('scan_pvalue_calibration') != 'parametric_bootstrap'
+                and g.get('scan_observation', 'marginal') == 'marginal'
+                and not keep_model_precision):
+            Path(iqtree_prefix + '.ckp.gz').unlink(missing_ok=True)
     finally:
         if os.path.exists(file_tree):
             os.remove(file_tree)

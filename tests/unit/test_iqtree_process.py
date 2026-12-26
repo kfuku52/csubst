@@ -1,7 +1,10 @@
+from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
+from csubst import output_safety
 from csubst import parser_iqtree
 from csubst import tree
 from csubst import ete
@@ -73,7 +76,7 @@ def test_run_iqtree_ancestral_rejects_inconsistent_tree_without_force(tmp_path, 
 @pytest.mark.parametrize('calibration', ['none', 'parametric_bootstrap'])
 @pytest.mark.parametrize('observation', ['marginal', 'joint', 'bridge'])
 def test_scan_fit_passes_seed_and_retains_checkpoint_for_precise_models(tmp_path, monkeypatch, calibration, observation):
-    from pathlib import Path
+    monkeypatch.chdir(tmp_path)
     alignment = tmp_path/'input.fa'
     alignment.write_text('>A\nAAA\n>B\nAAC\n')
     g = dict(rooted_tree=ete.PhyloNode('(A:.1,B:.2)R;', format=1), alignment_file=str(alignment),
@@ -94,12 +97,108 @@ def test_scan_fit_passes_seed_and_retains_checkpoint_for_precise_models(tmp_path
     assert created[0].exists()  # GY sidecars are shared by every estimator and command.
 
 
+@pytest.fixture
+def direct_fit(tmp_path, monkeypatch):
+    from csubst import cli, cli_io, runtime
+
+    monkeypatch.chdir(tmp_path)
+    alignment = tmp_path / 'input.fa'
+    alignment.write_text('>A\nAAA\n>B\nAAC\n')
+    prefix = runtime.infer_iqtree_output_prefix(alignment, create_dir=True)
+    argv = ['scan', '--alignment_file', str(alignment), '--iqtree_model', 'ECMK07+F+R4']
+    parser = cli._build_parser()
+    args = parser.parse_args(argv)
+    g = dict(vars(args), rooted_tree=ete.PhyloNode('(A:.1,B:.2)R;', format=1), scan_observation='marginal')
+    run = Mock(return_value=0)
+    monkeypatch.setattr(runtime, 'run_subprocess_tee', run)
+    return g, prefix, list(cli_io.input_paths(parser, args, argv)), run
+
+
+@pytest.mark.parametrize('observation,calibration,retain', [
+    ('marginal', 'none', False),
+    ('marginal', 'parametric_bootstrap', True),
+    ('joint', 'none', True),
+    ('bridge', 'none', True),
+])
+def test_direct_fit_reuses_own_outputs_and_only_cleans_prefix_checkpoint(
+        direct_fit, observation, calibration, retain):
+    g, prefix, protected, run = direct_fit
+    g.update(scan_observation=observation, scan_pvalue_calibration=calibration)
+    input_checkpoint = Path(g['alignment_file'] + '.ckp.gz')
+    input_checkpoint.write_bytes(b'unrelated')
+    outputs = [Path(prefix + '.' + ext) for ext in parser_iqtree._FIT_EXTENSIONS]
+    checkpoint = Path(prefix + '.ckp.gz')
+    for path in (*outputs, checkpoint):
+        path.write_bytes(b'previous')
+
+    def fake_fit(command):
+        assert command[command.index('--prefix') + 1] == prefix
+        for path in (*outputs, checkpoint):
+            path.write_bytes(b'new fit')
+        return 0
+
+    run.side_effect = fake_fit
+    with output_safety.output_context(protected):
+        parser_iqtree.run_iqtree_ancestral(g)
+    assert input_checkpoint.read_bytes() == b'unrelated'
+    assert all(path.read_bytes() == b'new fit' for path in outputs)
+    assert checkpoint.exists() == retain
+    if retain:
+        assert checkpoint.read_bytes() == b'new fit'
+
+
+@pytest.mark.parametrize('ext', [*parser_iqtree._FIT_EXTENSIONS, 'ckp.gz'])
+def test_direct_fit_rejects_cli_log_before_launch(direct_fit, ext):
+    g, prefix, protected, run = direct_fit
+    log = Path(prefix + '.' + ext)
+    log.write_text('previous log')
+    with output_safety.output_context([*protected, ('log --log_file', str(log))]):
+        with pytest.raises(ValueError, match='Output must not overwrite log --log_file'):
+            parser_iqtree.run_iqtree_ancestral(g)
+    run.assert_not_called()
+    assert log.read_text() == 'previous log'
+
+
+def test_direct_fit_rejects_checkpoint_linked_to_foreground_before_launch(direct_fit, tmp_path):
+    g, prefix, protected, run = direct_fit
+    foreground = tmp_path / 'foreground.txt'
+    foreground.write_text('protected')
+    checkpoint = Path(prefix + '.ckp.gz')
+    checkpoint.hardlink_to(foreground)
+    with output_safety.output_context([*protected, ('input --foreground', str(foreground))]):
+        with pytest.raises(ValueError, match='Output must not overwrite input --foreground'):
+            parser_iqtree.run_iqtree_ancestral(g)
+    run.assert_not_called()
+    assert checkpoint.samefile(foreground)
+    assert foreground.read_text() == 'protected'
+
+
+@pytest.mark.parametrize('ext', ['state', 'ckp.gz'])
+@pytest.mark.parametrize('kind', ['directory', 'symlink', 'dangling', 'hardlink'])
+def test_direct_fit_rejects_unsafe_output_before_launch(direct_fit, tmp_path, ext, kind):
+    g, prefix, protected, run = direct_fit
+    output = Path(prefix + '.' + ext)
+    other = tmp_path / 'other'
+    if kind == 'directory':
+        output.mkdir()
+    elif kind == 'hardlink':
+        other.write_text('unrelated')
+        output.hardlink_to(other)
+    else:
+        if kind == 'symlink':
+            other.write_text('unrelated')
+        output.symlink_to(other)
+    with output_safety.output_context(protected):
+        with pytest.raises(ValueError, match='not a regular file|hard-linked'):
+            parser_iqtree.run_iqtree_ancestral(g)
+    run.assert_not_called()
+    assert not (tmp_path / 'tmp.csubst.nwk').exists()
+
+
 @pytest.mark.parametrize('model', ['GY+F', 'ECMK07_GY0K+F+R4'])
 @pytest.mark.parametrize('collision', [None, 'foreground', 'log', 'other_manifest'])
 def test_fit_can_only_replace_its_own_manifest(tmp_path, monkeypatch, model, collision):
-    from pathlib import Path
-
-    from csubst import cli, cli_io, iqtree_fit, output_safety, resource_cache, runtime
+    from csubst import cli, cli_io, iqtree_fit, resource_cache, runtime
 
     monkeypatch.chdir(tmp_path)
     alignment = tmp_path / 'input.fa'
@@ -153,8 +252,6 @@ def test_fit_can_only_replace_its_own_manifest(tmp_path, monkeypatch, model, col
 
 @pytest.mark.parametrize('retry_gain', [None, 0., 10.])
 def test_guarded_fit_publishes_only_a_verified_improvement(tmp_path, monkeypatch, retry_gain):
-    from pathlib import Path
-
     from csubst import iqtree_fit
 
     extensions = (*parser_iqtree._FIT_EXTENSIONS, 'ckp.gz')
