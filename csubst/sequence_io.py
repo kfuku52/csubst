@@ -1,9 +1,14 @@
 import gzip
-from collections.abc import Generator
+import os
+import shutil
+import tempfile
+from collections.abc import Generator, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import IO, Any, Iterable, Mapping
+
+from csubst import output_safety
 
 
 @dataclass(frozen=True)
@@ -31,10 +36,7 @@ def _open_text_source(source: Any) -> Any:
     return open(path, mode='rt', encoding='utf-8')
 
 
-def _open_text_destination(destination: Any) -> Any:
-    if hasattr(destination, 'write'):
-        return nullcontext(destination)
-    path = str(destination)
+def _open_text_destination(path: str) -> IO[str]:
     if path.lower().endswith('.gz'):
         return gzip.open(path, mode='wt', encoding='utf-8', newline='\n')
     return open(path, mode='w', encoding='utf-8', newline='\n')
@@ -109,33 +111,57 @@ def read_fasta_with_aliases(source: Any) -> dict[str, str]:
     return sequences
 
 
+def _write_fasta_stream(
+    records: Iterable[FastaRecord], handle: IO[str], line_width: int
+) -> int:
+    count = 0
+    for record in records:
+        description = str(record.description).strip()
+        if (description == '') or ('\n' in description) or ('\r' in description):
+            raise ValueError('FASTA descriptions should be non-empty single lines.')
+        sequence = str(record.sequence)
+        handle.write('>{}\n'.format(description))
+        if sequence == '':
+            handle.write('\n')
+        else:
+            for start in range(0, len(sequence), line_width):
+                handle.write(sequence[start:start + line_width] + '\n')
+        count += 1
+    return count
+
+
 def write_fasta_records(
     records: Iterable[FastaRecord], destination: Any, line_width: int = 60
 ) -> int:
-    """Write FASTA records using deterministic Unix newlines and wrapping."""
+    """Stage FASTA output for paths and write directly to caller-owned streams."""
 
     line_width = int(line_width)
     if line_width <= 0:
         raise ValueError('FASTA line_width should be > 0.')
-    count = 0
-    with _open_text_destination(destination) as handle:
-        for record in records:
-            description = str(record.description).strip()
-            if (description == '') or ('\n' in description) or ('\r' in description):
-                raise ValueError('FASTA descriptions should be non-empty single lines.')
-            sequence = str(record.sequence)
-            handle.write('>{}\n'.format(description))
-            if sequence == '':
-                handle.write('\n')
-            else:
-                for start in range(0, len(sequence), line_width):
-                    handle.write(sequence[start:start + line_width] + '\n')
-            count += 1
+    if hasattr(destination, 'write'):
+        return _write_fasta_stream(records, destination, line_width)
+
+    path = str(destination)
+    if path and not os.path.isabs(path):
+        # Iteration can change cwd. Leave symlinks, '..' and trailing separators to open().
+        path = os.path.join(os.getcwd(), path)
+    output_safety.validate_destination(path)
+    # Finish reading even a same-path iterator before opening the file in place.
+    with tempfile.TemporaryFile(mode='w+t', encoding='utf-8', newline='\n') as staged:
+        count = _write_fasta_stream(records, staged, line_width)
+        staged.seek(0)
+        # Iteration can change which file the path points to.
+        output_safety.validate_destination(path)
+        with _open_text_destination(path) as handle:
+            shutil.copyfileobj(staged, handle, length=64 * 1024)
     return count
 
 
 def write_fasta_dict(
     sequences: Mapping[str, str], destination: Any, line_width: int = 60
 ) -> int:
-    records = (FastaRecord(str(name), str(seq)) for name, seq in sequences.items())
-    return write_fasta_records(records, destination, line_width=line_width)
+    def records() -> Iterator[FastaRecord]:
+        for name, seq in sequences.items():
+            yield FastaRecord(str(name), str(seq))
+
+    return write_fasta_records(records(), destination, line_width=line_width)

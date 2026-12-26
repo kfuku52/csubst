@@ -91,6 +91,26 @@ concatenating sequences. Exported alignments retain existing node names; unnamed
 nodes use `csubst_branch_<branch_id>` with a numeric suffix on collision. Both
 alignment exporters use the same rule and continue to exclude root records.
 
+For plain and gzip paths, `sequence_io.write_fasta_records` and
+`sequence_io.write_fasta_dict` check the destination against inputs and logs
+protected by the active `output_safety.output_context`. They check before
+reading records and again just before opening the destination to catch
+symbolic or hard links created during iteration. Both writers interpret
+relative paths from the working directory at call time, even if the iterator
+changes directories.
+
+The writers stage UTF-8 text in a buffered temporary file. Allow temporary
+space for the full uncompressed output, even for gzip destinations.
+If iteration, validation or encoding fails during staging, or staging is
+interrupted, the writer leaves existing file bytes intact and creates no
+destination file. This allows `iter_fasta_records(path)` to feed a rewrite
+of the same unprotected path.
+
+The final copy writes in place to preserve existing permissions and links.
+It is not atomic. Once the destination opens, a failure can leave an empty
+or partial file. Caller-owned text streams receive records directly, remain
+open and may contain partial output after an error.
+
 `benchmark --benchmark_keep_going yes` (the default) continues with remaining
 configurations after a failed run. `no` stops at the first failure. In both
 cases, the summary, per-run results, and failure logs are written before the
