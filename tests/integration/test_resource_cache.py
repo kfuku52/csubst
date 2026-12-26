@@ -6,6 +6,7 @@ import socket
 import threading
 import time
 from contextlib import ExitStack
+from pathlib import Path
 
 import pytest
 
@@ -423,6 +424,166 @@ def test_failed_population_leaves_no_partial_resource_and_can_retry(tmp_path):
         timeout_seconds=1,
     )
     assert (resource_dir / "payload.txt").read_text(encoding="utf-8") == "complete"
+
+
+@pytest.fixture
+def incomplete_resource(tmp_path):
+    resource = tmp_path / "demo"
+    resource.mkdir()
+    (resource / "old.txt").write_text("keep")
+
+    def populate(stage):
+        (Path(stage) / "new.txt").write_text("ready")
+
+    def refresh():
+        return resource_cache.ensure_directory_resource(
+            "demo", resource, populate, ["new.txt"], cache_dir=tmp_path, timeout_seconds=1,
+        )
+
+    return resource, refresh
+
+
+@pytest.mark.parametrize("step, error", [
+    ("publish", OSError), ("publish", KeyboardInterrupt), ("backup", KeyboardInterrupt),
+])
+def test_failed_refresh_restores_previous_tree_and_allows_retry(incomplete_resource, monkeypatch, step, error):
+    resource, refresh = incomplete_resource
+    original = resource.stat()
+    staging = resource.parent / ".csubst-staging"
+    replace = os.replace
+    failure = error("refresh interrupted")
+
+    def fail_once(src, dst):
+        if Path(src if step == "backup" else dst) != resource:
+            return replace(src, dst)
+        monkeypatch.setattr(os, "replace", replace)
+        if step == "backup":
+            replace(src, dst)  # The rename took effect before the interrupt.
+        else:
+            assert resource_cache.is_directory_resource_ready(src, "demo", verify_hashes=True)
+        raise failure
+
+    monkeypatch.setattr(os, "replace", fail_once)
+    with pytest.raises(error) as exc:
+        refresh()
+    assert exc.value is failure
+    assert os.path.samestat(original, resource.stat())
+    assert (resource / "old.txt").read_text() == "keep"
+    assert not list(staging.iterdir())
+
+    assert refresh() == str(resource)
+    assert not (resource / "old.txt").exists()
+    assert resource_cache.is_directory_resource_ready(resource, "demo", verify_hashes=True)
+    assert not list(staging.iterdir())
+
+
+@pytest.mark.parametrize("conflict", ["successor", "restore-error", "published"])
+def test_blocked_refresh_rollback_keeps_backup_and_successors(incomplete_resource, monkeypatch, conflict):
+    resource, refresh = incomplete_resource
+    original = resource.stat()
+    replace = os.replace
+    failure = KeyboardInterrupt("publish interrupted")
+
+    def interrupt(src, dst):
+        if Path(dst) != resource:
+            return replace(src, dst)
+        if (Path(src) / "old.txt").exists():
+            if conflict == "restore-error":
+                raise OSError("restore failed")
+            return replace(src, dst)
+        if conflict == "successor":
+            resource.mkdir()  # Even an empty successor must block rollback.
+        elif conflict == "published":
+            replace(src, dst)
+            Path(src).mkdir()
+            (Path(src) / "successor.txt").write_text("keep")
+        raise failure
+
+    monkeypatch.setattr(os, "replace", interrupt)
+    with pytest.raises(KeyboardInterrupt) as exc:
+        refresh()
+    assert exc.value is failure
+    staging = resource.parent / ".csubst-staging"
+    (saved,) = staging.rglob("old.txt")
+    assert os.path.samestat(original, saved.parent.stat())
+    assert saved.read_text() == "keep"
+    assert not list(staging.rglob("new.txt"))
+    if conflict == "successor":
+        assert not list(resource.iterdir())
+    elif conflict == "published":
+        assert (resource / "new.txt").read_text() == "ready"
+        (successor,) = staging.rglob("successor.txt")
+        assert successor.read_text() == "keep"
+    else:
+        assert not resource.exists()
+
+
+def test_replaced_stage_is_neither_modified_nor_removed(tmp_path):
+    def populate(stage):
+        stage = Path(stage)
+        stage.rename(tmp_path / "moved")
+        stage.mkdir()
+        (stage / "payload.txt").write_text("other")
+        (stage / resource_cache.RESOURCE_MANIFEST_NAME).write_text("keep")
+
+    with pytest.raises(OSError, match="replaced"):
+        resource_cache.ensure_directory_resource(
+            "demo", tmp_path / "demo", populate, ["payload.txt"], cache_dir=tmp_path,
+        )
+    assert not (tmp_path / "demo").exists()
+    (manifest,) = tmp_path.rglob(resource_cache.RESOURCE_MANIFEST_NAME)
+    assert manifest.read_text() == "keep"
+
+
+@pytest.mark.parametrize("redirect", ["before", "during"])
+def test_refresh_rejects_redirected_staging_parent(tmp_path, redirect):
+    resource = tmp_path / "cache" / "demo"
+    resource.mkdir(parents=True)
+    (resource / "old.txt").write_text("keep")
+    staging = resource.parent / ".csubst-staging"
+    outside = tmp_path / "outside"
+    if redirect == "before":
+        outside.mkdir()
+        staging.symlink_to(outside, target_is_directory=True)
+
+    def populate(stage):
+        assert redirect == "during", "populate must not run outside the cache"
+        (Path(stage) / "new.txt").write_text("ready")
+        # The stage itself still has the same inode through the new link.
+        staging.rename(outside)
+        staging.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(OSError, match=r"\.csubst-staging"):
+        resource_cache.ensure_directory_resource(
+            "demo", resource, populate, ["new.txt"], cache_dir=resource.parent,
+        )
+    assert (resource / "old.txt").read_text() == "keep"
+    assert staging.is_symlink()
+    if redirect == "before":
+        assert not list(outside.iterdir())
+    else:
+        (stage,) = outside.iterdir()
+        assert list(stage.iterdir()) == [stage / "new.txt"]
+        assert (stage / "new.txt").read_text() == "ready"
+
+
+def test_refresh_accepts_symlinked_cache_root(tmp_path):
+    cache = tmp_path / "cache"
+    (tmp_path / "real").mkdir()
+    cache.symlink_to(tmp_path / "real", target_is_directory=True)
+    resource = cache / "demo"
+    resource.mkdir()
+    (resource / "old.txt").write_text("old")
+
+    def populate(stage):
+        (Path(stage) / "new.txt").write_text("ready")
+
+    assert resource_cache.ensure_directory_resource(
+        "demo", resource, populate, ["new.txt"], cache_dir=cache,
+    ) == str(resource)
+    assert resource_cache.is_directory_resource_ready(resource, "demo", verify_hashes=True)
+    assert not (resource / "old.txt").exists()
+    assert not list((cache / ".csubst-staging").iterdir())
 
 
 def test_ensure_vesm35m_downloads_only_required_pinned_files(tmp_path, monkeypatch):

@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 
 from csubst import output_safety, runtime
 
@@ -486,6 +486,67 @@ def is_directory_resource_ready(
     return True
 
 
+@contextmanager
+def _pinned_directory(path):
+    original = os.lstat(path)
+    if not stat.S_ISDIR(original.st_mode):
+        raise NotADirectoryError("Resource path exists but is not a directory: {}".format(path))
+    fd = None
+    try:
+        # Keep the inode from being reused if the directory is removed and recreated.
+        if hasattr(os, "O_DIRECTORY"):
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+            if not os.path.samestat(original, os.fstat(fd)):
+                raise OSError(f"Resource directory replaced: {path}")
+        yield original, fd
+    finally:
+        if fd is not None:
+            with suppress(OSError):
+                os.close(fd)
+
+
+def _remove_owned_directory(path, original, fd, staging_stat):
+    with suppress(OSError):
+        runtime._check_file_identity(os.path.dirname(path), staging_stat)
+        runtime._check_file_identity(path, original)
+        if fd is not None and runtime._RMTREE_SUPPORTS_DIR_FD:
+            shutil.rmtree(".", dir_fd=fd, ignore_errors=True)
+            runtime._rmdir_if_unchanged(path, original)
+        else:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def _move_directory(src, dst, original):
+    runtime._check_file_identity(src, original)
+    # Under the resource lock, reject even an empty directory that replace could overwrite.
+    try:
+        os.lstat(dst)
+    except FileNotFoundError:
+        pass
+    else:
+        raise FileExistsError(f"Resource destination occupied: {dst}")
+    os.replace(src, dst)
+
+
+@contextmanager
+def _backup_resource(resource_dir, backup, original, fd, staging_stat):
+    stage_parent = os.path.dirname(backup)
+    runtime._check_file_identity(stage_parent, staging_stat)
+    try:
+        _move_directory(resource_dir, backup, original)
+        yield
+    except BaseException as error:
+        # Either rename may have taken effect before an interrupt was raised.
+        try:
+            runtime._check_file_identity(stage_parent, staging_stat)
+            if os.path.lexists(backup):
+                _move_directory(backup, resource_dir, original)
+        except BaseException as rollback_error:
+            raise error from rollback_error
+        raise
+    _remove_owned_directory(backup, original, fd, staging_stat)
+
+
 def ensure_directory_resource(
     resource_id,
     resource_dir,
@@ -543,11 +604,17 @@ def ensure_directory_resource(
             return resource_dir
         parent = os.path.dirname(resource_dir)
         os.makedirs(parent, exist_ok=True)
-        stage_parent = os.path.join(os.path.dirname(resource_dir), ".csubst-staging")
+        stage_parent = os.path.join(parent, ".csubst-staging")
         os.makedirs(stage_parent, exist_ok=True)
-        stage_dir = tempfile.mkdtemp(prefix="{}-".format(_sanitize_resource_name(resource_id)), dir=stage_parent)
-        try:
+        prefix = _sanitize_resource_name(resource_id)
+        with ExitStack() as stack:
+            # A redirected parent can still expose the original stage inode.
+            staging_stat, _ = stack.enter_context(_pinned_directory(stage_parent))
+            stage_dir = tempfile.mkdtemp(prefix=f"{prefix}-", dir=stage_parent)
+            staged, fd = stack.enter_context(_pinned_directory(stage_dir))
+            stack.callback(_remove_owned_directory, stage_dir, staged, fd, staging_stat)
             populate(stage_dir)
+            runtime._check_file_identity(stage_parent, staging_stat)
             file_records = validate_required_files(
                 root_dir=stage_dir,
                 required_files=required_files,
@@ -561,16 +628,15 @@ def ensure_directory_resource(
                 "files": file_records,
                 "metadata": {} if manifest_metadata is None else dict(manifest_metadata),
             }
+            runtime._check_file_identity(stage_parent, staging_stat)
+            runtime._check_file_identity(stage_dir, staged)
             atomic_write_json(os.path.join(stage_dir, RESOURCE_MANIFEST_NAME), manifest)
             if os.path.lexists(resource_dir):
-                if os.path.islink(resource_dir) or (not os.path.isdir(resource_dir)):
-                    raise NotADirectoryError("Resource path exists but is not a directory: {}".format(resource_dir))
+                previous, previous_fd = stack.enter_context(_pinned_directory(resource_dir))
                 if is_ready():
                     return resource_dir
-                shutil.rmtree(resource_dir)
-            os.replace(stage_dir, resource_dir)
-            stage_dir = None
-        finally:
-            if stage_dir is not None:
-                shutil.rmtree(stage_dir, ignore_errors=True)
+                backup = os.path.join(stage_parent, f"{prefix[:80]}-{uuid.uuid4().hex}.previous")
+                stack.enter_context(_backup_resource(resource_dir, backup, previous, previous_fd, staging_stat))
+            runtime._check_file_identity(stage_parent, staging_stat)
+            _move_directory(stage_dir, resource_dir, staged)
     return resource_dir
