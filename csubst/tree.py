@@ -4,6 +4,7 @@ import copy
 import itertools
 import os
 import re
+import stat
 import sys
 import tempfile
 import time
@@ -2543,10 +2544,35 @@ def rescale_branch_length(g, OS_tensor, ON_tensor, denominator='L'):
     ))
     return g
 
+def read_rooted_newick(path):
+    """Read --rooted_tree_file, leaving root and label checks to the caller."""
+    if path is None or path == '':
+        raise ValueError('--rooted_tree_file requires a path to a regular UTF-8 Newick file.')
+
+    def open_nonblocking(filename, flags):
+        # The file could be replaced by a FIFO between stat and open.
+        return os.open(filename, flags | getattr(os, 'O_NONBLOCK', 0))
+
+    try:
+        path = os.fspath(path)
+        original = os.stat(path)
+        if not stat.S_ISREG(original.st_mode):
+            raise ValueError('not a regular file')
+        with open(path, encoding='utf-8', opener=open_nonblocking) as handle:
+            opened = os.fstat(handle.fileno())
+            if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(original, opened):
+                raise ValueError('file changed while opening')
+            text = handle.read()
+    except (OSError, TypeError, ValueError) as exc:
+        raise ValueError(f'Cannot read --rooted_tree_file "{path}": {exc}') from exc
+    try:
+        return ete.parse_newick_text(text, format=1)
+    except ete.NewickError as exc:
+        raise ValueError(f'Invalid Newick in --rooted_tree_file "{path}": {exc}') from exc
+
+
 def read_treefile(g):
-    with open(g['rooted_tree_file']) as f:
-        rooted_newick = f.read()
-    g['rooted_tree'] = ete.PhyloNode(rooted_newick, format=1)
+    g['rooted_tree'] = read_rooted_newick(g.get('rooted_tree_file', ''))
     if len(ete.get_children(g['rooted_tree'])) != 2:
         raise AssertionError('The input tree may be unrooted: {}'.format(g['rooted_tree_file']))
     g['rooted_tree'] = standardize_node_names(g['rooted_tree'])

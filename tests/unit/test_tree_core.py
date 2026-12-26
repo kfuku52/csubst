@@ -220,6 +220,105 @@ def test_clear_duplicate_internal_node_names_preserves_first_name():
     assert duplicate_node.name == ""
 
 
+def test_read_treefile_parses_literal_newick_even_when_it_names_a_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    newick = "((A,B)001,γ)Root;"
+    Path(newick).write_text("(wrong,tree);", encoding="utf-8")
+    source = tmp_path / "input.nwk"
+    source.write_text(newick, encoding="utf-8")
+    link = tmp_path / "linked.nwk"
+    link.symlink_to(source)
+
+    g = tree.read_treefile({"rooted_tree_file": link})
+
+    root = g["rooted_tree"]
+    assert root.name == "Root"
+    assert g["num_node"] == 5
+    assert ete.get_prop(root, "numerical_label") == 4
+    left, right = ete.get_children(root)
+    assert (left.name, right.name) == ("001", "γ")
+    assert ete.get_leaf_names(left) == ["A", "B"]
+    assert ete.get_leaf_names(ete.PhyloNode(newick, format=1)) == ["wrong", "tree"]
+
+
+def test_read_treefile_preserves_names_and_lengths(tmp_path):
+    path = tmp_path / "tree.nwk"
+    path.write_text("\n  ('A/1':0.25,B:2)Root:0;\n", encoding="utf-8")
+    root = tree.read_treefile({"rooted_tree_file": str(path)})["rooted_tree"]
+    assert [(node.name, node.dist) for node in ete.get_children(root)] == [("A", 0.25), ("B", 2)]
+
+
+@pytest.mark.parametrize("contents, cause", [
+    (b"elsewhere.nwk", "Newick"),
+    (b"", "empty"),
+    (b" \t\n", "empty"),
+    (b"(A:1,B:\xff);", "UTF-8"),
+    (b"(A:1,B:2;", "Newick"),
+    (b"(A:oops,B:2);", "Newick"),
+])
+def test_read_treefile_reports_invalid_contents(tmp_path, monkeypatch, contents, cause):
+    monkeypatch.chdir(tmp_path)
+    Path("elsewhere.nwk").write_text("(wrong,tree);", encoding="utf-8")
+    path = tmp_path / "input.nwk"
+    path.write_bytes(contents)
+
+    with pytest.raises(ValueError) as error:
+        tree.read_treefile({"rooted_tree_file": str(path)})
+
+    message = str(error.value)
+    assert "--rooted_tree_file" in message and str(path) in message
+    assert cause.lower() in message.lower()
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", "fifo"])
+def test_read_treefile_rejects_bad_paths_before_open(tmp_path, monkeypatch, kind):
+    path = tmp_path / "input.nwk"
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "fifo":
+        os.mkfifo(path)
+
+    def unexpected_open(*args, **kwargs):
+        pytest.fail("Opening a non-regular file could block")
+
+    monkeypatch.setattr(tree, "open", unexpected_open, raising=False)
+    with pytest.raises(ValueError) as error:
+        tree.read_treefile({"rooted_tree_file": str(path)})
+
+    message = str(error.value)
+    assert "--rooted_tree_file" in message and str(path) in message
+    if kind == "missing":
+        assert isinstance(error.value.__cause__, FileNotFoundError)
+    else:
+        assert "regular file" in message
+
+
+def test_read_treefile_reports_open_failure(tmp_path, monkeypatch):
+    path = tmp_path / "tree.nwk"
+    path.touch()
+
+    def deny_open(*args, **kwargs):
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(tree, "open", deny_open, raising=False)
+    with pytest.raises(ValueError, match="--rooted_tree_file.*access denied") as error:
+        tree.read_treefile({"rooted_tree_file": path})
+    assert str(path) in str(error.value)
+    assert isinstance(error.value.__cause__, PermissionError)
+
+
+def test_read_treefile_propagates_backend_failure(tmp_path, monkeypatch):
+    path = tmp_path / "tree.nwk"
+    path.write_text("(A,B);", encoding="utf-8")
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("parser unavailable")
+
+    monkeypatch.setattr(ete, "parse_newick_text", unavailable)
+    with pytest.raises(RuntimeError, match="parser unavailable"):
+        tree.read_treefile({"rooted_tree_file": path})
+
+
 def test_read_treefile_rejects_unrooted_tree(tmp_path):
     tree_file = tmp_path / "unrooted.nwk"
     tree_file.write_text("(A:1,B:1,C:1);", encoding="utf-8")

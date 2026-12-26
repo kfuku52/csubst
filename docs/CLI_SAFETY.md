@@ -259,6 +259,12 @@ from the working directory, independently of `--outdir`. The default IQ-TREE
 directory is `csubst_iqtree`; changing the analysis output directory does not
 move the fitted inputs.
 
+`--rooted_tree_file` accepts a regular UTF-8 file or a symlink to one. CSUBST
+parses the contents directly as Newick, even if the text matches a filename.
+Search exits with status 2 for missing, non-regular, unreadable, empty, or
+malformed input. `doctor` records path failures under `tree_path`, read and
+parse failures under `tree_parse`, and root checks under `tree_rooted`.
+
 CSUBST reads sequence names and regular expressions as text in the second
 column of `--fg_format 1` and the first column of `--fg_format 2`. Names such
 as `001`, `NA`, `null`, `1e3`, and `True` keep their spelling. Empty names

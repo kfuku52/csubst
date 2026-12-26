@@ -85,6 +85,54 @@ def test_main_doctor_writes_summary_outputs_for_valid_inputs(tmp_path):
     assert (manifest_df["output_kind"] == "output_manifest").any()
 
 
+@pytest.mark.parametrize("contents, cause", [
+    (b"elsewhere.nwk", "Newick"),
+    (b"(s1,s2;", "Newick"),
+    (b"\n ", "empty"),
+    (b"(s1,\xff);", "UTF-8"),
+])
+def test_doctor_reports_invalid_rooted_tree(tmp_path, monkeypatch, contents, cause):
+    monkeypatch.chdir(tmp_path)
+    _write_doctor_inputs(tmp_path)
+    g = _base_doctor_config(tmp_path)
+    Path("elsewhere.nwk").write_text("(s1,s2);", encoding="utf-8")
+    Path(g["rooted_tree_file"]).write_bytes(contents)
+
+    with pytest.raises(ValueError, match="Doctor checks found issues.*tree_parse"):
+        main_doctor.main_doctor(g)
+
+    report = tmp_path / "doctor/csubst_doctor_summary"
+    df = pd.read_csv(report.with_suffix(".tsv"), sep="\t", keep_default_na=False)
+    payload = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
+    assert df.to_dict("records") == payload["rows"]
+    checks = df.set_index("check_name")
+    assert checks.loc["tree_path", "status"] == "pass"
+    failure = checks.loc["tree_parse"]
+    assert failure["status"] == "fail" and failure["severity"] == "error"
+    assert failure["path"] == g["rooted_tree_file"]
+    assert "--rooted_tree_file" in failure["message"]
+    assert cause.lower() in failure["message"].lower()
+    assert "tree_rooted" not in checks.index and "tree_alignment_taxa" not in checks.index
+    assert checks.loc["foreground_tree_mapping", "status"] == "skip"
+
+
+def test_doctor_reports_unrooted_literal_tree_even_when_it_names_a_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    text = "(s1,s2,s3);"
+    Path(text).write_text("(s1,s2);", encoding="utf-8")
+    path = tmp_path / "input.nwk"
+    path.write_text(text, encoding="utf-8")
+    rows = []
+
+    summary = main_doctor._summarize_tree(rows, path)
+
+    assert summary["leaf_names"] == ["s1", "s2", "s3"]
+    assert [(row["check_name"], row["status"]) for row in rows] == [
+        ("tree_path", "pass"), ("tree_rooted", "fail"),
+        ("tree_leaf_names", "pass"), ("tree_nodes", "pass"),
+    ]
+
+
 @pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
 def test_doctor_preserves_reports_on_partial_json(tmp_path, monkeypatch, error):
     _write_doctor_inputs(tmp_path)

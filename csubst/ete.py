@@ -17,6 +17,7 @@ _backend = None
 
 try:
     from ete4.core.tree import Tree as _ete4_tree  # type: ignore[import-not-found]
+    from ete4.parser import newick as _newick
     _ete_mod = types.SimpleNamespace(Tree=_ete4_tree)
     _backend = "ete4"
 except Exception as exc:  # pragma: no cover - backend-specific
@@ -26,6 +27,7 @@ except Exception as exc:  # pragma: no cover - backend-specific
 if _backend is None:
     try:
         import ete3 as _ete_mod  # type: ignore[import-not-found]
+        from ete3.parser import newick as _newick
         _backend = "ete3"
     except Exception as exc:  # pragma: no cover - backend-specific
         _ete3_import_error = exc
@@ -35,6 +37,8 @@ if _backend is None:  # pragma: no cover - backend-specific
         "Failed to import both ete4 and ete3. "
         f"ete4 error={_ete4_import_error!r}, ete3 error={_ete3_import_error!r}"
     )
+
+NewickError = _newick.NewickError
 
 
 def backend_name():
@@ -51,6 +55,22 @@ def PhyloNode(source, format=1):
                 source = handle.read()
         return _ete_mod.Tree(source, parser=format)
     return _ete_mod.PhyloNode(source, format=format)
+
+
+def parse_newick_text(text, format=1):
+    """Parse Newick text without probing the filesystem for a matching path."""
+    text = text.strip()
+    if not text:
+        raise NewickError("empty Newick input")
+    if _backend == "ete4":
+        return _newick.loads(text, parser=format)
+    # ETE3's read_newick always checks for a filename. Use its string
+    # parser directly, retaining the terminator check from read_newick.
+    if not text.endswith(";"):
+        raise NewickError("expected a final ';'")
+    return _newick._read_newick_from_string(
+        text, _ete_mod.PhyloNode(), _newick.compile_matchers(format), format, False
+    )
 
 
 def is_root(node):

@@ -145,9 +145,7 @@ def _summarize_tree(rows, path):
     if not _check_file_presence(rows, "tree_path", path, required=True, kind="tree file"):
         return None
     try:
-        with open(path, encoding="utf-8") as handle:
-            rooted_newick = handle.read()
-        tree_obj = ete.PhyloNode(rooted_newick, format=1)
+        tree_obj = tree.read_rooted_newick(path)
         tree_obj = tree.standardize_node_names(tree_obj)
         tree_obj = tree.add_numerical_node_labels(tree_obj)
     except Exception as exc:
