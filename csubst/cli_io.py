@@ -2,7 +2,6 @@
 
 import argparse
 import os
-import re
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -10,6 +9,7 @@ from csubst import benchmark_inputs, local_search_config, output_safety, runtime
 
 
 _REPORT_COMMANDS = ('doctor', 'benchmark', 'benchmark-plot')
+_SEARCH_COMMANDS = ('search', 'analyze')
 
 
 def _path_actions(parser: argparse.ArgumentParser) -> Iterator[argparse.Action]:
@@ -33,17 +33,18 @@ def _raw_options(argv):
         yield option, value
 
 
-def _recover_report_options(command, args, argv):
+def _recover_output_options(command, args, argv):
     # A failed subparser may leave only the subcommand on the parent namespace.
     # Recover the scan root and output choices even after the offending option.
     args.outdir = command.get_default('outdir')
+    args.output_prefix = command.get_default('output_prefix')
     options = command._option_string_actions
     for option, value in _raw_options(argv):
         matches = [action for name, action in options.items() if name.startswith(option)]
         if len(matches) != 1:
             continue
         action = matches[0]
-        if action.dest in ('outdir', 'log_file', 'output_manifest', 'benchmark_dir',
+        if action.dest in ('outdir', 'output_prefix', 'log_file', 'output_manifest', 'benchmark_dir',
                            'benchmark_plot_recursive', 'benchmark_plot_format'):
             try:
                 setattr(args, action.dest, action.type(value))
@@ -89,8 +90,8 @@ def input_paths(
             command = action.choices.get(subcommand)
             if command is not None:
                 defaults.update({item.dest: item.default for item in _path_actions(command)})
-                if subcommand in _REPORT_COMMANDS and not hasattr(args, 'output_manifest'):
-                    _recover_report_options(command, args, argv)
+                if subcommand in _REPORT_COMMANDS + _SEARCH_COMMANDS and not hasattr(args, 'output_prefix'):
+                    _recover_output_options(command, args, argv)
     paths: dict[str, set[str]] = {}
     for action in actions:
         value = getattr(args, action.dest, defaults.get(action.dest))
@@ -158,11 +159,13 @@ def validate_log_destination(log_path, parser, args, argv):
     for label, candidate in input_paths(parser, args, argv):
         if output_safety.same_path(candidate, log_path):
             raise ValueError('--log_file must not overwrite {}: {}'.format(label, candidate))
-    # On parse errors, a log parent blocked by an existing report can make
+    # On parse errors, a log parent blocked by an existing output can make
     # layout recovery fall back to an unrelated csubst.log.
-    if getattr(args, 'subcommand', '') in _REPORT_COMMANDS and getattr(args, 'log_file', '').strip():
-        if runtime.ensure_output_layout(vars(args).copy())['log_file'] != log_path:
-            raise ValueError(f'Cannot use --log_file: {args.log_file}')
+    command = getattr(args, 'subcommand', '')
+    if command in _SEARCH_COMMANDS or (command in _REPORT_COMMANDS and getattr(args, 'log_file', '').strip()):
+        requested = runtime.ensure_output_layout(vars(args).copy())['log_file']
+        if requested != log_path:
+            raise ValueError(f'Cannot use --log_file: {requested}')
 
 
 def validate_output_destinations(layout, args, protected):
@@ -202,16 +205,9 @@ def validate_output_destinations(layout, args, protected):
         suffixes.append('expected_omega.tsv')
         if getattr(args, 'foreground', None) or getattr(args, 'simulate_scenario', '').startswith('epistasis_'):
             suffixes.append('foreground_branch.txt')
-    elif command in ('search', 'analyze'):
-        suffixes.extend(['search_run.json', 'cb_stats.tsv', 'cb_max_k.tsv', 'site_index.json', 'b.tsv', 'bs.tsv',
-                         's.tsv', 'cs.tsv', 'cbs.tsv'])
-        pattern = re.compile(re.escape(layout['output_prefix']) + r'_cb_[0-9]+\.tsv$')
-        candidates = [path for _, path in protected]
-        if os.path.isdir(layout['outdir']):
-            candidates.extend(os.path.join(layout['outdir'], name) for name in os.listdir(layout['outdir']))
-        for candidate in candidates:
-            name = os.path.basename(candidate)
-            if pattern.fullmatch(name):
-                output_safety.check_destination(os.path.join(layout['outdir'], name), protected)
+    elif command in _SEARCH_COMMANDS:
+        from csubst import output_run
+
+        output_run.validate_search_outputs(layout, protected)
     for suffix in suffixes:
         output_safety.check_destination(runtime.output_path(layout, suffix), protected)

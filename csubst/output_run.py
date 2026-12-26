@@ -1,5 +1,6 @@
 """Preserve earlier search tables and record the state of the current run."""
 
+import errno
 import json
 import os
 import re
@@ -13,6 +14,8 @@ from csubst import output_safety, resource_cache, runtime
 
 
 _reserved_search_lock: ContextVar[str | None] = ContextVar('csubst_reserved_search_lock', default=None)
+_HISTORY = '.csubst_search_history'
+_LOCKS = '.csubst-locks'
 
 
 def _acquire_search_lock(lock):
@@ -24,9 +27,13 @@ def _acquire_search_lock(lock):
 @contextmanager
 def search_output_lock(g):
     """Reserve a search namespace before the CLI opens its log."""
-    layout = runtime.ensure_output_layout(dict(g), create_dir=True)
+    layout = runtime.ensure_output_layout(dict(g))
+    protected = [('log --log_file', layout['log_file'])]
+    validate_search_outputs(layout, protected)
+    runtime.ensure_output_layout(layout, create_dir=True)
     lock = resource_cache.resolve_path_lock_path(runtime.output_path(layout, 'search_run.json'))
     with _acquire_search_lock(lock):
+        validate_search_outputs(layout, protected)
         token = _reserved_search_lock.set(lock)
         try:
             yield
@@ -49,11 +56,84 @@ def _claim_search_lock(lock):
         _reserved_search_lock.reset(token)
 
 
-def _search_tables(g):
-    root = Path(g['outdir'])
+def _table_pattern(g):
     prefix = re.escape(g['output_prefix'])
-    pattern = re.compile(prefix + r'_(?:cb_[0-9]+|cb_stats|cb_max_k|b|bs|s|cs|cbs)\.tsv$')
-    return sorted(path for path in root.iterdir() if pattern.fullmatch(path.name))
+    return re.compile(prefix + r'_(?:cb_[0-9]+|cb_stats|cb_max_k|b|bs|s|cs|cbs)\.tsv')
+
+
+def _search_tables(g):
+    pattern = _table_pattern(g)
+    return sorted(path for path in Path(g['outdir']).iterdir() if pattern.fullmatch(path.name))
+
+
+def _check_search_paths(layout, tables, manifest, protected):
+    root = manifest.parent
+    pattern = _table_pattern(layout)
+    index = Path(runtime.output_path(layout, 'site_index.json'))
+    # Check exact aliases first, including planned tables of any arity and
+    # existing tables hardlinked to an input or the log under a different name.
+    names = (Path(os.path.realpath(path)).name for _, path in protected)
+    planned = [root / name for name in names if pattern.fullmatch(name)]
+    for path in dict.fromkeys([*tables, *planned, manifest]):
+        try:
+            output_safety.check_destination(path, protected)
+        except OSError as exc:
+            # A loop cannot alias a regular file. Reject it below via lstat
+            # after checking the other destinations for exact aliases.
+            if exc.errno != errno.ELOOP or not path.is_symlink():
+                raise
+    output_safety.check_destination(index, protected)
+
+    # A symlink can enter or leave a reserved directory. Check both spellings
+    # and compare the parent by identity on case-insensitive filesystems.
+    log = Path(layout['log_file'])
+    for candidate in (log, log.resolve()):
+        for path in (candidate, *candidate.parents):
+            name = path.name
+            reserved = name.casefold() in (_HISTORY, _LOCKS) or name in (manifest.name, index.name)
+            if (reserved or pattern.fullmatch(name)) and output_safety.same_path(path.parent, root):
+                raise ValueError(f'--log_file must be outside the search destination: {path}')
+
+
+def _search_file_info(path, *, optional=False):
+    output_safety.validate_destination(path)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if optional:
+            return None
+        raise
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f'Search output is not a regular file: {path}')
+    return info
+
+
+def _check_search_directories(root):
+    for name, label in ((_HISTORY, 'Search history'), (_LOCKS, 'Search lock directory')):
+        path = root / name
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(mode):
+            raise ValueError(f'{label} must not be a symbolic link: {path}')
+        if not stat.S_ISDIR(mode):
+            raise ValueError(f'{label} must be a directory: {path}')
+
+
+def validate_search_outputs(layout, protected=()):
+    """Check without creating paths and return the previous files in archive order."""
+    root = Path(layout['outdir'])
+    manifest = Path(runtime.output_path(layout, 'search_run.json'))
+    tables = _search_tables(layout) if root.is_dir() else []
+    if protected:
+        _check_search_paths(layout, tables, manifest, protected)
+    previous = {path: _search_file_info(path) for path in tables}
+    record = _search_file_info(manifest, optional=True)
+    if record is not None:
+        previous[manifest] = record
+    _check_search_directories(root)
+    return previous
 
 
 def _remove_running_record(manifest, record):
@@ -109,23 +189,14 @@ def search_run(g):
     root = Path(layout['outdir'])
     run_id = uuid.uuid4().hex
     manifest = runtime.output_path(layout, 'search_run.json')
+    # Direct callers also need these checks before lock resolution follows links.
+    _search_file_info(Path(manifest), optional=True)
+    _check_search_directories(root)
     lock = resource_cache.resolve_path_lock_path(manifest)
     # Fail promptly instead of mixing tables from concurrent invocations.
     with _claim_search_lock(lock):
-        paths = _search_tables(layout)
-        if os.path.lexists(manifest):
-            paths.append(Path(manifest))
-        previous = {}
-        for path in paths:
-            output_safety.validate_destination(path)
-            info = path.lstat()
-            if not stat.S_ISREG(info.st_mode):
-                raise ValueError('Search output is not a regular file: {}'.format(path))
-            previous[path] = info
-        history = root / '.csubst_search_history'
-        if history.is_symlink():
-            raise ValueError('Search history must not be a symbolic link: {}'.format(history))
-        archive = history / run_id
+        previous = validate_search_outputs(layout)
+        archive = root / _HISTORY / run_id
         if previous:
             archive.mkdir(parents=True, exist_ok=False)
         record = None

@@ -1,11 +1,64 @@
 """Search output ownership through direct and CLI-reserved entry points."""
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from csubst import output_run
+
+
+@pytest.mark.parametrize('reserve', [output_run.search_output_lock, output_run.search_run])
+def test_dangling_search_record_cannot_redirect_lock(tmp_path, reserve):
+    record = tmp_path / 'csubst_search_run.json'
+    record.symlink_to(tmp_path / 'outside/record')
+    with pytest.raises(ValueError, match=record.name), reserve({'outdir': tmp_path}):
+        pytest.fail('Accepted a dangling run record')
+    assert list(tmp_path.iterdir()) == [record] and record.is_symlink()
+
+
+def test_search_rechecks_after_lock_and_before_archive(tmp_path, monkeypatch):
+    g = {'outdir': tmp_path}
+    table = tmp_path / 'csubst_cb_73.tsv'
+
+    @contextmanager
+    def obstruct(lock):
+        table.mkdir()
+        yield
+
+    with monkeypatch.context() as patch:
+        patch.setattr(output_run, '_acquire_search_lock', obstruct)
+        with pytest.raises(ValueError, match=table.name), output_run.search_output_lock(g):
+            pytest.fail('Reservation missed a changed table')
+    table.rmdir()
+    with output_run.search_output_lock(g):
+        table.mkdir()
+        with pytest.raises(ValueError, match=table.name), output_run.search_run(g):
+            pytest.fail('Setup reused stale preflight results')
+    assert not (tmp_path / '.csubst_search_history').exists()
+
+
+def test_search_cli_archives_hardlinked_table_with_literal_prefix(tmp_path, monkeypatch):
+    from csubst import cli
+
+    def synthetic_search(args):
+        with output_run.search_run(vars(args)):
+            print('synthetic search')
+
+    monkeypatch.setattr(cli, 'command_search', synthetic_search)
+    monkeypatch.chdir(tmp_path)
+    table = tmp_path / 'r.[1]+_cb_73.tsv'
+    table.write_text('previous table')
+    copy = tmp_path / 'copy'
+    copy.hardlink_to(table)
+    log = tmp_path / 'rx1_cb_73.tsv/run.log'
+    cli.main(['analyze', '--outdir', '.', '--output_prefix', 'r.[1]+', '--log_file', str(log)])
+    assert 'synthetic search' in log.read_text()
+    record = json.loads((tmp_path / 'r.[1]+_search_run.json').read_text())
+    archived, = record['archived_outputs']
+    assert record['status'] == 'complete' and not table.exists()
+    assert (tmp_path / archived).samefile(copy) and copy.read_text() == 'previous table'
 
 
 @pytest.fixture

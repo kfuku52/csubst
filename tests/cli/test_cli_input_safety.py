@@ -56,6 +56,122 @@ def test_blank_alignment_still_fails_search_preflight(tmp_path):
     assert not (tmp_path / 'out').exists()
 
 
+@pytest.fixture
+def reject_search(tmp_path, monkeypatch, capsys):
+    from csubst import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, 'command_search', lambda args: pytest.fail('Search reached analysis'))
+
+    def run(*options, command='search', parse_error=False):
+        bad = ['--threads', 'invalid'] if parse_error else []
+        with pytest.raises(SystemExit) as caught:
+            cli.main([command, *bad, '--outdir', 'out', *options])
+        stderr = capsys.readouterr().err
+        assert caught.value.code == 2 and 'Traceback' not in stderr
+        if parse_error:
+            assert 'argument --threads' in stderr
+        return stderr
+
+    return run
+
+
+@pytest.mark.parametrize('log', [
+    '.csubst-locks', '.csubst-locks/new/run.log', '.csubst_search_history',
+    'csubst_cb_73.tsv/log', 'csubst_search_run.json/log', 'csubst_cb_max_k.tsv/log',
+    '../alias/csubst_cbs.tsv/log',
+])
+def test_search_rejects_reserved_log_before_creating_directories(tmp_path, reject_search, log):
+    (tmp_path / 'alias').symlink_to('out', target_is_directory=True)
+    stderr = reject_search('--log_file', log)
+    destination = log.removeprefix('../alias/').split('/')[0]
+    assert '--log_file' in stderr and destination in stderr
+    assert not (tmp_path / 'out').exists()
+
+
+@pytest.mark.parametrize('parse_error', [False, True])
+@pytest.mark.parametrize('log', ['.csubst_search_history/old/csubst_cb_2.tsv', '../alias/csubst_cb_2.tsv',
+                                 '../OUT/.CSUBST_SEARCH_HISTORY/old/csubst_cb_2.tsv'])
+def test_search_preserves_archived_log_target(tmp_path, reject_search, log, parse_error):
+    archive = tmp_path / 'out/.csubst_search_history/old'
+    archive.mkdir(parents=True)
+    table = archive / 'csubst_cb_2.tsv'
+    table.write_text('previous table')
+    (tmp_path / 'alias').symlink_to(archive, target_is_directory=True)
+    # Supply the alias explicitly on case-sensitive filesystems.
+    if not (tmp_path / 'OUT').exists():
+        (tmp_path / 'OUT').symlink_to('out', target_is_directory=True)
+        (tmp_path / 'out/.CSUBST_SEARCH_HISTORY').symlink_to(archive.parent, target_is_directory=True)
+    stderr = reject_search('--log_file=' + log, command='analyze', parse_error=parse_error)
+    assert '--log_file' in stderr and '.csubst_search_history' in stderr.lower()
+    assert table.read_text() == 'previous table'
+    assert not (tmp_path / 'out/.csubst-locks').exists()
+
+
+@pytest.mark.parametrize('name,kind', [
+    ('cb_1234.tsv', 'directory'), ('bs.tsv', 'symlink'), ('cb_stats.tsv', 'fifo'),
+    ('search_run.json', 'directory'), ('search_run.json', 'symlink'),
+    ('.csubst_search_history', 'file'), ('.csubst_search_history', 'symlink'),
+])
+@pytest.mark.parametrize('parse_error', [False, True])
+def test_search_invalid_rerun_preserves_log(tmp_path, reject_search, name, kind, parse_error):
+    out = tmp_path / 'out'
+    out.mkdir()
+    prefix = 'r.[1]+'
+    log = out / (prefix + '.log')
+    log.write_text('prior log')
+    table = out / (prefix + '_b.tsv')
+    table.write_text('prior table')
+    target = out / (name if name.startswith('.') else prefix + '_' + name)
+    if kind == 'symlink':
+        target.symlink_to(tmp_path / 'outside/missing')
+    elif kind == 'directory':
+        target.mkdir()
+    elif kind == 'fifo':
+        os.mkfifo(target)
+    else:
+        target.write_text('keep')
+    before = set(tmp_path.rglob('*'))
+    stderr = reject_search('--output_prefix', prefix, parse_error=parse_error)
+    assert str(target) in stderr
+    assert set(tmp_path.rglob('*')) == before
+    assert log.read_text() == 'prior log' and table.read_text() == 'prior table'
+
+
+def test_search_parse_error_does_not_append_to_fallback_log(tmp_path, reject_search):
+    (tmp_path / 'out').mkdir()
+    (tmp_path / 'out/csubst_cb_73.tsv').write_text('previous table')
+    fallback = tmp_path / 'csubst.log'
+    fallback.write_text('prior log')
+    stderr = reject_search('--log_file', 'csubst_cb_73.tsv/run.log', parse_error=True)
+    assert '--log_file' in stderr and 'csubst_cb_73.tsv' in stderr
+    assert fallback.read_text() == 'prior log'
+
+
+@pytest.mark.parametrize('option,label', [('log_file', 'log'), ('alignment_file', 'input')])
+def test_search_alias_precedes_invalid_rerun_target(tmp_path, reject_search, option, label):
+    out = tmp_path / 'out'
+    out.mkdir()
+    (out / 'csubst_cb_3.tsv').symlink_to('csubst_cb_3.tsv')
+    table = out / 'csubst_s.tsv'
+    table.write_text('prior table')
+    alias = tmp_path / 'alias'
+    alias.hardlink_to(table)
+    stderr = reject_search('--' + option, str(alias))
+    assert f'Output must not overwrite {label} --{option}' in stderr
+    assert table.read_text() == 'prior table'
+
+
+def test_search_parse_error_appends_to_unrelated_nested_log(tmp_path):
+    log = tmp_path / 'out/logs/.csubst-locks/run.log'
+    log.parent.mkdir(parents=True)
+    log.write_text('prior log\n')
+    result = run_csubst(['search', '--threads', 'invalid', '--outdir', 'out',
+                         '--log_file', 'logs/.csubst-locks/run.log'], tmp_path)
+    assert result.returncode == 2 and 'Traceback' not in result.stderr
+    assert log.read_text() == 'prior log\n' + result.stderr
+
+
 @pytest.mark.parametrize('cache,damage', [
     ('cached', 'truncated'), ('cached', 'header'), ('cached', 'deflate'), ('cached', 'crc'),
     ('missing', 'deflate'), ('redo', 'crc'),

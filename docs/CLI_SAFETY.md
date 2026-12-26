@@ -38,9 +38,8 @@ symbolic links (even dangling ones) are rejected. The log cannot alias a
 report or sit below one, as in `--log_file csubst_doctor_summary.json/log.txt`.
 Disabled outputs are ignored.
 
-Dataset checks its generated files and provenance manifest before opening its log, including
-with `--force yes` and on parse errors. Search reserves
-its table and run-record destinations before opening the log as well. Shared
+Dataset checks its generated files and provenance manifest before opening its log,
+including with `--force yes` and on parse errors. Shared
 output-path and TSV/manifest writers reject input/log aliases for dynamically
 resolved outputs. A rejected destination exits with status 2.
 Figure files and writable analysis caches use the same destination check.
@@ -49,6 +48,22 @@ The simulation's expected omegaC table is checked before the CLI opens its log.
 The ProstT5/3Di state/VESM caches may update their own configured cache paths;
 they still cannot overwrite another input or the CLI log, including through
 symlink and hardlink aliases.
+
+`search` and its alias `analyze` reserve `.csubst_search_history` and
+`.csubst-locks` directly under `--outdir`. Keep logs outside both directories.
+The log check ignores case for these two names and follows symbolic links.
+A log also cannot replace or sit below a search table, the site index or
+`<prefix>_search_run.json`. These checks use the literal output prefix and
+cover every arity, even if the table is absent.
+
+Before taking the lock or opening the log, search checks that existing tables
+and the run record are regular files and that the two reserved directories,
+if present, are directories. Symbolic links at these paths are rejected,
+including dangling links. Regular tables may have other hard links unless
+they alias an input or the log. A conflict exits with status 2 and names the
+path. These checks also protect parse-error appends, although parsing can
+already have created missing parent directories. Search rechecks the paths
+under the lock without scanning the contents of history.
 
 Search reruns preserve earlier tables in `.csubst_search_history/<run-id>/`
 inside the output directory, including tables from arities no longer reached.
