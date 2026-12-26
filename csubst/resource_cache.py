@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from csubst import output_safety, runtime
 
@@ -117,25 +117,65 @@ def _describe_lock_owner(metadata):
     return ", ".join(parts) if parts else "owner=unknown"
 
 
-def _try_create_lock(lock_path, owner_token):
+def _check_lock_ownership(lock_path, original, owner_token):
+    if not os.path.samestat(original, os.lstat(lock_path)) or not _lock_is_owned(lock_path, owner_token):
+        raise OSError(f"Lock ownership lost during setup: {lock_path}")
+
+
+def _remove_failed_lock(lock_path, original, owner_token, pending):
+    if pending is None:
+        _check_lock_ownership(lock_path, original, owner_token)
+    else:
+        # Before flush, only an empty file or a prefix of our write is ours to remove.
+        if not os.path.samestat(original, os.lstat(lock_path)):
+            return
+        with open(lock_path, encoding="utf-8") as handle:
+            if not pending.startswith(handle.read(len(pending) + 1)):
+                return
+    os.remove(lock_path)
+
+
+def _try_create_lock(lock_path, owner_token, heartbeat_seconds):
+    """Return the running heartbeat, or None if another process holds the lock."""
     _assert_regular_file_or_absent(lock_path, label="Lock path")
+    original = None
+    pending = ""
+    heartbeat = None
     try:
         fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
     except FileExistsError:
-        return False
+        return None
     try:
-        payload = json.dumps(_build_lock_metadata(owner_token), sort_keys=True) + "\n"
-        with os.fdopen(fd, mode="w", encoding="utf-8") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-    except Exception:
         try:
-            os.remove(lock_path)
-        except FileNotFoundError:
-            pass
+            original = os.fstat(fd)
+            with os.fdopen(fd, mode="w", encoding="utf-8", closefd=False) as handle:
+                pending = json.dumps(_build_lock_metadata(owner_token), sort_keys=True) + "\n"
+                handle.write(pending)
+                handle.flush()
+                pending = None
+                os.fsync(handle.fileno())
+        except BaseException:
+            if original is None:  # The first fstat itself was interrupted.
+                with suppress(OSError, KeyboardInterrupt):
+                    original = os.fstat(fd)
+            with suppress(OSError):
+                os.close(fd)
+            raise
+        os.close(fd)
+        _check_lock_ownership(lock_path, original, owner_token)
+        heartbeat = _start_heartbeat(
+            lock_path=lock_path, owner_token=owner_token, interval_seconds=heartbeat_seconds,
+        )
+        _check_lock_ownership(lock_path, original, owner_token)
+        return heartbeat
+    except BaseException:
+        if heartbeat is not None:
+            with suppress(OSError, RuntimeError):
+                _stop_heartbeat(heartbeat, heartbeat_seconds)
+        if original is not None:
+            with suppress(OSError, UnicodeDecodeError):
+                _remove_failed_lock(lock_path, original, owner_token, pending)
         raise
-    return True
 
 
 def _is_process_alive(pid):
@@ -183,18 +223,30 @@ def _start_heartbeat(lock_path, owner_token, interval_seconds):
                 return
 
     thread = threading.Thread(target=heartbeat, name="csubst-resource-lock-heartbeat", daemon=True)
-    thread.start()
-    return stop_event, thread
+    try:
+        thread.start()
+        return stop_event, thread
+    except BaseException:
+        # start() can be interrupted after the worker has begun.
+        with suppress(RuntimeError):  # Cannot join a thread that never started.
+            _stop_heartbeat((stop_event, thread), interval_seconds)
+        raise
 
 
-def _release_lock(lock_path, owner_token, heartbeat_stop, heartbeat_thread, heartbeat_seconds):
+def _stop_heartbeat(heartbeat, heartbeat_seconds):
+    heartbeat_stop, heartbeat_thread = heartbeat
     heartbeat_stop.set()
     heartbeat_thread.join(timeout=max(1.0, float(heartbeat_seconds) * 2.0))
-    if not os.path.lexists(lock_path):
-        return
-    _assert_regular_file_or_absent(lock_path, label="Lock path")
-    if _lock_is_owned(lock_path, owner_token):
-        os.remove(lock_path)
+
+
+def _release_lock(lock_path, owner_token, heartbeat, heartbeat_seconds):
+    try:
+        _stop_heartbeat(heartbeat, heartbeat_seconds)
+    finally:
+        if os.path.lexists(lock_path):
+            _assert_regular_file_or_absent(lock_path, label="Lock path")
+            if _lock_is_owned(lock_path, owner_token):
+                os.remove(lock_path)
 
 
 def _break_stale_lock_if_needed(lock_path, lock_label, stale_seconds):
@@ -273,22 +325,12 @@ def acquire_exclusive_lock(
     wait_start = time.monotonic()
     reported_wait = False
     while True:
-        if _try_create_lock(lock_path, owner_token):
-            heartbeat_stop, heartbeat_thread = _start_heartbeat(
-                lock_path=lock_path,
-                owner_token=owner_token,
-                interval_seconds=heartbeat_seconds,
-            )
+        heartbeat = _try_create_lock(lock_path, owner_token, heartbeat_seconds)
+        if heartbeat is not None:
             try:
                 yield lock_path
             finally:
-                _release_lock(
-                    lock_path=lock_path,
-                    owner_token=owner_token,
-                    heartbeat_stop=heartbeat_stop,
-                    heartbeat_thread=heartbeat_thread,
-                    heartbeat_seconds=heartbeat_seconds,
-                )
+                _release_lock(lock_path, owner_token, heartbeat, heartbeat_seconds)
             return
         _assert_regular_file_or_absent(lock_path, label="{} lock path".format(lock_label))
         if _break_stale_lock_if_needed(lock_path, lock_label=lock_label, stale_seconds=stale_seconds):

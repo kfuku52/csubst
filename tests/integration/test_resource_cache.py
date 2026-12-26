@@ -1,8 +1,11 @@
-import json
+import errno
 import hashlib
+import json
 import os
 import socket
+import threading
 import time
+from contextlib import ExitStack
 
 import pytest
 
@@ -42,6 +45,199 @@ def test_acquire_exclusive_lock_rejects_symlink(tmp_path):
             timeout_seconds=0.1,
         ):
             pass
+
+
+@pytest.fixture
+def tracked_lock(tmp_path, monkeypatch):
+    lock_path = tmp_path / "resource.lock"
+    descriptors = []
+    real_open = os.open
+
+    def track_open(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if path == str(lock_path):
+            descriptors.append(fd)
+        return fd
+
+    monkeypatch.setattr(os, "open", track_open)
+    return lock_path, descriptors
+
+
+def _assert_descriptor_closed(descriptors):
+    (fd,) = descriptors
+    with pytest.raises(OSError) as closed:
+        os.fstat(fd)
+    assert closed.value.errno == errno.EBADF
+
+
+@pytest.mark.parametrize(
+    "target, name, error",
+    [
+        (os, "fstat", KeyboardInterrupt),
+        (resource_cache, "_build_lock_metadata", RuntimeError),
+        (os, "fdopen", OSError),
+        (os, "fsync", OSError),
+        (os, "fsync", KeyboardInterrupt),
+        (resource_cache, "_start_heartbeat", RuntimeError),
+        (resource_cache, "_start_heartbeat", KeyboardInterrupt),
+    ],
+    ids=["fstat-interrupt", "metadata", "fdopen", "fsync", "fsync-interrupt", "heartbeat", "heartbeat-interrupt"],
+)
+def test_lock_setup_failure_closes_descriptor_and_allows_retry(tracked_lock, monkeypatch, target, name, error):
+    lock_path, descriptors = tracked_lock
+    original = getattr(target, name)
+    failure = error("setup failed")
+
+    def fail_once(*args, **kwargs):
+        patch.setattr(target, name, original)
+        raise failure
+
+    with monkeypatch.context() as patch:
+        patch.setattr(target, name, fail_once)
+        with pytest.raises(error) as exc:
+            with resource_cache.acquire_exclusive_lock(lock_path):
+                pytest.fail("Entered a lock after setup failed")
+    assert exc.value is failure
+    _assert_descriptor_closed(descriptors)
+    assert not lock_path.exists()
+    with resource_cache.acquire_exclusive_lock(lock_path, timeout_seconds=0.1):
+        assert json.loads(lock_path.read_text())["format"] == resource_cache.LOCK_FORMAT
+    assert not lock_path.exists()
+
+
+def test_interrupt_after_heartbeat_starts_stops_worker(tracked_lock, monkeypatch):
+    lock_path, descriptors = tracked_lock
+    started = []
+    start = threading.Thread.start
+
+    def interrupt(thread):
+        start(thread)
+        started.append(thread)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(threading.Thread, "start", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        with resource_cache.acquire_exclusive_lock(lock_path):
+            pytest.fail("Entered a lock after interrupted heartbeat startup")
+    (thread,) = started
+    assert not thread.is_alive()
+    _assert_descriptor_closed(descriptors)
+    assert not lock_path.exists()
+
+
+@pytest.mark.parametrize("successor", [None, b'{"', b'{"owner_token": "successor'])
+def test_failed_lock_write_removes_only_own_partial_data(tracked_lock, monkeypatch, successor):
+    lock_path, descriptors = tracked_lock
+    failure = OSError("lock setup failed")
+    fdopen = os.fdopen
+
+    def faulty_open(fd, **kwargs):
+        if successor is not None:
+            lock_path.write_bytes(successor)
+            raise failure
+
+        def short_write(payload):
+            os.write(fd, payload[:2].encode())
+            raise failure
+
+        handle = fdopen(fd, **kwargs)
+        handle.write = short_write
+        return handle
+
+    monkeypatch.setattr(os, "fdopen", faulty_open)
+    with pytest.raises(OSError) as exc:
+        with resource_cache.acquire_exclusive_lock(lock_path):
+            pytest.fail("Entered with an incomplete lock")
+    assert exc.value is failure
+    _assert_descriptor_closed(descriptors)
+    if successor is None:
+        assert not lock_path.exists()
+    else:
+        assert lock_path.read_bytes() == successor
+
+
+@pytest.mark.parametrize("stage", ["fsync", "heartbeat"])
+@pytest.mark.parametrize("replacement", ["rename", "rewrite", "copy"])
+@pytest.mark.parametrize("error", [None, OSError, KeyboardInterrupt])
+def test_lock_setup_preserves_successor_without_entering(tracked_lock, monkeypatch, stage, replacement, error):
+    lock_path, descriptors = tracked_lock
+    payload = json.dumps(resource_cache._build_lock_metadata("successor")) + "\n"
+    failure = error("setup failed") if error else None
+    started = []
+    start = resource_cache._start_heartbeat
+
+    def replace_lock(*args, **kwargs):
+        nonlocal payload
+        original = lock_path.stat()
+        if replacement == "rewrite":
+            lock_path.write_text(payload)
+        else:
+            if replacement == "copy":
+                payload = lock_path.read_text()
+            successor = lock_path.with_name("successor")
+            successor.write_text(payload)
+            successor.replace(lock_path)
+        assert os.path.samestat(original, lock_path.stat()) == (replacement == "rewrite")
+        if failure:
+            raise failure
+
+    def start_heartbeat(*args, **kwargs):
+        if stage == "heartbeat":
+            replace_lock()
+        heartbeat = start(*args, **kwargs)
+        started.append(heartbeat)
+        return heartbeat
+
+    if stage == "fsync":
+        monkeypatch.setattr(os, "fsync", replace_lock)
+    monkeypatch.setattr(resource_cache, "_start_heartbeat", start_heartbeat)
+    with pytest.raises(error or OSError) as exc:
+        with resource_cache.acquire_exclusive_lock(lock_path, timeout_seconds=0.1):
+            pytest.fail("Entered a successor's lock")
+    if failure:
+        assert exc.value is failure
+    else:
+        assert "ownership lost" in str(exc.value)
+    _assert_descriptor_closed(descriptors)
+    assert lock_path.read_text() == payload
+    if stage == "fsync" or failure:
+        assert not started
+    else:
+        ((stop, thread),) = started
+        assert stop.is_set()
+        assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("successor", [False, True])
+def test_interrupt_while_previous_owner_releases_lock(tracked_lock, monkeypatch, successor):
+    lock_path, descriptors = tracked_lock
+    payload = json.dumps(resource_cache._build_lock_metadata("successor")) + "\n"
+    failure = KeyboardInterrupt()
+    join = threading.Thread.join
+
+    def interrupt_join(thread, timeout):
+        join(thread, timeout)
+        assert not thread.is_alive()
+        if successor:
+            lock_path.write_text(payload)
+        raise failure
+
+    with ExitStack() as previous, monkeypatch.context() as patch:
+        previous.enter_context(resource_cache.acquire_exclusive_lock(lock_path))
+        patch.setattr(threading.Thread, "join", interrupt_join)
+        patch.setattr(time, "sleep", lambda _: previous.close())
+        with pytest.raises(KeyboardInterrupt) as exc:
+            with resource_cache.acquire_exclusive_lock(lock_path, timeout_seconds=0.1):
+                pytest.fail("Entered while the previous owner was releasing the lock")
+    assert exc.value is failure
+    _assert_descriptor_closed(descriptors)
+    if successor:
+        assert lock_path.read_text() == payload
+    else:
+        assert not lock_path.exists()
+        with resource_cache.acquire_exclusive_lock(lock_path, timeout_seconds=0.1):
+            assert lock_path.exists()
+        assert not lock_path.exists()
 
 
 def test_acquire_exclusive_lock_reclaims_dead_same_host_owner(tmp_path, monkeypatch):
