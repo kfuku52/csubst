@@ -82,19 +82,31 @@ def _check_file_presence(rows, check_name, path, required=True, kind="file"):
 def _summarize_alignment(rows, check_name_prefix, path):
     if not _check_file_presence(rows, check_name_prefix + "_path", path, required=True, kind="alignment file"):
         return None
+    names = []
+    seen_ids = set()
+    unique_lengths = set()
+    duplicate_id = None
     try:
-        records = sequence_io.read_fasta_records(path)
-        # Apply the same duplicate-identifier rule as tree/alignment linkage.
-        sequence_io.records_to_dict(records, key='id')
-        seqs = sequence_io.records_to_dict(records, key='description')
+        for record in sequence_io.iter_fasta_records(path):
+            # Finish parsing so a later FASTA error takes precedence over the first duplicate.
+            if duplicate_id is not None:
+                continue
+            identifier = record.id
+            if identifier in seen_ids:
+                duplicate_id = identifier
+                continue
+            seen_ids.add(identifier)
+            names.append(record.description)
+            unique_lengths.add(len(record.sequence))
+        if duplicate_id is not None:
+            raise ValueError('Duplicate FASTA header "{}" found.'.format(duplicate_id))
     except Exception as exc:
         _fail(rows, check_name_prefix + "_parse", "Failed to parse FASTA: {}".format(exc), path=path)
         return None
-    if len(seqs) == 0:
+    if not names:
         _fail(rows, check_name_prefix + "_records", "Alignment contained no FASTA records.", path=path)
         return None
-    names = list(seqs.keys())
-    lengths = sorted(set([len(seq) for seq in seqs.values()]))
+    lengths = sorted(unique_lengths)
     _pass(
         rows,
         check_name_prefix + "_records",

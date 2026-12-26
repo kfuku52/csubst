@@ -1,3 +1,4 @@
+import gzip
 import json
 from pathlib import Path
 
@@ -150,6 +151,56 @@ def test_doctor_rejects_duplicate_identifiers_with_different_descriptions(tmp_pa
     (tmp_path / 'alignment.fa').write_text('>s1 first\nATGATG\n>s1 second\nATGATA\n')
     with pytest.raises(ValueError, match='Duplicate FASTA'):
         main_doctor.main_doctor(_base_doctor_config(tmp_path))
+
+
+@pytest.mark.parametrize("tail, status, message", [
+    ("CTA", "pass", "Alignment length is a multiple of 3 (2 codons)."),
+    ("CT", "fail", "Alignment length is not a multiple of 3."),
+])
+def test_summarize_wrapped_gzip_alignment(tmp_path, tail, status, message):
+    path = tmp_path / "alignment.fa.gz"
+    with gzip.open(path, "wt", encoding="utf-8", newline="") as handle:
+        handle.write(f"> z first  \r\nA T\tG\r\n{tail}\r\n>a\tsecond\r\nATG{tail}\r\n")
+    rows = []
+    length = 3 + len(tail)
+    assert main_doctor._summarize_alignment(rows, "alignment", path) == {
+        "path": str(path),
+        "num_sequences": 2,
+        "alignment_length": length,
+        "names": ["z first", "a\tsecond"],
+    }
+    assert [(r["check_name"], r["status"], r["message"]) for r in rows] == [
+        ("alignment_path", "pass", "Alignment file exists."),
+        ("alignment_records", "pass", "Parsed 2 sequences."),
+        ("alignment_lengths", "pass", f"Alignment length = {length} nt."),
+        ("alignment_codon_frame", status, message),
+    ]
+
+
+@pytest.mark.parametrize("fasta, check, message", [
+    ("\n", "records", "Alignment contained no FASTA records."),
+    (">a\n>b\n", "lengths", "Alignment length should be > 0."),
+    (">a\nAAAAAAAAAA\n>b\nAT\n>c\nAT\n", "lengths", "Sequences do not share the same length: 2,10."),
+    (">z one\nATG\n>a\nATG\n>z\ttwo\nATG\n>a\nATG\n", "parse",
+     'Failed to parse FASTA: Duplicate FASTA header "z" found.'),
+    (">a one\nATG\n>a two\nATG\n> \n", "parse",
+     "Failed to parse FASTA: Invalid FASTA header in {path} at line 5: sequence name is empty."),
+    ("ATG\n", "parse",
+     "Failed to parse FASTA: Invalid FASTA format in {path} at line 1: sequence line appeared before header."),
+])
+def test_summarize_alignment_errors(tmp_path, fasta, check, message):
+    path = tmp_path / "alignment.fa"
+    path.write_text(fasta, encoding="utf-8")
+    rows = []
+    assert main_doctor._summarize_alignment(rows, "alignment", path) is None
+    assert all(row["status"] == "pass" for row in rows[:-1])
+    assert rows[-1] == {
+        "check_name": f"alignment_{check}",
+        "severity": "error",
+        "status": "fail",
+        "path": str(path),
+        "message": message.format(path=path),
+    }
 
 
 def test_main_doctor_warning_level_allows_explicitly_skipped_optional_checks(tmp_path):

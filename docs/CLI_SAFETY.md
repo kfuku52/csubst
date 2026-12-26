@@ -75,10 +75,11 @@ the encoding can be reversed with standard URL percent decoding.
 FASTA readers and IQ-TREE site-count inference share one streaming parser.
 Spaces, tabs, CRLF, and wrapped sequence lines do not add biological sites;
 gzip inputs use the same rules. Site-count inference stops after the first
-record rather than materializing the entire alignment. Tree-to-alignment
-mapping uses both complete headers and their first whitespace-delimited
-identifiers. Doctor uses the same header/identifier matching and duplicate
-identifier checks. Duplicate identifiers are rejected instead of overwriting or
+record. Tree-to-alignment mapping uses both complete headers and their first
+whitespace-delimited identifiers. `doctor` uses the same matching rules and
+streams the entire alignment, keeping full headers in input order, identifiers,
+and distinct sequence lengths. It reports the first duplicate identifier only
+if parsing succeeds. Duplicate identifiers are rejected instead of overwriting or
 concatenating sequences. Exported alignments retain existing node names; unnamed
 nodes use `csubst_branch_<branch_id>` with a numeric suffix on collision. Both
 alignment exporters use the same rule and continue to exclude root records.
