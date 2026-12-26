@@ -121,6 +121,30 @@ def test_read_foreground_file_rejects_invalid_fg_format2_shape(tmp_path):
         foreground.read_foreground_file(g)
 
 
+@pytest.mark.parametrize("rows", [
+    "A\tB\t1\n",
+    "A\tB\tC\t1\n",
+    "A\t1\t\n",
+    "A\t1\nB\tC\t2\n",
+])
+def test_read_foreground_file_rejects_extra_fg_format2_columns(tmp_path, rows):
+    path = tmp_path / "foreground.tsv"
+    path.write_text("name\ttrait\n" + rows, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"--fg_format 2.*columns"):
+        foreground.read_foreground_file({"foreground": str(path), "fg_format": 2})
+
+
+def test_read_foreground_file_keeps_quoted_tabs_and_missing_traits(tmp_path):
+    path = tmp_path / "foreground.tsv"
+    path.write_text(
+        '# comment\n\nname\tfirst\tsecond\n"A\tB"\t7\t1\n\n# comment\n001\t2\t\nNA\t3\n',
+        encoding="utf-8",
+    )
+    result = foreground.read_foreground_file({"foreground": str(path), "fg_format": 2})
+    expected = pd.DataFrame({"name": ["A\tB", "001", "NA"], "first": [7, 2, 3], "second": [1, np.nan, np.nan]})
+    pd.testing.assert_frame_equal(result, expected)
+
+
 def test_set_target_label_column_prefers_branch_id_column_over_index_labels():
     # index labels intentionally do not match the branch_id values.
     df = pd.DataFrame(

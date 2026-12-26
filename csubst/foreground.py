@@ -753,8 +753,14 @@ def read_foreground_file(g):
         fg_df = fg_df.iloc[:,[1,0]]
         fg_df.columns = ['name','PLACEHOLDER']
     elif g['fg_format'] == 2:
-        fg_df = pd.read_csv(g['foreground'], sep='\t', comment='#', skip_blank_lines=True,
-                            header=0, converters={0: str})
+        try:
+            fg_df = pd.read_csv(g['foreground'], sep='\t', comment='#', skip_blank_lines=True,
+                                header=0, converters={0: str})
+        except pd.errors.ParserError as exc:
+            raise ValueError(f'With --fg_format 2, check for mismatched columns in --foreground. {exc}') from exc
+        # pandas can turn extra fields in the first row into an implicit index or MultiIndex.
+        if not isinstance(fg_df.index, pd.RangeIndex):
+            raise ValueError('With --fg_format 2, the first data row in --foreground has more columns than the header.')
         if fg_df.shape[1]<2:
             txt = 'With --fg_format 2, --foreground file should be a tab-separated table with a header line and 2 or more columns. '
             txt += 'Header names should be "name", "TRAIT1", "TRAIT2", ..., where any trait names are allowed. '
