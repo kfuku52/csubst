@@ -318,6 +318,107 @@ def test_benchmark_plot_writes_strict_json_and_keeps_raw_metrics(tmp_path, stub_
     assert runs["elapsed_sec"].tolist() == elapsed
 
 
+def test_benchmark_plot_preserves_literal_labels_and_metric_types(tmp_path, stub_benchmark_renderer):
+    labels = ["001", "NA", "true", '  quoted\t"run"\nnext line  ']
+    # Separate files exercise type inference even for numeric and boolean labels.
+    for i, label in enumerate(labels):
+        _write_benchmark_summary(tmp_path / str(i), [{
+            "label": label, "expectation_method": "codon_model", "asrv": "each",
+            "nonsyn_recode": "no", "sa_asr_mode": "direct", "pseudocount_mode": "none",
+            "elapsed_sec": 1.25, "hit_rows": 3, "status": " PASS ",
+        }])
+    outdir = tmp_path / "plot"
+    main_benchmark_plot.main_benchmark_plot({
+        "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec,hit_rows",
+    })
+
+    runs = pd.read_csv(outdir / "csubst_benchmark_plot_runs.tsv", sep="\t", dtype=str, keep_default_na=False)
+    assert runs["label"].tolist() == labels
+    payload = json.loads((outdir / "csubst_benchmark_plot_summary.json").read_text(encoding="utf-8"))
+    assert [row["label"] for row in payload["runs"]] == labels
+    for row in payload["runs"]:
+        assert row["status"] == "pass"
+        assert row["elapsed_sec"] == 1.25
+        assert row["hit_rows"] == 3 and isinstance(row["hit_rows"], int)
+
+
+@pytest.mark.parametrize("label", ["", "  "])
+def test_benchmark_plot_rejects_blank_label(plot_input, label):
+    rows = pd.read_csv(plot_input, sep="\t")
+    rows["label"] = label
+    rows.to_csv(plot_input, sep="\t", index=False)
+    with pytest.raises(ValueError, match="blank required fields"):
+        main_benchmark_plot._read_benchmark_runs(plot_input)
+
+
+def test_benchmark_plot_allows_missing_optional_fields(tmp_path, stub_benchmark_renderer):
+    summary = tmp_path / "short_benchmark_summary.tsv"
+    summary.write_text(
+        "label\texpectation_method\tasrv\tnonsyn_recode\tsa_asr_mode\tpseudocount_mode\telapsed_sec\tstatus\n"
+        "short\turn\teach\tno\tdirect\tnone\n"
+        "blank\turn\teach\tno\tdirect\tnone\t2.5\t\n",
+        encoding="utf-8",
+    )
+    outdir = tmp_path / "plot"
+    main_benchmark_plot.main_benchmark_plot({
+        "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+    })
+    payload = json.loads((outdir / "csubst_benchmark_plot_summary.json").read_text(encoding="utf-8"))
+    assert [(row["label"], row["elapsed_sec"], row["status"]) for row in payload["runs"]] == [
+        ("short", None, "unknown"), ("blank", 2.5, "unknown"),
+    ]
+    assert payload["counts"]["fail"] == 2
+
+
+@pytest.fixture
+def overwide_summaries(tmp_path):
+    header = "label\texpectation_method\tasrv\tnonsyn_recode\tsa_asr_mode\tpseudocount_mode\tstatus\telapsed_sec\n"
+    row = "run001\turn\teach\tno\tdirect\tnone\tpass\t1.25"
+    paths = []
+    for name, records in [
+        ("extra", f"{row}\textra\n{row}\n"),
+        ("later", f"{row}\n{row}\tmore\n"),
+        ("numeric", "".join(row.replace("run001", label) + "\t\n" for label in ("0", "1"))),
+        ("trailing", f"{row}\t\n"),
+    ]:
+        path = tmp_path / f"{name}_benchmark_summary.tsv"
+        path.write_text(header + records, encoding="utf-8")
+        paths.append(str(path))
+    return paths
+
+
+def test_benchmark_plot_skips_entire_overwide_files(
+    tmp_path, plot_input, overwide_summaries, capsys, stub_benchmark_renderer,
+):
+    outdir = tmp_path / "plot"
+    main_benchmark_plot.main_benchmark_plot({
+        "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+    })
+    output = capsys.readouterr().out
+    for path in overwide_summaries:
+        assert f"Skipping unreadable benchmark summary {path}" in output
+    runs = pd.read_csv(outdir / "csubst_benchmark_plot_runs.tsv", sep="\t")
+    assert runs["benchmark_summary_tsv"].tolist() == [str(plot_input)]
+    payload = json.loads((outdir / "csubst_benchmark_plot_summary.json").read_text(encoding="utf-8"))
+    assert payload["skipped_summary_files"] == overwide_summaries
+    assert payload["counts"] == {
+        "summary_files": 1, "summary_files_skipped": 4, "runs": 1, "pass": 1, "fail": 0,
+    }
+    assert [row["label"] for row in payload["runs"]] == ["run"]
+
+
+def test_benchmark_plot_reports_when_all_files_are_overwide(tmp_path, overwide_summaries, capsys):
+    outdir = tmp_path / "plot"
+    with pytest.raises(ValueError, match="No readable benchmark summary TSV files were found"):
+        main_benchmark_plot.main_benchmark_plot({
+            "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+        })
+    output = capsys.readouterr().out
+    for path in overwide_summaries:
+        assert any(path in line and "fields" in line for line in output.splitlines())
+    assert not outdir.exists()
+
+
 def test_main_benchmark_plot_defaults_status_only_for_legacy_summaries(tmp_path, stub_benchmark_renderer):
     parameters = {
         "expectation_method": "codon_model",
