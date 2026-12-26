@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -6,6 +7,7 @@ import pytest
 
 from csubst import output_safety
 from csubst import parser_iqtree
+from csubst import structural_alphabet
 from csubst import tree
 from csubst import ete
 
@@ -22,9 +24,28 @@ def test_mask_missing_sites_nonbinary_internal_uses_all_child_groups():
     assert out[labels["N1"], 0, 0] == pytest.approx(1.0)
 
 
-def test_run_iqtree_ancestral_nonzero_exit_raises_clear_error_and_cleans_tmp_tree(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["ancestral", "3di"])
+@pytest.mark.parametrize("borrowed", [False, True], ids=["cwd", "run"])
+@pytest.mark.parametrize("kind", ["file", "symlink"])
+def test_iqtree_nonzero_exit_preserves_existing_newick(tmp_path, monkeypatch, mode, borrowed, kind):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
+    configured = tmp_path / "configured"
+    monkeypatch.setenv("CSUBST_TMPDIR", str(configured))
+    scratch = tmp_path / "borrowed" if borrowed else configured
+    if borrowed:
+        scratch.mkdir()
+        monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(scratch))
+    run_dir = os.environ.get("CSUBST_RUN_TMPDIR")
+    name = "tmp.csubst.3di.nwk" if mode == "3di" else "tmp.csubst.nwk"
+    legacy = (scratch if borrowed else tmp_path) / name
+    target = tmp_path / "user.nwk" if kind == "symlink" else legacy
+    target.write_bytes(b"original")
+    if kind == "symlink":
+        legacy.symlink_to(target)
+
     alignment_file = tmp_path / "toy.fa"
-    alignment_file.write_text(">A\nAAA\n>B\nAAA\n", encoding="utf-8")
+    alignment_file.write_text(">A\n0\n>B\n1\n" if mode == "3di" else ">A\nAAA\n>B\nAAA\n")
     rooted_tree = ete.PhyloNode("(A:1,B:1)R;", format=1)
     g = {
         "rooted_tree": rooted_tree,
@@ -35,21 +56,42 @@ def test_run_iqtree_ancestral_nonzero_exit_raises_clear_error_and_cleans_tmp_tre
         "threads": 1,
     }
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(parser_iqtree.tree, "is_consistent_tree_and_aln", lambda g: True)
+    seen = []
 
-    def fake_write_tree(tree_obj, outfile, add_numerical_label=False):
-        (tmp_path / outfile).write_text("(A:1,B:1)R;\n", encoding="utf-8")
+    def fail_fit(command):
+        path = Path(command[command.index("-te") + 1])
+        assert path.read_text().strip() == ete.write_tree(rooted_tree, format=1)
+        assert os.environ.get("CSUBST_RUN_TMPDIR") == run_dir
+        assert os.environ["CSUBST_TMPDIR"] == str(configured)
+        seen.append(path)
+        return 2
 
-    monkeypatch.setattr(parser_iqtree.tree, "write_tree", fake_write_tree)
-    monkeypatch.setattr(parser_iqtree.runtime, "run_subprocess_tee", lambda command: 2)
-
+    monkeypatch.setattr(parser_iqtree.runtime, "run_subprocess_tee", fail_fit)
     with pytest.raises(AssertionError, match="exit code 2"):
-        parser_iqtree.run_iqtree_ancestral(g)
-    assert not (tmp_path / "tmp.csubst.nwk").exists()
+        if mode == "3di":
+            structural_alphabet._run_iqtree_direct_3di(g, str(alignment_file))
+        else:
+            parser_iqtree.run_iqtree_ancestral(g)
+    assert target.read_bytes() == b"original"
+    if kind == "symlink":
+        assert legacy.readlink() == target
+    path, = seen
+    assert path.is_relative_to(scratch)
+    assert not path.exists()
+    assert set(scratch.iterdir()) == ({legacy} if borrowed else set())
+    assert os.environ.get("CSUBST_RUN_TMPDIR") == run_dir
+    assert os.environ["CSUBST_TMPDIR"] == str(configured)
 
 
-def test_run_iqtree_ancestral_rejects_inconsistent_tree_without_force(tmp_path, monkeypatch):
+@pytest.fixture
+def borrowed_scratch(tmp_path, monkeypatch):
+    scratch = tmp_path / "borrowed"
+    scratch.mkdir()
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", str(scratch))
+    return scratch
+
+
+def test_run_iqtree_ancestral_rejects_inconsistent_tree_without_force(tmp_path, monkeypatch, borrowed_scratch):
     alignment_file = tmp_path / "toy.fa"
     alignment_file.write_text(">A\nAAA\n>B\nAAA\n", encoding="utf-8")
     rooted_tree = ete.PhyloNode("(A:1,B:1)R;", format=1)
@@ -64,12 +106,12 @@ def test_run_iqtree_ancestral_rejects_inconsistent_tree_without_force(tmp_path, 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(parser_iqtree.tree, "is_consistent_tree_and_aln", lambda g: False)
 
-    def fake_write_tree(tree_obj, outfile, add_numerical_label=False):
-        (tmp_path / outfile).write_text("(A:1,B:1)R;\n", encoding="utf-8")
-
-    monkeypatch.setattr(parser_iqtree.tree, "write_tree", fake_write_tree)
+    run = Mock()
+    monkeypatch.setattr(parser_iqtree.runtime, "run_subprocess_tee", run)
     with pytest.raises(ValueError, match="not consistent"):
         parser_iqtree.run_iqtree_ancestral(g, force_notree_run=False)
+    run.assert_not_called()
+    assert not list(borrowed_scratch.iterdir())
     assert not (tmp_path / "tmp.csubst.nwk").exists()
 
 
@@ -114,6 +156,44 @@ def direct_fit(tmp_path, monkeypatch):
     return g, prefix, list(cli_io.input_paths(parser, args, argv)), run
 
 
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_iqtree_cleans_partial_newick_on_write_failure(direct_fit, borrowed_scratch, monkeypatch, error):
+    g, _, _, run = direct_fit
+
+    def fail_write(rooted_tree, outfile, add_numerical_label):
+        Path(outfile).write_text("(A:")
+        raise error("write failed")
+
+    monkeypatch.setattr(tree, "write_tree", fail_write)
+    with pytest.raises(error, match="write failed"):
+        parser_iqtree.run_iqtree_ancestral(g)
+    run.assert_not_called()
+    assert not list(borrowed_scratch.iterdir())
+
+
+def test_iqtree_cleans_newick_on_layout_failure(direct_fit, borrowed_scratch):
+    g, _, _, run = direct_fit
+    g["iqtree_outdir"] = ""
+    with pytest.raises(ValueError, match="--iqtree_outdir"):
+        parser_iqtree.run_iqtree_ancestral(g)
+    run.assert_not_called()
+    assert not list(borrowed_scratch.iterdir())
+
+
+def test_iqtree_interrupted_child_leaves_outer_newick_readable(direct_fit, borrowed_scratch):
+    g, _, _, run = direct_fit
+    run.side_effect = KeyboardInterrupt("child interrupted")
+    with tree.temporary_iqtree_newick(g["rooted_tree"]) as outer:
+        with pytest.raises(KeyboardInterrupt, match="child interrupted"):
+            parser_iqtree.run_iqtree_ancestral(g)
+        command, = run.call_args.args
+        inner = Path(command[command.index("-te") + 1])
+        assert not inner.exists()
+        assert Path(outer).read_text().strip() == ete.write_tree(g["rooted_tree"], format=1)
+    assert not Path(outer).exists()
+    assert not list(borrowed_scratch.iterdir())
+
+
 @pytest.mark.parametrize('observation,calibration,retain', [
     ('marginal', 'none', False),
     ('marginal', 'parametric_bootstrap', True),
@@ -140,6 +220,8 @@ def test_direct_fit_reuses_own_outputs_and_only_cleans_prefix_checkpoint(
     run.side_effect = fake_fit
     with output_safety.output_context(protected):
         parser_iqtree.run_iqtree_ancestral(g)
+    command, = run.call_args.args
+    assert not Path(command[command.index('-te') + 1]).exists()
     assert input_checkpoint.read_bytes() == b'unrelated'
     assert all(path.read_bytes() == b'new fit' for path in outputs)
     assert checkpoint.exists() == retain
@@ -175,7 +257,7 @@ def test_direct_fit_rejects_checkpoint_linked_to_foreground_before_launch(direct
 
 @pytest.mark.parametrize('ext', ['state', 'ckp.gz'])
 @pytest.mark.parametrize('kind', ['directory', 'symlink', 'dangling', 'hardlink'])
-def test_direct_fit_rejects_unsafe_output_before_launch(direct_fit, tmp_path, ext, kind):
+def test_direct_fit_rejects_unsafe_output_before_launch(direct_fit, tmp_path, borrowed_scratch, ext, kind):
     g, prefix, protected, run = direct_fit
     output = Path(prefix + '.' + ext)
     other = tmp_path / 'other'
@@ -192,6 +274,7 @@ def test_direct_fit_rejects_unsafe_output_before_launch(direct_fit, tmp_path, ex
         with pytest.raises(ValueError, match='not a regular file|hard-linked'):
             parser_iqtree.run_iqtree_ancestral(g)
     run.assert_not_called()
+    assert not list(borrowed_scratch.iterdir())
     assert not (tmp_path / 'tmp.csubst.nwk').exists()
 
 

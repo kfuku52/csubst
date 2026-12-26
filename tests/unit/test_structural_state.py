@@ -1,6 +1,9 @@
+from collections import OrderedDict
+from pathlib import Path
+import tempfile
+
 import numpy as np
 import pytest
-from collections import OrderedDict
 
 from csubst import ete
 from csubst import structural_alphabet
@@ -247,6 +250,12 @@ def test_read_direct_3di_state_tensor_accepts_morph_state_columns(tmp_path, num_
 
 
 def test_run_iqtree_direct_3di_uses_morph_and_remaps_gtr20(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
+    monkeypatch.delenv("CSUBST_TMPDIR", raising=False)
+    scratch = tmp_path / "system"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     rooted_tree = ete.PhyloNode("(A:1,B:1)R;", format=1)
     tip_alignment = tmp_path / "csubst_alignment_3di_tip_morph.fa"
     tip_alignment.write_text(">A\n0\n>B\n1\n", encoding="utf-8")
@@ -255,6 +264,9 @@ def test_run_iqtree_direct_3di_uses_morph_and_remaps_gtr20(tmp_path, monkeypatch
 
     def _fake_run(command, cwd=None):
         captured["command"] = list(command)
+        path = Path(command[command.index("-te") + 1])
+        assert path.is_relative_to(scratch)
+        assert path.read_text().strip() == ete.write_tree(rooted_tree, format=1)
         for ext in ["treefile", "state", "iqtree", "log"]:
             (tmp_path / ("csubst_alignment_3di_tip_morph.fa.{}".format(ext))).write_text(
                 "stub\n", encoding="utf-8"
@@ -272,6 +284,8 @@ def test_run_iqtree_direct_3di_uses_morph_and_remaps_gtr20(tmp_path, monkeypatch
     paths = structural_alphabet._run_iqtree_direct_3di(g=g, tip_alignment_path=prefix)
     command = captured["command"]
     assert command is not None
+    assert not list(scratch.iterdir())
+    assert command[command.index("-s") + 1] == prefix
     seqtype_index = command.index("--seqtype")
     model_index = command.index("-m")
     assert command[seqtype_index + 1] == "MORPH"

@@ -894,9 +894,7 @@ def _run_iqtree_direct_3di(g, tip_alignment_path):
     path_state = output_prefix + ".state"
     path_iqtree = output_prefix + ".iqtree"
     path_log = output_prefix + ".log"
-    file_tree = runtime.temp_path("tmp.csubst.3di.nwk")
-    tree.write_tree(g["rooted_tree"], outfile=file_tree, add_numerical_label=False)
-    try:
+    with tree.temporary_iqtree_newick(g["rooted_tree"]) as file_tree:
         model, did_remap_gtr20 = _normalize_direct_iqtree_model(g.get("sa_iqtree_model", "GTR"))
         if did_remap_gtr20:
             print(
@@ -925,9 +923,6 @@ def _run_iqtree_direct_3di(g, tip_alignment_path):
         if returncode != 0:
             txt = "Direct 3Di IQ-TREE did not finish safely (exit code {})."
             raise AssertionError(txt.format(returncode))
-    finally:
-        if os.path.exists(file_tree):
-            os.remove(file_tree)
     ckp_path = str(tip_alignment_path) + ".ckp.gz"
     if os.path.exists(ckp_path) and not expectation_3di.required(g):
         os.remove(ckp_path)

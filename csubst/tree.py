@@ -5,10 +5,13 @@ import itertools
 import os
 import re
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 from hashlib import sha256
 from importlib import import_module
 
+from csubst import runtime
 from csubst import sequence
 from csubst import ete
 
@@ -618,6 +621,21 @@ def write_tree(tree, outfile='csubst_tree.nwk', add_numerical_label=True):
         for node in tree2.traverse():
             node.name = (node.name or '') + '|' + str(ete.get_prop(node, "numerical_label"))
     ete.write_tree(tree2, format=1, outfile=outfile)
+
+
+@contextmanager
+def temporary_iqtree_newick(rooted_tree):
+    """Keep a private Newick path readable for the duration of an IQ-TREE call."""
+    directory = runtime.get_run_tempdir() or runtime._configured_tempdir()
+    if directory is not None:
+        directory = os.path.abspath(directory)
+        os.makedirs(directory, exist_ok=True)
+    # ETE writes by pathname, so isolate the write as well as the child read.
+    with tempfile.TemporaryDirectory(prefix='.csubst-newick-', dir=directory) as work:
+        path = os.path.join(work, 'tree.nwk')
+        write_tree(rooted_tree, outfile=path, add_numerical_label=False)
+        yield path
+
 
 def is_ete_plottable():
     try:

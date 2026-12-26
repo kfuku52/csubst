@@ -599,15 +599,13 @@ def _run_guarded_hybrid(g, command, prefix, previous_check):
 
 
 def run_iqtree_ancestral(g, force_notree_run=False, previous_omega_check=None):
-    file_tree = runtime.temp_path('tmp.csubst.nwk')
-    tree.write_tree(g['rooted_tree'], outfile=file_tree, add_numerical_label=False)
-    g = runtime.ensure_iqtree_layout(g, create_dir=True)
-    iqtree_prefix = runtime.infer_iqtree_output_prefix(
-        alignment_file=g.get('alignment_file', ''),
-        iqtree_outdir=g['iqtree_outdir'],
-        create_dir=True,
-    )
-    try:
+    with tree.temporary_iqtree_newick(g['rooted_tree']) as file_tree:
+        g = runtime.ensure_iqtree_layout(g, create_dir=True)
+        iqtree_prefix = runtime.infer_iqtree_output_prefix(
+            alignment_file=g.get('alignment_file', ''),
+            iqtree_outdir=g['iqtree_outdir'],
+            create_dir=True,
+        )
         is_consistent = tree.is_consistent_tree_and_aln(g=g)
         if is_consistent:
             command = [g['iqtree_exe'], '-s', g['alignment_file'], '-te', file_tree,
@@ -642,9 +640,6 @@ def run_iqtree_ancestral(g, force_notree_run=False, previous_omega_check=None):
                 and g.get('scan_observation', 'marginal') == 'marginal'
                 and not keep_model_precision):
             Path(iqtree_prefix + '.ckp.gz').unlink(missing_ok=True)
-    finally:
-        if os.path.exists(file_tree):
-            os.remove(file_tree)
     return None
 
 def read_state(g):
