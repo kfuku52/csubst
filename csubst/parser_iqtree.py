@@ -500,8 +500,7 @@ def write_dataset_iqtree_manifest(
     state_path,
     genetic_code=1,
 ):
-    with open(rooted_tree_path, encoding='utf-8') as handle:
-        rooted_tree = ete.PhyloNode(handle.read(), format=1)
+    rooted_tree = tree.read_rooted_newick(rooted_tree_path, option='dataset tree')
     model_pattern = re.compile(r'^\s*Model of substitution:\s*(.+?)\s*$')
     iqtree_model = ''
     with open(iqtree_report_path, encoding='utf-8', errors='replace') as handle:

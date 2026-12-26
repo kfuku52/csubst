@@ -221,6 +221,40 @@ def test_valid_gzip_with_stale_cache_still_refits(tmp_path, monkeypatch, change)
     assert calls == ["check", "fit"]
 
 
+def test_dataset_manifest_hashes_literal_newick_despite_matching_filename(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    g, alignment = _gzip_inputs(tmp_path)
+    newick = "(A:1,B:1)literal;"
+    tree_path = tmp_path / "tree.nwk"
+    tree_path.write_text(newick)
+    (tmp_path / newick).write_text("(A:9,B:9)other;")
+
+    manifest = parser_iqtree.write_dataset_iqtree_manifest(
+        alignment, tree_path, g["path_iqtree_iqtree"], g["path_iqtree_state"]
+    )
+    observed = pathlib.Path(manifest).read_bytes()
+    g["rooted_tree"] = ete.parse_newick_text(newick)
+    expected = pathlib.Path(parser_iqtree._write_iqtree_manifest(g)).read_bytes()
+    assert observed == expected
+
+
+def test_dataset_manifest_rejects_filename_as_newick_without_overwriting(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    g, alignment = _gzip_inputs(tmp_path)
+    manifest = pathlib.Path(parser_iqtree._write_iqtree_manifest(g))
+    original = manifest.read_bytes()
+    tree_path = tmp_path / "tree.nwk"
+    tree_path.write_text("other.nwk")
+    (tmp_path / "other.nwk").write_text("(A:9,B:9)other;")
+
+    with pytest.raises(ValueError, match="Invalid Newick in dataset tree") as exc:
+        parser_iqtree.write_dataset_iqtree_manifest(
+            alignment, tree_path, g["path_iqtree_iqtree"], g["path_iqtree_state"]
+        )
+    assert str(tree_path) in str(exc.value)
+    assert manifest.read_bytes() == original
+
+
 def test_iqtree_manifest_invalidates_reuse_when_alignment_changes(tmp_path):
     alignment = tmp_path / "alignment.fa"
     alignment.write_text(">A\nAAA\n>B\nAAA\n", encoding="utf-8")
