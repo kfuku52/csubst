@@ -7,6 +7,61 @@ import pytest
 from cli_runner import run_csubst
 
 
+@pytest.mark.parametrize('log_file', ['.', '..', '../../alias.log'])
+def test_log_cannot_be_a_planned_output_directory(tmp_path, log_file):
+    outdir = tmp_path / 'new' / 'output'
+    if log_file == '../../alias.log':
+        (tmp_path / 'alias.log').symlink_to(outdir.parent, target_is_directory=True)
+    result = run_csubst(['doctor', '--outdir', 'new/output', '--log_file', log_file], tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert f'--log_file must not be a directory: {(outdir / log_file).resolve()}' in result.stderr
+    assert 'Traceback' not in result.stderr
+    assert not outdir.parent.exists()
+
+
+@pytest.mark.parametrize('kind', ['directory', 'symlink', 'default'])
+def test_log_cannot_be_an_existing_directory(tmp_path, kind):
+    outdir = tmp_path / 'output'
+    directory = outdir / 'csubst.log' if kind == 'default' else tmp_path / 'logs'
+    directory.mkdir(parents=True)
+    log = directory
+    if kind == 'symlink':
+        log = tmp_path / 'alias.log'
+        log.symlink_to(directory, target_is_directory=True)
+    args = ['doctor', '--outdir', str(outdir)]
+    if kind != 'default':
+        args += ['--log_file', str(log)]
+    before = set(tmp_path.rglob('*'))
+    result = run_csubst(args, tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert f'--log_file must not be a directory: {directory.resolve()}' in result.stderr
+    assert 'Traceback' not in result.stderr
+    assert set(tmp_path.rglob('*')) == before
+
+
+def test_log_directory_preserves_parse_error(tmp_path):
+    result = run_csubst(['doctor', '--threads', 'invalid', '--outdir', '.', '--log_file', '.'], tmp_path)
+    assert result.returncode == 2
+    assert 'argument --threads' in result.stderr
+    assert f'--log_file must not be a directory: {tmp_path.resolve()}' in result.stderr
+    assert 'Traceback' not in result.stderr
+
+
+@pytest.mark.parametrize('log_file', ['logs/run.log', '../out', '../alias.log', os.devnull])
+def test_doctor_accepts_non_directory_logs(tmp_path, log_file):
+    (tmp_path / 'input.fa').write_text('>A\nATGGCT\n>B\nATGGCC\n')
+    (tmp_path / 'tree.nwk').write_text('(A:0.1,B:0.1);')
+    if log_file == '../alias.log':
+        (tmp_path / 'target.log').touch()
+        (tmp_path / 'alias.log').symlink_to('target.log')
+    result = run_csubst(['doctor', '--alignment_file', 'input.fa', '--rooted_tree_file', 'tree.nwk',
+                         '--check_iqtree_exe', 'no', '--outdir', 'output', '--log_file', log_file], tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'output/csubst_doctor_summary.json').is_file()
+    if log_file != os.devnull:
+        assert 'CSUBST end:' in (tmp_path / 'output' / log_file).read_text()
+
+
 @pytest.mark.parametrize('input_option,alias,parse_error', [
     ('alignment_file', alias, error)
     for alias in ('same', 'symlink', 'hardlink')

@@ -4,6 +4,7 @@ import argparse
 import os
 import re
 from collections.abc import Iterator, Sequence
+from pathlib import Path
 
 from csubst import local_search_config, output_safety, runtime
 
@@ -103,6 +104,12 @@ def validate_log_destination(log_path, parser, args, argv):
 
 
 def validate_output_destinations(layout, args, protected):
+    log_path = Path(layout['log_file']).resolve()
+    outdir = Path(layout['outdir']).resolve()
+    # Creating the output tree also makes each missing ancestor a directory.
+    if log_path.is_dir() or outdir.is_relative_to(log_path):
+        raise ValueError(f'--log_file must not be a directory: {log_path}')
+
     command = getattr(args, 'subcommand', '')
     suffixes = []
     if command == 'dataset':

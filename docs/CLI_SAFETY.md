@@ -8,6 +8,11 @@ collision exits with status 2 and leaves the input unchanged. Use a separate
 log filename; do not redirect the shell's stdout/stderr onto an input file,
 because shell redirection happens before CSUBST can check it.
 
+If the log path (including the default `<prefix>.log`) resolves to an existing
+directory, `--outdir` itself, or any ancestor of `--outdir`, CSUBST exits with
+status 2. For successfully parsed commands, this check runs before directory
+creation. Nested log paths such as `logs/run.log` are valid.
+
 For an explicit `--iqtree_state` or an inferred state, CSUBST also protects
 the matching checkpoint and `<state-path>.csubst-manifest.json` from log and
 output collisions. A new IQ-TREE fit can replace its own provenance manifest
