@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 import copy
+import io
 import re
 import sys
 import time
@@ -741,6 +742,23 @@ def get_foreground_ids(g, write=True):
                     f.write(str(x)+'\n')
     return g
 
+def _read_foreground_columns(source, **options):
+    # Read the header as literal data before pandas renames blank or duplicate labels.
+    header = pd.read_csv(source, header=None, nrows=1, dtype=str, na_filter=False, **options)
+    traits = header.iloc[0, 1:].tolist()
+    seen = set()
+    for column, trait in enumerate(traits, start=2):
+        context = f'With --fg_format 2, --foreground column {column}'
+        if not trait.strip():
+            raise ValueError(f'{context} has a blank trait name.')
+        if trait == 'name':
+            raise ValueError(f'{context} uses "name", which is reserved for the first column.')
+        if trait in seen:
+            raise ValueError(f'{context} has a duplicate trait name {trait!r}. Trait names must be unique.')
+        seen.add(trait)
+    return ['name'] + traits
+
+
 def read_foreground_file(g):
     # Convert only the pattern column so pandas still infers lineage IDs and missing values.
     if g['fg_format'] == 1:
@@ -753,9 +771,20 @@ def read_foreground_file(g):
         fg_df = fg_df.iloc[:,[1,0]]
         fg_df.columns = ['name','PLACEHOLDER']
     elif g['fg_format'] == 2:
+        options = dict(sep='\t', comment='#', skip_blank_lines=True)
+        source = g['foreground']
+        if hasattr(source, 'read'):
+            # Replay only the caller's remaining input, even for nonseekable streams.
+            snapshot = io.BytesIO()
+            while chunk := source.read(64 * 1024):
+                snapshot.write(chunk.encode('utf-8') if isinstance(chunk, str) else chunk)
+            snapshot.seek(0)
+            source = snapshot
         try:
-            fg_df = pd.read_csv(g['foreground'], sep='\t', comment='#', skip_blank_lines=True,
-                                header=0, converters={0: str})
+            columns = _read_foreground_columns(source, **options)
+            if isinstance(source, io.BytesIO):
+                source.seek(0)
+            fg_df = pd.read_csv(source, header=0, names=columns, converters={0: str}, **options)
         except pd.errors.ParserError as exc:
             raise ValueError(f'With --fg_format 2, check for mismatched columns in --foreground. {exc}') from exc
         # pandas can turn extra fields in the first row into an implicit index or MultiIndex.
@@ -763,11 +792,10 @@ def read_foreground_file(g):
             raise ValueError('With --fg_format 2, the first data row in --foreground has more columns than the header.')
         if fg_df.shape[1]<2:
             txt = 'With --fg_format 2, --foreground file should be a tab-separated table with a header line and 2 or more columns. '
-            txt += 'Header names should be "name", "TRAIT1", "TRAIT2", ..., where any trait names are allowed. '
+            txt += 'Trait names must be unique and nonblank. "name" is reserved for the first column. '
             txt += 'First column = Regex-compatible sequence names; Second column and after = lineage IDs (0 = background)'
             raise ValueError(txt)
-        fg_df.columns = ['name'] + fg_df.columns[1:len(fg_df.columns)].tolist()
-        txt = 'Trait names in --foreground file: {}'.format(', '.join(fg_df.columns[1:len(fg_df.columns)].tolist()))
+        txt = 'Trait names in --foreground file: {}'.format(', '.join(columns[1:]))
         print(txt, flush=True)
     if fg_df.iloc[:, 0].fillna('').eq('').any():
         raise ValueError('Missing sequence name or regular expression in --foreground file.')

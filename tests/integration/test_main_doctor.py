@@ -263,6 +263,31 @@ def test_main_doctor_treats_string_zero_foreground_rows_as_background(tmp_path):
     assert "matched 1 leaves" in row["message"]
 
 
+@pytest.mark.parametrize("contents", [
+    "taxon\tname\ns1\t1\n",
+    "taxon\tx\tx\ns1\t1\t2\n",
+    "taxon\t\ns1\t1\n",
+])
+def test_doctor_reports_ambiguous_trait_headers(tmp_path, contents):
+    _write_doctor_inputs(tmp_path)
+    path = tmp_path / "foreground.txt"
+    path.write_text(contents, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Doctor checks found issues.*foreground_parse"):
+        main_doctor.main_doctor(_base_doctor_config(tmp_path, fg_format=2))
+
+    report = tmp_path / "doctor/csubst_doctor_summary"
+    df = pd.read_csv(report.with_suffix(".tsv"), sep="\t", keep_default_na=False)
+    payload = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
+    assert df.to_dict("records") == payload["rows"]
+    assert payload["counts"]["fail"] == 1
+    error = df.set_index("check_name").loc["foreground_parse"]
+    assert error["status"] == "fail" and error["path"] == str(path)
+    assert "--foreground" in error["message"] and "--fg_format 2" in error["message"]
+    manifest = pd.read_csv(tmp_path / "doctor/csubst_outputs.tsv", sep="\t")
+    assert {"doctor_summary_tsv", "doctor_summary_json", "output_manifest"} <= set(manifest["output_kind"])
+
+
 @pytest.mark.parametrize("rows, count", [
     ("1\ts|s2\n", 1),
     ("1\t(?i)S1\n", 1),

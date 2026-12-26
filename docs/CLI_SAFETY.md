@@ -201,9 +201,12 @@ column of `--fg_format 1` and the first column of `--fg_format 2`. Names such
 as `001`, `NA`, `null`, `1e3`, and `True` keep their spelling. Empty names
 are invalid. In lineage columns, zero and missing values still mean background.
 
-For `--fg_format 2`, include a header with one column for sequence names and
-one for each trait. CSUBST rejects rows with more fields than the header
-before matching any names.
+For `--fg_format 2`, the first column can have any heading, such as `taxon`.
+CSUBST calls it `name` internally. Each remaining column needs a unique,
+nonblank trait name. Only the exact spelling `name` is reserved. Labels such
+as `NA`, `001`, and `x.1` keep their spelling. CSUBST rejects ambiguous headers
+and rows wider than the header before matching names. `doctor` records these
+errors as `foreground_parse` and writes its reports.
 
 Foreground selection and `doctor` require each regular expression to match
 the entire tree leaf name. For example, `A|B` matches only `A` and `B`, and

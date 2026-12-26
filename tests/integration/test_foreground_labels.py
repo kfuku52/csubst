@@ -1,4 +1,7 @@
 
+import gzip
+import io
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -119,6 +122,70 @@ def test_read_foreground_file_rejects_invalid_fg_format2_shape(tmp_path):
     g = {"foreground": str(foreground_file), "fg_format": 2}
     with pytest.raises(ValueError, match="--fg_format 2"):
         foreground.read_foreground_file(g)
+
+
+@pytest.mark.parametrize("header, reason", [
+    ("taxon\tname", "reserved"),
+    ('name\t"name"', "reserved"),
+    ('taxon\tx\t"x"', "duplicate"),
+    ("taxon\t", "blank"),
+    ('taxon\t"  "\tx', "blank"),
+])
+def test_read_foreground_file_rejects_ambiguous_trait_headers(tmp_path, header, reason):
+    path = tmp_path / "foreground.tsv"
+    path.write_text("# comment\n\n" + header + "\nA" + "\t1" * header.count("\t") + "\n", encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
+        foreground.read_foreground_file({"foreground": str(path), "fg_format": 2})
+    message = str(exc.value)
+    assert "--foreground" in message and "--fg_format 2" in message
+    assert reason in message.lower()
+
+
+def test_read_foreground_file_preserves_literal_trait_headers(tmp_path):
+    path = tmp_path / "foreground.tsv.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as handle:
+        handle.write('# comment\n\ntaxon\tNA\tNaN\t001\tx\tx.1\tName\t"形質\t#1"\n'
+                     '001\t7\tNA\t1\t2\t3\t4\t5\n')
+    result = foreground.read_foreground_file({"foreground": str(path), "fg_format": 2})
+    assert result.columns.tolist() == ["name", "NA", "NaN", "001", "x", "x.1", "Name", "形質\t#1"]
+    assert result.at[0, "name"] == "001"
+    assert result.at[0, "NA"] == 7
+    assert pd.isna(result.at[0, "NaN"])
+
+
+@pytest.mark.parametrize("binary", [False, True], ids=["text", "bytes"])
+def test_read_foreground_file_uses_current_stream_position(binary):
+    prefix = "ignore\tname\n"
+    contents = prefix + '# comment\n\ntaxon\tNA\t"形質\t#1"\n001\t7\tNA\nNA\t2\t1\n'
+    stream = io.BytesIO(contents.encode()) if binary else io.StringIO(contents)
+    stream.seek(len(prefix))
+    result = foreground.read_foreground_file({"foreground": stream, "fg_format": 2})
+    assert not stream.closed
+    expected = pd.DataFrame({"name": ["001", "NA"], "NA": [7, 2], "形質\t#1": [np.nan, 1]})
+    pd.testing.assert_frame_equal(result, expected)
+
+
+def test_read_foreground_file_accepts_nonseekable_stream():
+    chunks = iter(["taxon\tx", ".1\nA\t", "7\n", ""])
+
+    class Stream(io.TextIOBase):
+        def readable(self):
+            return True
+
+        def read(self, size):
+            return next(chunks)  # Any further read after EOF fails.
+
+    stream = Stream()
+    result = foreground.read_foreground_file({"foreground": stream, "fg_format": 2})
+    assert not stream.closed
+    pd.testing.assert_frame_equal(result, pd.DataFrame({"name": ["A"], "x.1": [7]}))
+
+
+def test_read_foreground_file_leaves_invalid_stream_open():
+    stream = io.StringIO('taxon\tx\t"x"\nA\t1\t2\n')
+    with pytest.raises(ValueError, match=r"--fg_format 2.*--foreground.*duplicate"):
+        foreground.read_foreground_file({"foreground": stream, "fg_format": 2})
+    assert not stream.closed
 
 
 @pytest.mark.parametrize("rows", [
