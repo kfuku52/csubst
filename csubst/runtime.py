@@ -2,6 +2,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import weakref
 from collections.abc import MutableMapping
@@ -13,7 +14,8 @@ from csubst import output_safety
 
 _RUN_TMPDIR_ENV = "CSUBST_RUN_TMPDIR"
 _RUN_TMPDIR_PREFIX = ".csubst_tmp_"
-_owned_tempdirs: set[tuple[int, str]] = set()
+_RMTREE_SUPPORTS_DIR_FD = sys.version_info >= (3, 11) and shutil.rmtree.avoids_symlink_attacks
+_owned_tempdirs: dict[tuple[int, str], tuple[os.stat_result, int | None]] = {}
 _DEFAULT_OUTPUT_DIR = "."
 _DEFAULT_OUTPUT_PREFIX = "csubst"
 _DEFAULT_IQTREE_OUTDIR = "csubst_iqtree"
@@ -305,10 +307,27 @@ def get_run_tempdir(create=False, base_dir=None):
     if base_dir is None:
         base_dir = _configured_tempdir()
     if base_dir is not None:
+        base_dir = os.path.abspath(base_dir)
         os.makedirs(base_dir, exist_ok=True)
     path = tempfile.mkdtemp(prefix=_RUN_TMPDIR_PREFIX, dir=base_dir)
-    _owned_tempdirs.add((os.getpid(), path))
-    os.environ[_RUN_TMPDIR_ENV] = path
+    original = os.lstat(path)
+    key = (os.getpid(), path)
+    fd = None
+    try:
+        # Pin the inode until cleanup so rmdir followed by mkdir cannot reuse it.
+        if hasattr(os, "O_DIRECTORY"):
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+            if not os.path.samestat(original, os.fstat(fd)):
+                raise OSError(f"Run temporary directory replaced during creation: {path}")
+        _owned_tempdirs[key] = original, fd
+        os.environ[_RUN_TMPDIR_ENV] = path
+    except BaseException:
+        _owned_tempdirs.pop(key, None)
+        try:
+            _rmdir_if_unchanged(path, original)
+        finally:
+            _release_run_tempdir(path, fd)
+        raise
     return path
 
 
@@ -365,13 +384,34 @@ def temp_path(path):
     return os.path.join(run_tmpdir, os.path.basename(path_txt))
 
 
-def _cleanup_owned_tempdir(path):
-    key = (os.getpid(), path)
-    if key in _owned_tempdirs:
-        _owned_tempdirs.remove(key)
-        shutil.rmtree(path, ignore_errors=True)
+def _rmdir_if_unchanged(path, original):
+    with suppress(OSError):
+        if os.path.samestat(original, os.lstat(path)):
+            os.rmdir(path)
+
+
+def _release_run_tempdir(path, fd):
+    if fd is not None:
+        os.close(fd)
     if get_run_tempdir() == path:
         os.environ.pop(_RUN_TMPDIR_ENV, None)
+
+
+def _cleanup_owned_tempdir(path):
+    original, fd = _owned_tempdirs.pop((os.getpid(), path), (None, None))
+    try:
+        with suppress(OSError):
+            if original is None or not os.path.samestat(original, os.lstat(path)):
+                return
+            if fd is not None and _RMTREE_SUPPORTS_DIR_FD:
+                # A path swap must not redirect recursion. "." can't itself be
+                # removed, so check the name again before removing the root.
+                shutil.rmtree(".", dir_fd=fd, ignore_errors=True)
+                _rmdir_if_unchanged(path, original)
+            else:
+                shutil.rmtree(path, ignore_errors=True)
+    finally:
+        _release_run_tempdir(path, fd)
 
 
 def cleanup_run_tempdir():

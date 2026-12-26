@@ -24,6 +24,84 @@ def test_run_tempdir_cleanup_uses_original_directory(tmp_path, monkeypatch):
     assert borrowed.is_dir()
 
 
+@pytest.mark.parametrize("replacement", ["directory", "file", "symlink"])
+def test_run_tempdir_cleanup_preserves_renamed_directory_and_replacement(tmp_path, monkeypatch, replacement):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", "")
+    with runtime.run_tempdir_context(base_dir=tmp_path) as owned:
+        path = Path(owned)
+        (path / "original").write_bytes(b"run data")
+        moved = path.rename(tmp_path / "moved")
+        if replacement == "directory":
+            path.mkdir()
+            (path / "sentinel").write_bytes(b"keep")
+        elif replacement == "file":
+            path.write_bytes(b"keep")
+        else:
+            path.symlink_to(moved, target_is_directory=True)
+
+    assert "CSUBST_RUN_TMPDIR" not in os.environ
+    assert (moved / "original").read_bytes() == b"run data"
+    if replacement == "directory":
+        assert (path / "sentinel").read_bytes() == b"keep"
+    elif replacement == "file":
+        assert path.read_bytes() == b"keep"
+    else:
+        assert path.is_symlink() and path.samefile(moved)
+
+
+@pytest.mark.parametrize("recreate", [False, True], ids=["original", "recreated"])
+def test_cleanup_run_tempdir_removes_only_the_original_directory(tmp_path, monkeypatch, recreate):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", "")
+    path = Path(runtime.get_run_tempdir(create=True, base_dir=tmp_path))
+    if recreate:
+        path.rmdir()
+        path.mkdir()
+    sentinel = path / "sentinel"
+    sentinel.write_bytes(b"keep")
+    runtime.cleanup_run_tempdir()
+    assert "CSUBST_RUN_TMPDIR" not in os.environ
+    if recreate:
+        assert sentinel.read_bytes() == b"keep"
+    else:
+        assert not path.exists()
+
+
+def test_run_tempdir_interrupted_after_replacement(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", "")
+    with pytest.raises(KeyboardInterrupt, match="interrupted"):
+        with runtime.run_tempdir_context(base_dir=tmp_path) as owned:
+            path = Path(owned)
+            moved = path.rename(tmp_path / "moved")
+            path.mkdir()
+            (path / "sentinel").write_bytes(b"keep")
+            raise KeyboardInterrupt("interrupted")
+    assert "CSUBST_RUN_TMPDIR" not in os.environ
+    assert moved.is_dir()
+    assert (path / "sentinel").read_bytes() == b"keep"
+
+
+def test_run_tempdir_relative_base_survives_chdir_and_nested_context(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSUBST_RUN_TMPDIR", "")
+    monkeypatch.chdir(tmp_path)
+    other = tmp_path / "other"
+    with runtime.run_tempdir_context(base_dir="scratch") as owned:
+        path = Path(owned)
+        assert path.parent == tmp_path / "scratch"
+        (path / "nested").mkdir()
+        (path / "nested" / "data").write_bytes(b"run data")
+        decoy = other / "scratch" / path.name
+        decoy.mkdir(parents=True)
+        (decoy / "sentinel").write_bytes(b"keep")
+        monkeypatch.chdir(other)
+        with runtime.run_tempdir_context() as nested:
+            assert nested == owned
+        assert runtime.get_run_tempdir() == owned
+        assert path.is_dir()
+    assert "CSUBST_RUN_TMPDIR" not in os.environ
+    assert not path.exists()
+    assert (decoy / "sentinel").read_bytes() == b"keep"
+
+
 def test_allocation_tempdir_preserves_run_lookup_and_ownership(tmp_path, monkeypatch):
     monkeypatch.delenv("CSUBST_RUN_TMPDIR", raising=False)
     monkeypatch.setenv("CSUBST_TMPDIR", "  ")
