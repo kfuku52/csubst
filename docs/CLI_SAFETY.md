@@ -156,6 +156,13 @@ before writing their provenance manifest. A failed refit leaves the previous
 files in place. Explicitly supplied bundles are used as provided unless a
 refit is requested. Keep the matching checkpoint and verbose IQ-TREE log.
 
+If `--alignment_file` is omitted or blank, `doctor` records an `alignment_path`
+failure and continues independent checks, including explicit IQ-TREE inputs.
+IQ-TREE paths that need the missing alignment for inference are marked `skip`.
+After writing the TSV and JSON summaries and any enabled manifest, `doctor`
+exits 2 for this failure at the default `error` level or at `warning`.
+`--doctor_fail_level never` records the same failure and exits 0.
+
 `doctor` checks the IQ-TREE executable by default even when a bundled fit can
 be reused. For a check of existing inputs without the executable check, use
 `--check_iqtree_exe no`; this does not verify that a future refit will work.

@@ -7,6 +7,65 @@ import pytest
 from cli_runner import run_csubst
 
 
+@pytest.mark.parametrize('options,expected_exit', [
+    ([], 2),
+    (['--doctor_fail_level', 'never'], 0),
+    (['--alignment_file=', '--doctor_fail_level', 'warning'], 2),
+    (['--alignment_file', '  \t', '--doctor_fail_level', 'never',
+      '--iqtree_state', 'fit.state', '--output_manifest', 'no'], 0),
+])
+def test_doctor_reports_missing_alignment(tmp_path, options, expected_exit):
+    (tmp_path / 'tree.nwk').write_text('(A:1,B:1);')
+    (tmp_path / 'fit.state').write_text('explicit states\n')
+    result = run_csubst(['doctor', '--rooted_tree_file', 'tree.nwk', '--check_iqtree_exe', 'no',
+                         *options], tmp_path)
+    assert result.returncode == expected_exit, result.stderr
+    outdir = tmp_path / 'csubst_doctor'
+    assert (outdir / 'csubst_doctor_summary.tsv').is_file()
+    assert (outdir / 'csubst_outputs.tsv').is_file() == ('--output_manifest' not in options)
+    report = json.loads((outdir / 'csubst_doctor_summary.json').read_text())
+    checks = {row['check_name']: row for row in report['rows']}
+    assert report['counts']['fail'] == 1 and report['counts']['warn'] == 0
+    assert checks['alignment_path']['status'] == 'fail'
+    assert checks['alignment_path']['severity'] == 'error'
+    assert 'Required alignment file' in checks['alignment_path']['message']
+    assert checks['tree_rooted']['status'] == 'pass'
+    assert checks['nonsyn_recode']['status'] == 'pass'
+    assert checks['iqtree_exe_check']['status'] == 'skip'
+    for suffix in ('treefile', 'state', 'rate', 'iqtree', 'log'):
+        row = checks['iqtree_' + suffix]
+        if suffix == 'state' and '--iqtree_state' in options:
+            assert row['status'] == 'pass' and row['path'] == 'fit.state'
+        else:
+            assert (row['severity'], row['status'], row['path']) == ('info', 'skip', '')
+            assert '--alignment_file' in row['message']
+    if expected_exit:
+        assert 'Doctor checks found issues: alignment_path:' in result.stderr
+        assert ' | ' not in result.stderr
+    else:
+        assert 'Doctor checks found issues' not in result.stderr
+    assert 'Traceback' not in result.stderr
+
+
+def test_blank_alignment_still_fails_search_preflight(tmp_path):
+    result = run_csubst(['search', '--alignment_file', '  ', '--outdir', 'out'], tmp_path)
+    assert result.returncode == 2
+    assert '--alignment_file should be non-empty to infer IQ-TREE outputs' in result.stderr
+    assert not (tmp_path / 'out').exists()
+
+
+def test_doctor_protects_literal_whitespace_alignment_alias(tmp_path):
+    source = tmp_path / '   '
+    source.write_bytes(b'original input\n')
+    log = tmp_path / 'alias.log'
+    log.hardlink_to(source)
+    result = run_csubst(['doctor', '--alignment_file', source.name, '--log_file', str(log),
+                         '--check_iqtree_exe', 'no'], tmp_path)
+    assert result.returncode == 2
+    assert '--log_file must not overwrite input --alignment_file' in result.stderr
+    assert source.read_bytes() == log.read_bytes() == b'original input\n'
+
+
 @pytest.mark.parametrize('log_file', ['.', '..', '../../alias.log'])
 def test_log_cannot_be_a_planned_output_directory(tmp_path, log_file):
     outdir = tmp_path / 'new' / 'output'
@@ -93,7 +152,8 @@ def test_log_collision_preserves_inputs(tmp_path, input_option, alias, parse_err
     assert 'Traceback' not in result.stderr
 
 
-def test_log_collision_protects_inferred_iqtree_input(tmp_path):
+@pytest.mark.parametrize('extra_args', [[], ['--alignment_file', '  ']])
+def test_log_collision_protects_inferred_iqtree_input(tmp_path, extra_args):
     from csubst.runtime import infer_iqtree_output_prefix
 
     alignment = tmp_path / 'input.fa'
@@ -103,7 +163,7 @@ def test_log_collision_protects_inferred_iqtree_input(tmp_path):
     state_path = infer_iqtree_output_prefix(str(alignment), str(iqtree_dir), base_dir=tmp_path) + '.state'
     state = Path(state_path)
     state.write_text('keep precomputed ancestral states\n')
-    result = run_csubst(['doctor', '--alignment_file', str(alignment),
+    result = run_csubst(['doctor', '--alignment_file', str(alignment), *extra_args, '--check_iqtree_exe', 'no',
                          '--iqtree_outdir', str(iqtree_dir), '--log_file', str(state)], tmp_path)
     assert result.returncode == 2
     assert state.read_text() == 'keep precomputed ancestral states\n'
@@ -161,14 +221,15 @@ def test_log_collision_preserves_iqtree_manifest(tmp_path, state_source, alias, 
     assert 'Traceback' not in result.stderr
 
 
-def test_doctor_output_cannot_overwrite_iqtree_manifest(tmp_path):
+@pytest.mark.parametrize('alignment', ['input.fa', '   '])
+def test_doctor_output_cannot_overwrite_iqtree_manifest(tmp_path, alignment):
     (tmp_path / 'input.fa').write_text('>A\nATGGCT\n>B\nATGGCC\n')
     (tmp_path / 'tree.nwk').write_text('(A:0.1,B:0.1);')
     manifest = tmp_path / 'fit.state.csubst-manifest.json'
     manifest.write_bytes(b'previous provenance\n')
     summary = tmp_path / 'csubst_doctor_summary.json'
     summary.hardlink_to(manifest)
-    result = run_csubst(['doctor', '--alignment_file', 'input.fa', '--rooted_tree_file', 'tree.nwk',
+    result = run_csubst(['doctor', '--alignment_file', alignment, '--rooted_tree_file', 'tree.nwk',
                          '--check_iqtree_exe', 'no', '--iqtree_state', 'fit.state', '--outdir', str(tmp_path)], tmp_path)
     assert result.returncode == 2
     assert 'Output must not overwrite input IQ-TREE provenance manifest' in result.stderr

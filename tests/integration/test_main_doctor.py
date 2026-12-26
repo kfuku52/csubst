@@ -84,6 +84,36 @@ def test_main_doctor_writes_summary_outputs_for_valid_inputs(tmp_path):
     assert (manifest_df["output_kind"] == "output_manifest").any()
 
 
+@pytest.mark.parametrize("level", ["error", "warning"])
+def test_doctor_checks_explicit_iqtree_inputs_without_alignment(tmp_path, level):
+    _write_doctor_inputs(tmp_path)
+    g = _base_doctor_config(
+        tmp_path, alignment_file="", doctor_fail_level=level,
+        iqtree_rate=str(tmp_path / "missing.rate"), iqtree_treefile=str(tmp_path),
+    )
+
+    with pytest.raises(ValueError, match="Doctor checks found issues") as exc:
+        main_doctor.main_doctor(g)
+
+    report = tmp_path / "doctor/csubst_doctor_summary"
+    df = pd.read_csv(report.with_suffix(".tsv"), sep="\t", keep_default_na=False)
+    payload = json.loads(report.with_suffix(".json").read_text())
+    assert list(df.columns) == ["check_name", "severity", "status", "path", "message"]
+    assert df.to_dict("records") == payload["rows"]
+    assert df["check_name"][:3].tolist() == ["alignment_path", "iqtree_treefile", "iqtree_rate"]
+    checks = df.set_index("check_name")
+    assert checks.loc["alignment_path", "path"] == ""
+    assert checks.loc["iqtree_treefile", "status"] == "fail"
+    assert "not a regular file" in checks.loc["iqtree_treefile", "message"]
+    assert checks.loc["iqtree_rate", "status"] == "warn"
+    for name in ("iqtree_state", "iqtree_iqtree", "iqtree_log", "tree_rooted",
+                 "foreground_trait_PLACEHOLDER_matches", "nonsyn_recode"):
+        assert checks.loc[name, "status"] == "pass"
+    assert "alignment_path" in str(exc.value) and "iqtree_treefile" in str(exc.value)
+    assert ("iqtree_rate" in str(exc.value)) == (level == "warning")
+    assert "iqtree_exe_check" not in str(exc.value)
+
+
 @pytest.mark.parametrize("cache_mode", ["yes", "auto"])
 def test_main_doctor_rejects_directories_before_parsing(tmp_path, cache_mode):
     g = _base_doctor_config(tmp_path, nonsyn_recode="3di20", sa_state_cache=cache_mode)

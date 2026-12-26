@@ -29,10 +29,11 @@ def input_paths(
     comes from the parser so new file options receive the same protection.
     """
     actions = list(_path_actions(parser))
+    subcommand = str(getattr(args, 'subcommand', ''))
     defaults = {}
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
-            command = action.choices.get(str(getattr(args, 'subcommand', '')))
+            command = action.choices.get(subcommand)
             if command is not None:
                 defaults.update({item.dest: item.default for item in _path_actions(command)})
     paths: dict[str, set[str]] = {}
@@ -60,6 +61,9 @@ def input_paths(
     inferred = {suffix for suffix in ('treefile', 'state', 'rate', 'iqtree', 'log')
                 if 'infer' in paths.get('iqtree_' + suffix, {'infer'})}
     for alignment in alignments:
+        if subcommand == 'doctor' and not alignment.strip():
+            # Doctor reports the missing path and still checks other inputs.
+            continue
         for outdir in iqtree_outdirs:
             prefix = runtime.infer_iqtree_output_prefix(alignment, outdir)
             for suffix in ('treefile', 'state', 'rate', 'iqtree', 'log'):
@@ -74,6 +78,9 @@ def input_paths(
             continue
         for value in values:
             if value.strip() == '':
+                # A supplied whitespace-only filename can still alias an output.
+                if subcommand == 'doctor' and value and dest in ('alignment_file', 'full_cds_alignment_file'):
+                    yield 'input --' + dest, value
                 continue
             if value == 'infer' and dest in inferred_iqtree_inputs:
                 continue

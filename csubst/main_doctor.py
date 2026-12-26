@@ -290,26 +290,21 @@ def _summarize_foreground(rows, g, tree_summary):
 
 
 def _summarize_iqtree_paths(rows, g):
-    iqtree_layout = dict(g)
-    runtime.ensure_iqtree_layout(iqtree_layout, create_dir=False)
-    inferred_prefix = runtime.infer_iqtree_output_prefix(
-        alignment_file=iqtree_layout.get("alignment_file", ""),
-        iqtree_outdir=iqtree_layout.get("iqtree_outdir", "csubst_iqtree"),
-    )
-    files = {
-        "iqtree_treefile": g.get("iqtree_treefile", ""),
-        "iqtree_state": g.get("iqtree_state", ""),
-        "iqtree_rate": g.get("iqtree_rate", ""),
-        "iqtree_iqtree": g.get("iqtree_iqtree", ""),
-        "iqtree_log": g.get("iqtree_log", ""),
-    }
-    for key in list(files):
-        if str(files[key]).strip().lower() == "infer":
-            extension = key.replace("iqtree_", "", 1)
-            files[key] = inferred_prefix + "." + extension
+    alignment = _normalize_path(g.get("alignment_file"))
+    inferred_prefix = None
     missing = list()
-    for key, path in files.items():
-        path_txt = _normalize_path(path)
+    for suffix in ("treefile", "state", "rate", "iqtree", "log"):
+        key = "iqtree_" + suffix
+        path_txt = _normalize_path(g.get(key))
+        if path_txt.lower() == "infer":
+            if not alignment:
+                _skip(rows, key, "Cannot infer this IQ-TREE path without --alignment_file.")
+                continue
+            if inferred_prefix is None:
+                inferred_prefix = runtime.infer_iqtree_output_prefix(
+                    alignment_file=alignment, iqtree_outdir=g.get("iqtree_outdir"),
+                )
+            path_txt = inferred_prefix + "." + suffix
         if path_txt == "":
             _warn(rows, key, "Path was empty.", path=path_txt)
             missing.append(key)
@@ -425,16 +420,12 @@ def _write_doctor_output_manifest(g, summary_tsv, summary_json):
     return manifest_path
 
 
-def _should_fail(df, fail_level):
+def _failing_checks(df, fail_level):
     level = str(fail_level).strip().lower()
-    if level == "never":
-        return False
-    if df.shape[0] == 0:
-        return False
-    max_rank = max([_SEVERITY_RANK.get(sev, 0) for sev in df["severity"].tolist()])
-    if level == "warning":
-        return max_rank >= _SEVERITY_RANK["warning"]
-    return max_rank >= _SEVERITY_RANK["error"]
+    if level == "never" or df.empty:
+        return df.iloc[:0]
+    threshold = _SEVERITY_RANK["warning" if level == "warning" else "error"]
+    return df.loc[df["severity"].map(_SEVERITY_RANK) >= threshold, ["check_name", "message"]]
 
 
 def main_doctor(g):
@@ -455,8 +446,8 @@ def main_doctor(g):
     num_fail = int((df["status"] == "fail").sum()) if df.shape[0] > 0 else 0
     num_skip = int((df["status"] == "skip").sum()) if df.shape[0] > 0 else 0
     print("Doctor summary: pass={}, warn={}, fail={}, skip={}".format(num_pass, num_warn, num_fail, num_skip), flush=True)
-    if _should_fail(df=df, fail_level=g.get("doctor_fail_level", "error")):
-        failing = df.loc[df["status"] != "pass", ["check_name", "message"]]
+    failing = _failing_checks(df=df, fail_level=g.get("doctor_fail_level", "error"))
+    if not failing.empty:
         message_bits = list()
         for _, row in failing.head(5).iterrows():
             message_bits.append("{}: {}".format(row["check_name"], row["message"]))
