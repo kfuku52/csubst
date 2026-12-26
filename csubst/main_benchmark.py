@@ -415,26 +415,71 @@ def _file_identity(path):
     return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
 
 
+def _cb_summary_usecols(cb_path, score_col, ocn_col):
+    """Project only plain, rectangular TSVs. Leave unusual inputs to the full parser."""
+    if not str(cb_path).endswith(".tsv") or not os.path.isfile(cb_path):
+        return None
+    # usecols can hide extra fields and decoding errors in discarded columns.
+    # Bound the scan even if a malformed file has no line breaks.
+    line_limit = 1024 * 1024
+    required = {score_col, ocn_col}
+    tabs = None
+    try:
+        with open(cb_path, encoding="utf-8", newline="") as handle:
+            while line := handle.readline(line_limit):
+                if len(line) == line_limit or '"' in line or "\x00" in line or line.endswith("\r"):
+                    return None
+                if tabs is None:
+                    labels = line.rstrip("\r\n").split("\t")
+                    # Below 32 columns the extra validation scan can cost more than projection saves.
+                    if len(labels) < 32:
+                        return None
+                    names = set(labels)
+                    if line.startswith("\ufeff") or "" in names or len(names) != len(labels):
+                        return None
+                    if not required.issubset(names):
+                        return None
+                    tabs = len(labels) - 1
+                elif line.count("\t") != tabs:
+                    return None
+    except UnicodeDecodeError:
+        return None
+    return required if tabs is not None else None
+
+
 def _read_cb_summary(cb_path, score_col, ocn_col, min_score, min_ocn):
     row = _empty_cb_summary(cb_path)
     if not os.path.exists(cb_path):
         return row
-    df = pd.read_csv(cb_path, sep="\t")
+    usecols = _cb_summary_usecols(cb_path, score_col, ocn_col)
+    try:
+        df = pd.read_csv(cb_path, sep="\t", usecols=usecols)
+    except IndexError:
+        if usecols is None:
+            raise
+        # pandas can misindex projected column names when warning about mixed types.
+        df = pd.read_csv(cb_path, sep="\t")
     row["cb_rows"] = int(df.shape[0])
-    if score_col in df.columns:
-        row["score_column_found"] = "Y"
-        score = pd.to_numeric(df[score_col], errors="coerce").to_numpy(dtype=float)
-        finite = np.isfinite(score)
-        row["score_finite"] = int(finite.sum())
-        if row["score_finite"] > 0:
-            row["score_max"] = float(np.nanmax(score[finite]))
-            row["score_median"] = float(np.nanmedian(score[finite]))
-    if ocn_col in df.columns:
+    has_ocn = ocn_col in df.columns
+    if has_ocn:
         row["ocn_column_found"] = "Y"
-    if (score_col in df.columns) and (ocn_col in df.columns):
-        score = pd.to_numeric(df[score_col], errors="coerce").to_numpy(dtype=float)
-        ocn = pd.to_numeric(df[ocn_col], errors="coerce").to_numpy(dtype=float)
-        is_hit = np.isfinite(score) & np.isfinite(ocn)
+    if score_col not in df.columns:
+        return row
+    row["score_column_found"] = "Y"
+    score = pd.to_numeric(df[score_col], errors="coerce").to_numpy(dtype=float)
+    finite = np.isfinite(score)
+    finite_scores = score[finite]
+    row["score_finite"] = int(finite_scores.size)
+    if finite_scores.size:
+        row["score_max"] = float(np.nanmax(finite_scores))
+        row["score_median"] = float(np.nanmedian(finite_scores))
+    del finite_scores
+    if has_ocn:
+        if ocn_col == score_col:
+            ocn = score
+        else:
+            ocn = pd.to_numeric(df[ocn_col], errors="coerce").to_numpy(dtype=float)
+        is_hit = finite & np.isfinite(ocn)
         is_hit &= (score >= float(min_score)) & (ocn >= float(min_ocn))
         row["hit_rows"] = int(is_hit.sum())
     return row
