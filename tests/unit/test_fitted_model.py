@@ -40,6 +40,17 @@ def test_command_independent_precision_and_authoritative_report(tmp_path, scheme
         assert outputs[0]['fitted_model_provenance'] == local['fitted_model_provenance']
 
 
+@pytest.mark.parametrize('strict', [False, True])
+def test_prepare_reports_truncated_checkpoint(tmp_path, strict):
+    g = context(tmp_path)
+    checkpoint = tmp_path / 'fit.ckp.gz'
+    checkpoint.write_bytes(checkpoint.read_bytes()[:-1])
+    with pytest.raises(ValueError) as exc:
+        fitted_model.prepare(g, strict=strict)
+    assert isinstance(exc.value.__cause__, EOFError)
+    assert str(exc.value) == f'Invalid gzip input {checkpoint}: {exc.value.__cause__}'
+
+
 def test_report_only_is_shared_and_strict_bootstrap_still_requires_precision(tmp_path):
     g = context(tmp_path)
     (tmp_path/'fit.ckp.gz').unlink()

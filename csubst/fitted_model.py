@@ -1,5 +1,4 @@
 """Shared fitted codon model precision and observation eligibility."""
-import gzip
 from decimal import Decimal
 import hashlib
 from pathlib import Path
@@ -7,7 +6,7 @@ import re
 
 import numpy as np
 
-from csubst import ete, parser_misc
+from csubst import ete, parser_misc, sequence_io
 
 
 def checkpoint_path(state_path):
@@ -23,7 +22,7 @@ def checkpoint_block(text, name):
 
 def _fitted_generator(g, codons):
     checkpoint = checkpoint_path(g['path_iqtree_state'])
-    with gzip.open(checkpoint, 'rt') as handle:
+    with sequence_io.open_gzip_input(str(checkpoint)) as handle:
         block = checkpoint_block(handle.read(), 'ModelCodon')
     parameters = {}
     parameter_tokens = {}

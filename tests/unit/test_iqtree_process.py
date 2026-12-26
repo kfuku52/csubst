@@ -1,6 +1,8 @@
+import gzip
 import os
 from pathlib import Path
 from unittest.mock import Mock
+import zlib
 
 import numpy as np
 import pytest
@@ -331,6 +333,19 @@ def test_fit_can_only_replace_its_own_manifest(tmp_path, monkeypatch, model, col
             with pytest.raises(ValueError, match='Output must not overwrite'):
                 parser_iqtree._write_iqtree_manifest(g)
             assert manifest.read_text() == 'previous provenance'
+
+
+def test_hybrid_omega_audit_reports_corrupt_checkpoint(tmp_path):
+    from csubst import iqtree_fit
+
+    checkpoint = tmp_path / 'fit.state.gz.ckp.gz'
+    data = bytearray(gzip.compress(b'ModelCodon:\n omega: 0.5\n'))
+    data[10] |= 0x06  # Reserved DEFLATE block type after the gzip header.
+    checkpoint.write_bytes(data)
+    with pytest.raises(ValueError) as exc:
+        iqtree_fit.audit_hybrid_omega({'path_iqtree_state': str(tmp_path / 'fit.state.gz')})
+    assert isinstance(exc.value.__cause__, zlib.error)
+    assert str(exc.value) == f'Invalid gzip input {checkpoint}: {exc.value.__cause__}'
 
 
 @pytest.mark.parametrize('retry_gain', [None, 0., 10.])

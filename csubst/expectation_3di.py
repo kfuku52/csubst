@@ -4,12 +4,11 @@ IQ-TREE 2 ModelMorph checkpoints store reversible exchangeabilities in upper
 triangle order (i, j), i < j. Read those ~10-digit values, not rounded report Qs.
 The initial implementation deliberately supports uniform GTR/GTRX (+FQ) only.
 """
-import gzip
 import re
 
 import numpy as np
 
-from csubst import ete
+from csubst import ete, sequence_io
 
 
 CONTEXT_KEYS = ('3di_q', '3di_pi', '3di_rates', '3di_branch_lengths', '3di_orders', '3di_tip_invariant_mask')
@@ -86,7 +85,7 @@ def read_context(g, paths, direct_tree, state_columns, num_site, tip_invariant_m
         raise ValueError('Unexpected IQ-TREE 3Di probability-state ordering.')
     indices = np.array([morph.index(s) for s in symbols])
     n = len(indices)
-    with gzip.open(paths['checkpoint'], 'rt') as handle:
+    with sequence_io.open_gzip_input(str(paths['checkpoint'])) as handle:
         checkpoint = handle.read()
     match = re.search(r'^ModelMorph:\n((?:[ \t].*\n)*)', checkpoint, re.M)
     rate_match = None if match is None else re.search(r'^\s+rates:\s*([^\n]+)', match[1], re.M)

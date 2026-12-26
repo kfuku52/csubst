@@ -15,12 +15,13 @@ creation. Nested log paths such as `logs/run.log` are valid.
 
 For an explicit `--iqtree_state` or an inferred state, CSUBST also protects
 the matching checkpoint and `<state-path>.csubst-manifest.json` from log and
-output collisions. For `fit.state.gz` (any case of `.gz`), preflight protects
-`fit.ckp.gz` and `fit.state.csubst-manifest.json` alongside
-`fit.state.gz.ckp.gz` and `fit.state.gz.csubst-manifest.json`. This extra
-protection does not change which files CSUBST looks up. A new IQ-TREE fit
-can replace its own provenance manifest only if the destination does not
-alias another protected input or the CLI log.
+output collisions. The expected checkpoint for `fit.state` is `fit.ckp.gz`.
+For `fit.state.gz` (any case of `.gz`), CSUBST looks for `fit.state.gz.ckp.gz`
+and `fit.state.gz.csubst-manifest.json`. In that case, preflight protects
+`fit.ckp.gz` and `fit.state.csubst-manifest.json` only against overwrites.
+CSUBST never uses these aliases as fallback inputs. A new IQ-TREE fit can
+replace its own provenance manifest only if the destination does not alias
+another protected input or the CLI log.
 
 Before launching a direct IQ-TREE fit, CSUBST checks the `--prefix` destinations
 (`.iqtree`, `.log`, `.rate`, `.state`, `.treefile`, and `.ckp.gz`). A fit can reuse
@@ -258,6 +259,10 @@ corruption and propagates ordinary I/O errors unchanged.
 If CSUBST encounters gzip corruption while reading an IQ-TREE `.state.gz`
 header or streaming its rows, the CLI reports the path and cause and exits
 with status 2. Header-only reads do not scan the rest of the file.
+
+When reading an IQ-TREE checkpoint (`.ckp.gz`) for a fitted codon model,
+hybrid omega audit, or direct 3Di model, the CLI reports the path and cause
+of gzip corruption and exits with status 2. This includes zero-byte files.
 
 Missing IQ-TREE files trigger a new fit. Reuse of inferred files requires a compatible
 provenance manifest and model. Supplying all five `--iqtree_*` files

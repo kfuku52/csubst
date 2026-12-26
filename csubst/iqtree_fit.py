@@ -1,7 +1,6 @@
 """Likelihood checks and recovery for the empirical-frequency ECMK07 hybrid."""
 
 from dataclasses import dataclass
-import gzip
 import re
 
 import numpy as np
@@ -79,7 +78,7 @@ class OmegaCheck:
 def audit_hybrid_omega(g, *, verify_refit=False):
     """Probe a fit at the IQ-TREE starting value using its exact likelihood model."""
     checkpoint_path = fitted_model.checkpoint_path(g['path_iqtree_state'])
-    with gzip.open(checkpoint_path, 'rt') as handle:
+    with sequence_io.open_gzip_input(str(checkpoint_path)) as handle:
         checkpoint = handle.read()
     block = fitted_model.checkpoint_block(checkpoint, 'ModelCodon')
     match = re.search(r'^\s+omega:\s*(\S+)', block, re.MULTILINE)

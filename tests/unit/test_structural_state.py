@@ -1,4 +1,5 @@
 from collections import OrderedDict
+import gzip
 from pathlib import Path
 import tempfile
 
@@ -6,6 +7,7 @@ import numpy as np
 import pytest
 
 from csubst import ete
+from csubst import expectation_3di
 from csubst import structural_alphabet
 from csubst import tree
 
@@ -187,6 +189,19 @@ def test_normalize_direct_iqtree_model_maps_gtr20_to_gtr():
     model_ok, remapped_ok = structural_alphabet._normalize_direct_iqtree_model("MK")
     assert model_ok == "MK"
     assert remapped_ok is False
+
+
+@pytest.mark.parametrize("data", [b"", b"not gzip"])
+def test_read_3di_context_reports_invalid_checkpoint_header(tmp_path, data):
+    report = tmp_path / "direct.iqtree"
+    report.write_text("Model of substitution: GTRX+FQ\nModel of rate heterogeneity: Uniform\n")
+    checkpoint = tmp_path / "direct.ckp.gz"
+    checkpoint.write_bytes(data)
+    paths = {"iqtree": report, "checkpoint": checkpoint}
+    with pytest.raises(ValueError) as exc:
+        expectation_3di.read_context({}, paths, None, ["p_0", "p_1"], 1, [False])
+    assert isinstance(exc.value.__cause__, gzip.BadGzipFile)
+    assert str(exc.value) == f"Invalid gzip input {checkpoint}: {exc.value.__cause__}"
 
 
 @pytest.mark.parametrize("num_states", [2, 19, 20])
