@@ -1,5 +1,7 @@
 import json
 import os
+import stat
+from contextlib import ExitStack, contextmanager
 
 import numpy as np
 import pandas as pd
@@ -216,24 +218,30 @@ def _humanize_name(value):
     return str(value).replace("_", " ")
 
 
-def _plot_parameter_overview(runs, parameter_summary, parameter_columns, metric_columns, out_path):
+def _plot_parameter_overview(runs, parameter_summary, parameter_columns, metric_columns, out_file, plot_format):
     import matplotlib
     from csubst.plotting import configure_text_rendering
 
-    configure_text_rendering(matplotlib)
-    matplotlib.use("Agg", force=True)
-    import matplotlib.pyplot as plt
+    with matplotlib.rc_context({"text.parse_math": False, "text.usetex": False}):
+        configure_text_rendering(matplotlib)
+        fig = _parameter_overview_figure(runs, parameter_summary, parameter_columns, metric_columns)
+        fig.savefig(out_file, format=plot_format, dpi=200, transparent=False)
+
+
+def _parameter_overview_figure(runs, parameter_summary, parameter_columns, metric_columns):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
 
     pass_runs = runs.loc[runs.loc[:, "status"] == "pass", :].copy() if "status" in runs.columns else runs.copy()
     n_rows = max(1, len(metric_columns) + 1)
     n_cols = max(1, len(parameter_columns))
-    fig, axes = plt.subplots(
-        n_rows,
-        n_cols,
+    # Keep the report out of pyplot's registry and leave the caller's backend alone.
+    fig = Figure(
         figsize=(max(4.2 * n_cols, 8.0), max(2.8 * n_rows, 4.0)),
-        squeeze=False,
         constrained_layout=True,
     )
+    FigureCanvasAgg(fig)
+    axes = fig.subplots(n_rows, n_cols, squeeze=False)
     point_color = "#2a6f97"
     mean_color = "#111111"
     bar_color = "#7fb069"
@@ -320,9 +328,23 @@ def _plot_parameter_overview(runs, parameter_summary, parameter_columns, metric_
         ),
         fontsize=12,
     )
-    output_safety.validate_destination(out_path)
-    fig.savefig(out_path, dpi=200, transparent=False)
-    plt.close(fig)
+    return fig
+
+
+@contextmanager
+def _stage_report(publication, path, mode, **kwargs):
+    """Close each writer now, but defer replacement until all four succeed."""
+    try:
+        permissions = os.stat(path).st_mode & 0o777
+    except FileNotFoundError:
+        permissions = None
+    creation_mode = 0o666 if permissions is None else None
+    fd, staged = publication.enter_context(runtime.atomic_output_file(path, creation_mode=creation_mode))
+    with os.fdopen(fd, mode, closefd=False, **kwargs) as handle:
+        yield handle
+    if permissions is not None:
+        runtime._set_staged_metadata(fd, staged, permissions)
+    os.fsync(fd)
 
 
 def _write_output_manifest(g, runs_tsv, summary_tsv, summary_json, overview_plot, manifest_path):
@@ -358,8 +380,25 @@ def _checked_plot_paths(g, inputs, plot_format):
     protected = list(inputs.protected_paths())
     output_safety.check_destination(g["log_file"], protected)
     protected.append(("log --log_file", g["log_file"]))
+    # Defer type errors so input and log collisions take precedence.
+    nonregular = []
     for path in paths:
-        output_safety.check_destination(path, protected)
+        try:
+            output_safety.check_destination(path, protected)
+        except OSError:
+            # samefile cannot follow some links, such as symlink loops.
+            if not os.path.islink(path):
+                raise
+            nonregular.append(path)
+            continue
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode):
+            nonregular.append(path)
+    if nonregular:
+        raise ValueError(f"Benchmark-plot destination is not a regular file: {nonregular[0]}")
     if not write_manifest:
         paths.append(None)
     return paths
@@ -408,8 +447,6 @@ def main_benchmark_plot(g):
         metric_columns=metric_columns,
     )
     runtime.ensure_output_layout(g, create_dir=True)
-    tsv.write_dataframe(runs, runs_tsv)
-    tsv.write_dataframe(parameter_summary, summary_tsv)
     payload = {
         "benchmark_dir": benchmark_dir,
         "recursive": bool(recursive),
@@ -427,15 +464,23 @@ def main_benchmark_plot(g):
         "runs": table.dataframe_records_for_json(runs),
         "parameter_summary": table.dataframe_records_for_json(parameter_summary),
     }
-    with open(summary_json, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, ensure_ascii=True, allow_nan=False)
-    _plot_parameter_overview(
-        runs=runs,
-        parameter_summary=parameter_summary,
-        parameter_columns=parameter_columns,
-        metric_columns=metric_columns,
-        out_path=overview_plot,
-    )
+    with ExitStack() as publication:
+        for frame, path in ((runs, runs_tsv), (parameter_summary, summary_tsv)):
+            with _stage_report(publication, path, "w", encoding="utf-8", newline="") as handle:
+                tsv.write_dataframe(frame, handle)
+        with _stage_report(publication, summary_json, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, ensure_ascii=True, allow_nan=False)
+        with _stage_report(publication, overview_plot, "wb") as handle:
+            _plot_parameter_overview(
+                runs=runs,
+                parameter_summary=parameter_summary,
+                parameter_columns=parameter_columns,
+                metric_columns=metric_columns,
+                out_file=handle,
+                plot_format=plot_format,
+            )
+        # Recheck final names, including aliases created while rendering.
+        _checked_plot_paths(g, inputs, plot_format)
     print("Writing benchmark-plot runs TSV: {}".format(runs_tsv), flush=True)
     print("Writing benchmark-plot summary TSV: {}".format(summary_tsv), flush=True)
     print("Writing benchmark-plot summary JSON: {}".format(summary_json), flush=True)

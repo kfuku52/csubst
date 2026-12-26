@@ -162,6 +162,22 @@ exits with status 2 and leaves earlier logs and reports intact. Use a different
 `--outdir` or `--output_prefix` if the plot manifest would replace a benchmark
 manifest. A rerun can replace its own plot manifest.
 
+`benchmark-plot` renders parameter values and metric labels as literal text.
+Before staging and again before publication, it checks that each report
+destination and the enabled manifest path are absent or regular files.
+It rejects directories, FIFOs, and symbolic links, including dangling links.
+It stages both TSVs, the summary JSON, and the PDF, PNG, or SVG overview
+beside their destinations. If a write error, rendering error, or keyboard
+interrupt stops preparation, the command removes its temporary files and
+leaves prior reports and the manifest intact. A forced termination can leave
+temporary files behind. The CLI log is written separately.
+
+Once all four reports are ready, the command replaces each file atomically.
+Existing regular reports retain their permissions. New reports follow the
+process umask. If enabled, the manifest is written afterward with final file
+sizes. There is no cross-file transaction or rollback. A failure after
+replacement starts can leave a mix of old and new files or an outdated manifest.
+
 For `inspect --plot_state_aa` and `--plot_state_codon`, use `no` or `0` to disable
 plots and `all` to plot every site. Site numbers start at `1` in the unfiltered
 alignment. Use `1` for the first site, `1,3` for separate PDF pages, or `1-3`

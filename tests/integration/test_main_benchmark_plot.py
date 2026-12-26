@@ -1,6 +1,7 @@
 import gzip
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 
 import pandas as pd
@@ -13,7 +14,7 @@ from csubst import runtime
 @pytest.fixture
 def stub_benchmark_renderer(monkeypatch):
     def _write_placeholder(**kwargs):
-        Path(kwargs["out_path"]).write_bytes(b"benchmark-plot-placeholder\n")
+        kwargs["out_file"].write(b"benchmark-plot-placeholder\n")
 
     monkeypatch.setattr(
         main_benchmark_plot,
@@ -53,6 +54,197 @@ def plot_input(tmp_path):
     }])
 
 
+@contextmanager
+def _check_caller_figure():
+    import matplotlib.pyplot as plt
+
+    caller = plt.figure()
+    numbers = plt.get_fignums()
+    try:
+        yield
+        assert plt.get_fignums() == numbers
+        assert plt.gcf() is caller
+    finally:
+        plt.close(caller)
+
+
+@pytest.mark.parametrize("failure, error", [
+    ("runs", OSError), ("summary", OSError), ("json", OSError),
+    ("figure", OSError), ("figure", KeyboardInterrupt),
+])
+def test_plot_preparation_failure_preserves_reports(tmp_path, plot_input, monkeypatch, failure, error):
+    from matplotlib.figure import Figure
+
+    outdir = tmp_path / "plot"
+    outdir.mkdir()
+    for suffix in ("runs.tsv", "summary.tsv", "summary.json", "overview.pdf"):
+        (outdir / f"csubst_benchmark_plot_{suffix}").write_bytes(b"previous report")
+    (outdir / "csubst_outputs.tsv").write_bytes(b"previous manifest")
+    (outdir / ".csubst-unrelated.tmp").write_bytes(b"unrelated")
+    before = {p: p.read_bytes() for p in outdir.iterdir()}
+
+    if failure == "figure":
+        def fail_savefig(self, target, **kwargs):
+            if hasattr(target, "write"):
+                target.write(b"%PDF-partial")
+            else:
+                Path(target).write_bytes(b"%PDF-partial")
+            raise error("injected failure")
+
+        monkeypatch.setattr(Figure, "savefig", fail_savefig)
+    elif failure == "json":
+        def fail_dump(payload, handle, **kwargs):
+            handle.write("{")
+            raise error("injected failure")
+
+        monkeypatch.setattr(json, "dump", fail_dump)
+    else:
+        write = main_benchmark_plot.tsv.write_dataframe
+
+        def fail_table(frame, target):
+            if ("parameter" in frame) == (failure == "summary"):
+                write(frame.iloc[:0], target)
+                raise error("injected failure")
+            write(frame, target)
+
+        monkeypatch.setattr(main_benchmark_plot.tsv, "write_dataframe", fail_table)
+
+    with _check_caller_figure(), pytest.raises(error, match="injected failure"):
+        main_benchmark_plot.main_benchmark_plot({
+            "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+        })
+    assert {p: p.read_bytes() for p in outdir.iterdir()} == before
+
+
+def test_direct_plot_rechecks_aliases_after_rendering(tmp_path, plot_input, monkeypatch):
+    outdir = tmp_path / "plot"
+    alias = outdir / "csubst_benchmark_plot_runs.tsv"
+
+    def link_input(**kwargs):
+        alias.hardlink_to(plot_input)
+
+    monkeypatch.setattr(main_benchmark_plot, "_plot_parameter_overview", link_input)
+    with pytest.raises(ValueError, match="must not overwrite"):
+        main_benchmark_plot.main_benchmark_plot({
+            "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+        })
+    assert list(outdir.iterdir()) == [alias]
+    assert alias.samefile(plot_input)
+
+
+@pytest.mark.parametrize("during_render", [False, True])
+@pytest.mark.parametrize("suffix, kind", [
+    ("benchmark_plot_runs.tsv", "directory"),
+    ("benchmark_plot_summary.tsv", "fifo"),
+    ("benchmark_plot_summary.json", "symlink"),
+    ("benchmark_plot_overview.pdf", "dangling"),
+    ("benchmark_plot_overview.pdf", "loop"),
+    ("outputs.tsv", "symlink"),
+])
+def test_plot_rejects_nonregular_destinations(tmp_path, plot_input, monkeypatch, suffix, kind, during_render):
+    outdir = tmp_path / "plot"
+    outdir.mkdir()
+    destination = outdir / f"csubst_{suffix}"
+    target = outdir / "unrelated"
+    reports = ("runs.tsv", "summary.tsv", "summary.json", "overview.pdf")
+    prior = {outdir / f"csubst_benchmark_plot_{s}" for s in reports}
+    prior.update({outdir / "csubst_outputs.tsv", target})
+    prior.remove(destination)
+    for path in prior:
+        path.write_bytes(b"previous")
+
+    entry = tmp_path / "entry"
+    if kind == "directory":
+        entry.mkdir()
+    elif kind == "fifo":
+        os.mkfifo(entry)
+    elif kind == "loop":
+        entry.symlink_to(destination)
+    else:
+        entry.symlink_to(target if kind == "symlink" else outdir / "missing")
+    original = entry.lstat()
+    if during_render:
+        monkeypatch.setattr(main_benchmark_plot, "_plot_parameter_overview", lambda **kw: entry.rename(destination))
+    else:
+        entry.rename(destination)
+        monkeypatch.setattr(runtime, "atomic_output_file", lambda *a, **kw: pytest.fail("started staging"))
+
+    with _check_caller_figure(), pytest.raises(ValueError, match="regular file") as error:
+        main_benchmark_plot.main_benchmark_plot({
+            "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+        })
+    assert str(destination) in str(error.value)
+    assert set(outdir.iterdir()) == prior | {destination}
+    assert os.path.samestat(destination.lstat(), original)
+    assert all(path.read_bytes() == b"previous" for path in prior)
+
+
+def test_plot_ignores_disabled_nonregular_destinations(tmp_path, plot_input, stub_benchmark_renderer):
+    manifest = tmp_path / "csubst_outputs.tsv"
+    manifest.mkdir()
+    unused = tmp_path / "csubst_benchmark_plot_overview.svg"
+    unused.symlink_to(tmp_path / "missing")
+    main_benchmark_plot.main_benchmark_plot({
+        "benchmark_dir": str(tmp_path), "outdir": str(tmp_path), "benchmark_plot_metrics": "elapsed_sec",
+        "output_manifest": False,
+    })
+    assert manifest.is_dir() and unused.is_symlink()
+    assert (tmp_path / "csubst_benchmark_plot_overview.pdf").is_file()
+
+
+@pytest.mark.parametrize("fmt", ["pdf", "png", "svg"])
+def test_plot_renders_literal_text_and_records_final_sizes(tmp_path, plot_input, fmt, monkeypatch):
+    import matplotlib
+    from csubst import cli
+
+    value, metric = r"$\NotARealCommand$", r"$\NotARealMetric$"
+    frame = pd.read_csv(plot_input, sep="\t").rename(columns={"elapsed_sec": metric})
+    frame["asrv"] = value
+    frame.to_csv(plot_input, sep="\t", index=False)
+    monkeypatch.chdir(tmp_path)
+    outdir = tmp_path / "plot"
+    with _check_caller_figure(), matplotlib.rc_context({"svg.fonttype": "none", "text.parse_math": True}):
+        cli.main(["benchmark-plot", "--outdir", "plot", "--benchmark_plot_format", fmt,
+                  "--benchmark_plot_metrics", metric])
+        assert matplotlib.rcParams["text.parse_math"]
+
+    overview = (outdir / f"csubst_benchmark_plot_overview.{fmt}").read_bytes()
+    if fmt == "svg":
+        assert b"<svg" in overview and value.encode() in overview and metric.encode() in overview
+    else:
+        assert overview.startswith(b"%PDF-" if fmt == "pdf" else b"\x89PNG\r\n\x1a\n")
+    payload = json.loads((outdir / "csubst_benchmark_plot_summary.json").read_text())
+    assert payload["runs"][0]["asrv"] == value
+    assert payload["metrics"] == [metric]
+    manifest = pd.read_csv(outdir / "csubst_outputs.tsv", sep="\t")
+    assert set(manifest["output_file"]) == {p.name for p in outdir.iterdir()}
+    for row in manifest.itertuples():
+        assert Path(row.output_path) == outdir / row.output_file
+        assert row.file_size_bytes == Path(row.output_path).stat().st_size > 0
+
+
+def test_plot_permissions(tmp_path, plot_input, stub_benchmark_renderer):
+    outdir = tmp_path / "plot"
+    outdir.mkdir()
+    runs = outdir / "csubst_benchmark_plot_runs.tsv"
+    overview = outdir / "csubst_benchmark_plot_overview.pdf"
+    runs.touch()
+    runs.chmod(0o600)
+    overview.touch()
+    overview.chmod(0o664)
+    old_umask = os.umask(0o027)
+    try:
+        main_benchmark_plot.main_benchmark_plot({
+            "benchmark_dir": str(tmp_path), "outdir": str(outdir), "benchmark_plot_metrics": "elapsed_sec",
+        })
+    finally:
+        os.umask(old_umask)
+    assert runs.stat().st_mode & 0o777 == 0o600
+    assert overview.stat().st_mode & 0o777 == 0o664
+    for suffix in ("summary.tsv", "summary.json"):
+        assert (outdir / f"csubst_benchmark_plot_{suffix}").stat().st_mode & 0o777 == 0o640
+
+
 @pytest.mark.parametrize("destination", ["runs", "figure", "manifest", "log"])
 def test_direct_plot_checks_destinations_before_writing(
     tmp_path, plot_input, destination, stub_benchmark_renderer,
@@ -69,6 +261,8 @@ def test_direct_plot_checks_destinations_before_writing(
     else:
         log.write_bytes(b"prior log\n")
         figure.hardlink_to(log)
+        # An earlier non-regular destination must not mask the log collision.
+        (tmp_path / "csubst_benchmark_plot_summary.json").symlink_to(runs)
     if not runs.exists():
         runs.write_bytes(b"prior runs\n")
     before = {p: p.read_bytes() for p in tmp_path.iterdir()}
