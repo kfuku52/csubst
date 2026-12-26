@@ -349,6 +349,54 @@ def test_get_state_tensor_rejects_invalid_probability_rows(tmp_path):
         parser_iqtree.get_state_tensor(g)
 
 
+@pytest.mark.parametrize("state, probabilities", [
+    ("AAA", "0.25\t\t0.75\t0"),
+    ("AAA", "0.25\t0.75 0\t"),
+    ("AAA", "0.25 0.75\t0"),
+    ("AAA", "0.25\t0.75\t0\t"),
+    ("?", "0.25\t\t0.75"),
+    ("?", "\t0.25 0.75\t0"),
+    ("???", "0.25\t  \t0.75 0"),
+    ("???", "0.25\t0.75\t0junk"),
+])
+def test_get_state_tensor_requires_one_number_per_probability_field(tmp_path, state, probabilities):
+    g = _make_state_tensor_g(tmp_path, ">A\nAAAAAC\n>B\nAAGAAG\n")
+    (tmp_path / "toy.state.tsv").write_text(
+        "# IQ-TREE\nNode\tSite\tState\tp_AAA\tp_AAC\tp_AAG\n"
+        "R\t1\tAAA\t1\t0\t0\n"
+        f"R\t2\t{state}\t{probabilities}\n"
+    )
+    with pytest.raises(ValueError, match=r"Malformed \.state probabilities at line 4\b"):
+        parser_iqtree.get_state_tensor(g)
+
+
+def test_get_state_tensor_accepts_padded_exponents_and_skips_unused_probabilities(tmp_path):
+    g = _make_state_tensor_g(tmp_path, ">A\nAAAAAC\n>B\nAAGAAG\n")
+    (tmp_path / "toy.state.tsv").write_text(
+        "Node\tSite\tState\tp_AAA\tp_AAC\tp_AAG\n"
+        "Other\t1\tAAA\t0.25\t\t0.75\t0\n"
+        "R\t1\tAAC\t +2.5E-1  \t .75e+0 \t 0. \n"
+        "R\t2\t?\t NaN \t NaN \t NaN \n"
+    )
+    tensor = parser_iqtree.get_state_tensor(g)
+    root = int(ete.get_prop(ete.get_tree_root(g["tree"]), "numerical_label"))
+    np.testing.assert_array_equal(tensor[root], [[0.25, 0.75, 0], [0, 0, 0]])
+
+
+@pytest.mark.parametrize("site", [2, 256, 257])
+def test_state_probability_field_error_precedes_later_row_error(tmp_path, site):
+    path = tmp_path / "input.state"
+    rows = "".join(f"R\t{i}\tAAA\t1\t0\t0\n" for i in range(1, site))
+    path.write_text(
+        "Node\tSite\tState\tp_AAA\tp_AAC\tp_AAG\n" + rows +
+        f"R\t{site}\tAAA\t0.25\t0.75 0\t\nmalformed\n"
+    )
+    with pytest.raises(ValueError, match=rf"Malformed \.state probabilities at line {site + 1}\b"):
+        list(parser_iqtree._iter_validated_internal_state_rows(
+            parser_iqtree._iter_state_rows(path), 3, site, {"R"}, np.float64,
+        ))
+
+
 @pytest.mark.parametrize('subcommand', ['search', 'sites', 'scan'])
 def test_joint_reads_tips_without_loading_recomputed_internal_posteriors(tmp_path, monkeypatch, subcommand):
     g = _make_state_tensor_g(tmp_path, '>A\nAAAAAC\n>B\nAAGAAG\n')

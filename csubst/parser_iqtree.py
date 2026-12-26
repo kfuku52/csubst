@@ -1204,6 +1204,28 @@ def _get_internal_site_nonzero_masks_by_leaves(tree, state_tensor, selected_inte
 
 
 
+def _parse_state_probabilities(text, num_state, dtype):
+    field_count = text.count('\t') + 1
+    if field_count != num_state:
+        raise ValueError(f'expected {num_state}, observed {field_count} tab-delimited fields.')
+
+    # fromstring collapses whitespace. With tabs alone the field and value
+    # counts suffice. Otherwise a merged pair can mask an empty field.
+    if ' ' in text or '\v' in text or '\f' in text or '\r' in text or '\n' in text:
+        if any(len(field.split(None, 1)) != 1 for field in text.split('\t')):
+            raise ValueError('expected one number per tab-delimited field.')
+
+    # The final marker detects a partial parse even on NumPy versions
+    # that return the numeric prefix of a malformed last field.
+    try:
+        values = np.fromstring(text + '\t0', sep='\t', dtype=dtype)[:-1]
+    except ValueError as error:
+        raise ValueError('expected one number per tab-delimited field.') from error
+    if values.size != num_state:
+        raise ValueError(f'expected {num_state}, observed {values.size} numbers.')
+    return values
+
+
 def _state_probability_batches(rows, num_state, dtype, batch_size=256):
     """Batch reductions while retaining row-order validation and parse errors."""
     rows = iter(rows)
@@ -1223,12 +1245,12 @@ def _state_probability_batches(rows, num_state, dtype, batch_size=256):
         parsed, complete = [], []
         for index, row in enumerate(batch):
             try:
-                values = np.fromstring(row[3], sep='\t', dtype=dtype)
+                values = _parse_state_probabilities(row[3], num_state, dtype)
             except ValueError as error:
                 values = error
-            parsed.append(values)
-            if isinstance(values, np.ndarray) and values.size == num_state:
+            else:
                 complete.append(index)
+            parsed.append(values)
         invalid, sums = {}, {}
         if complete:
             matrix = np.stack([parsed[index] for index in complete])
@@ -1274,13 +1296,7 @@ def _iter_validated_internal_state_rows(
             )
         node_sites[site_label - 1] = 1
         if isinstance(values, Exception):
-            raise values
-        if values.shape[0] != num_state:
-            raise ValueError(
-                'Malformed .state probabilities at line {}: expected {}, observed {}.'.format(
-                    line_number, num_state, values.shape[0]
-                )
-            )
+            raise ValueError(f'Malformed .state probabilities at line {line_number}: {values}') from values
         if state_text in ('?', '???'):
             values.fill(0)
         else:

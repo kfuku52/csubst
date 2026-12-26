@@ -177,6 +177,10 @@ When `inspect` streams selected-site plots with `--substitution_posterior margin
 it validates IQ-TREE `.state` rows at every site before writing branch tables,
 alignments, or plots. Node names such as `001` and `NA` are literal. Each loaded
 node must have one row per site with the expected number of probabilities.
+Both the state tensor loader and streamed `inspect` require one number per
+tab-delimited probability field, including for missing states. Surrounding
+spaces and scientific notation are valid. Empty fields, extra fields and
+multiple numbers in one field cause an error with the input line number.
 For known states, probabilities must be finite, nonnegative and sum to 1 within 0.001.
 States `?` and `???` are treated as missing and their probabilities are cleared.
 
