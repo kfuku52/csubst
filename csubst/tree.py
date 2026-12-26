@@ -1895,12 +1895,27 @@ def plot_branch_category(g, file_base, label='all'):
     return out_files
 
 
+def _parse_state_plot_site_number(value, param_name):
+    if isinstance(value, str):
+        value = value.strip()
+        if not re.fullmatch(r'[0-9]+', value):
+            raise ValueError('{} should contain positive integer site numbers.'.format(param_name))
+        # Bound the conversion even when Python's integer string limit is disabled.
+        value = value.lstrip('0') or '0'
+        if len(value) > len(str(np.iinfo(np.int64).max)):
+            raise ValueError('{} included an out-of-range site number with too many digits.'.format(param_name))
+    number = int(value)
+    if number <= 0:
+        raise ValueError('{} should contain positive integer site numbers.'.format(param_name))
+    return number
+
+
 def normalize_state_plot_request(value, param_name='state plot selector'):
     if isinstance(value, dict):
         mode = str(value.get('mode', 'none')).strip().lower()
         if mode not in ['none', 'all', 'pages', 'concat']:
             raise ValueError('{} should be one of no, all, SITE,SITE,..., or SITE-SITE-....'.format(param_name))
-        site_numbers = tuple(int(v) for v in value.get('site_numbers', tuple()))
+        site_numbers = tuple(_parse_state_plot_site_number(v, param_name) for v in value.get('site_numbers', ()))
         token = str(value.get('token', '')).strip()
         return {
             'mode': mode,
@@ -1914,7 +1929,7 @@ def normalize_state_plot_request(value, param_name='state plot selector'):
             'site_numbers': tuple(),
             'token': mode,
         }
-    raw = '' if value is None else str(value).strip()
+    raw = 'no' if value is None else str(value).strip()
     normalized = raw.lower()
     if normalized in ['', 'no', 'none', 'off', 'false', '0']:
         return {
@@ -1928,7 +1943,7 @@ def normalize_state_plot_request(value, param_name='state plot selector'):
             'site_numbers': tuple(),
             'token': 'all',
         }
-    if normalized in ['yes', 'y', 'on', 'true', '1']:
+    if normalized in ['yes', 'y', 'on', 'true']:
         txt = '{} no longer accepts yes/no. Use "all", a comma-separated site list, '
         txt += 'or a hyphen-joined site bundle.'
         raise ValueError(txt.format(param_name))
@@ -1938,17 +1953,10 @@ def normalize_state_plot_request(value, param_name='state plot selector'):
         txt = '{} should use either commas (multi-page PDF) or hyphens (concatenated single-page PDF), not both.'
         raise ValueError(txt.format(param_name))
     separator = ',' if has_comma else '-'
-    raw_tokens = [token.strip() for token in normalized.split(separator) if token.strip() != '']
-    if len(raw_tokens) == 0:
-        raise ValueError('{} should be "no", "all", or one or more positive site numbers.'.format(param_name))
     site_numbers = list()
     seen = set()
-    for token in raw_tokens:
-        if not re.fullmatch(r'[0-9]+', token):
-            raise ValueError('{} should contain positive integer site numbers.'.format(param_name))
-        number = int(token)
-        if number <= 0:
-            raise ValueError('{} should contain positive integer site numbers.'.format(param_name))
+    for token in normalized.split(separator):
+        number = _parse_state_plot_site_number(token, param_name)
         if number in seen:
             continue
         seen.add(number)
@@ -1976,15 +1984,14 @@ def _resolve_state_plot_site_indices(num_site, plot_request, param_name):
         return request, np.array([], dtype=np.int64)
     if mode == 'all':
         return request, np.arange(int(num_site), dtype=np.int64)
-    site_numbers = np.asarray(request['site_numbers'], dtype=np.int64)
-    if site_numbers.size == 0:
-        return request, np.array([], dtype=np.int64)
-    invalid = site_numbers[(site_numbers < 1) | (site_numbers > int(num_site))]
-    if invalid.size > 0:
-        invalid_txt = ','.join([str(int(v)) for v in invalid.tolist()])
+    site_numbers = request['site_numbers']
+    max_site = min(int(num_site), np.iinfo(np.int64).max)
+    invalid = [number for number in site_numbers if number > max_site]
+    if invalid:
+        invalid_txt = ','.join(str(v) for v in invalid)
         txt = '{} included out-of-range site(s): {}. Valid sites are 1-{}.'
-        raise ValueError(txt.format(param_name, invalid_txt, int(num_site)))
-    return request, (site_numbers - 1).astype(np.int64, copy=False)
+        raise ValueError(txt.format(param_name, invalid_txt, max_site))
+    return request, np.asarray(site_numbers, dtype=np.int64) - 1
 
 
 def _build_state_maps_for_site(tree, site_state, orders, mode, missing_state):

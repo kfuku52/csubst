@@ -281,6 +281,51 @@ def test_plot_state_tree_writes_site_pdfs_with_matplotlib(tmp_path, monkeypatch)
     assert out_file.stat().st_size > 0
 
 
+@pytest.mark.parametrize("value,mode,sites,token,indices", [
+    ("1", "pages", (1,), "1", [0]),
+    (" 01 ", "pages", (1,), "1", [0]),
+    (" 3 , 1 , 03 , 2 ", "pages", (3, 1, 2), "3,1,2", [2, 0, 1]),
+    (" 3 - 1 - 03 - 2 ", "concat", (3, 1, 2), "3-1-2", [2, 0, 1]),
+    ("1-01", "concat", (1,), "1", [0]),
+    (None, "none", (), "no", []),
+    ("", "none", (), "no", []),
+    ("  ", "none", (), "no", []),
+    ("no", "none", (), "no", []),
+    ("0", "none", (), "no", []),
+    ("all", "all", (), "all", [0, 1, 2]),
+    (True, "all", (), "all", [0, 1, 2]),
+    (np.bool_(False), "none", (), "none", []),
+])
+def test_state_plot_request_roundtrip_and_indices(value, mode, sites, token, indices):
+    option = "--plot_state_aa"
+    request = tree.normalize_state_plot_request(value, param_name=option)
+    assert request == {"mode": mode, "site_numbers": sites, "token": token}
+    resolved, actual = tree._resolve_state_plot_site_indices(3, request, param_name=option)
+    assert resolved == request
+    assert actual.dtype == np.int64
+    assert actual.tolist() == indices
+
+
+@pytest.mark.parametrize("value", [
+    "-1", ",1", "2,", "2-", "1--2", "1,,2", "1- -2", "1, ,2",
+    ",", "-", "1,0", "0-1", "1,2-3", "1.5",
+])
+def test_state_plot_request_rejects_invalid_sites(value):
+    with pytest.raises(ValueError, match="--plot_state_codon"):
+        tree.normalize_state_plot_request(value, param_name="--plot_state_codon")
+
+
+@pytest.mark.parametrize("value", [
+    "1,4",
+    "9223372036854775808",
+    {"mode": "pages", "site_numbers": (2**63,), "token": str(2**63)},
+    pytest.param("9" * 5000, id="excessive-digits"),
+])
+def test_state_plot_rejects_out_of_range_sites_with_option_name(value):
+    with pytest.raises(ValueError, match="--plot_state_aa.*out-of-range site"):
+        tree._resolve_state_plot_site_indices(3, value, param_name="--plot_state_aa")
+
+
 def test_plot_state_tree_supports_site_selection_formats(tmp_path, monkeypatch):
     tr = tree.add_numerical_node_labels(ete.PhyloNode("(A:1,(B:1,C:1)X:1)R;", format=1))
     for node in tr.traverse():
@@ -294,6 +339,8 @@ def test_plot_state_tree_supports_site_selection_formats(tmp_path, monkeypatch):
         "fg_df": pd.DataFrame({"lineage_id": [1], "trait": ["B"]}),
     }
     monkeypatch.chdir(tmp_path)
+    tree.plot_state_tree(state=state, orders=np.array(["K", "N"]), mode="aa", g=g, plot_request="1")
+    assert (tmp_path / "csubst_state_trait_aa_1.pdf").stat().st_size > 0
     tree.plot_state_tree(state=state, orders=np.array(["K", "N"]), mode="aa", g=g, plot_request="1,3")
     pages_file = tmp_path / "csubst_state_trait_aa_1,3.pdf"
     assert pages_file.exists()
@@ -427,20 +474,21 @@ def test_plot_state_tree_highlight_pattern_passes_tip_and_branch_highlights(monk
     assert captured["highlight_color"] == "orange"
 
 
-def test_plot_state_tree_pages_request_preserves_root_state(monkeypatch):
+@pytest.mark.parametrize("plot_request", ["1", "1,1"])
+def test_plot_state_tree_pages_request_preserves_root_state(plot_request, tmp_path, monkeypatch):
     tr = tree.add_numerical_node_labels(ete.PhyloNode("(A:1,B:1)R;", format=1))
     labels = {n.name: int(ete.get_prop(n, "numerical_label")) for n in tr.traverse()}
-    state = np.zeros((len(labels), 1, 2), dtype=float)
+    state = np.zeros((len(labels), 2, 2), dtype=float)
     state[labels["R"], 0, :] = [0.0, 1.0]
     state[labels["A"], 0, :] = [1.0, 0.0]
     state[labels["B"], 0, :] = [0.0, 1.0]
-    captured = {}
+    state[:, 1, 0] = 1.0
+    pages = []
 
     def fake_render(tree=None, trait_name=None, file_name=None, label='all', state_by_node=None,
                     state_prob_by_node=None, state_orders=None, state_mode=None,
                     pdf_pages=None, figure_title=None, **kwargs):
-        captured["state_by_node"] = dict(state_by_node)
-        captured["figure_title"] = figure_title
+        pages.append((figure_title, state_by_node[labels["R"]]))
 
     class _FakePdfPages:
         def __init__(self, *args, **kwargs):
@@ -467,10 +515,10 @@ def test_plot_state_tree_pages_request_preserves_root_state(monkeypatch):
         orders=np.array(["AAA", "AAG"], dtype=object),
         mode="codon",
         g=g,
-        plot_request="1,1",
+        output_dir=tmp_path,
+        plot_request=plot_request,
     )
-    assert captured["figure_title"] == "Site 1"
-    assert captured["state_by_node"][labels["R"]] == "AAG"
+    assert pages == [("Site 1", "AAG")]
 
 
 def test_transfer_root_preserves_unrooted_vertex_names_and_total_edge_length():

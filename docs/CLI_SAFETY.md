@@ -142,6 +142,13 @@ exits with status 2 and leaves earlier logs and reports intact. Use a different
 `--outdir` or `--output_prefix` if the plot manifest would replace a benchmark
 manifest. A rerun can replace its own plot manifest.
 
+For `inspect --plot_state_aa` and `--plot_state_codon`, use `no` or `0` to disable
+plots and `all` to plot every site. Site numbers start at `1` in the unfiltered
+alignment. Use `1` for the first site, `1,3` for separate PDF pages, or `1-3`
+to concatenate sites 1 and 3 on one page. Spaces around numbers are allowed.
+Repeated sites appear once, in the order first requested. Negative numbers,
+missing entries, mixed separators, and `yes` are invalid.
+
 When `inspect` streams selected-site plots with `--substitution_posterior marginal`,
 it validates IQ-TREE `.state` rows at every site before writing branch tables,
 alignments, or plots. Node names such as `001` and `NA` are literal. Each loaded
