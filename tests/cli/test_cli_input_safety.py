@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 from pathlib import Path
@@ -52,6 +53,48 @@ def test_blank_alignment_still_fails_search_preflight(tmp_path):
     assert result.returncode == 2
     assert '--alignment_file should be non-empty to infer IQ-TREE outputs' in result.stderr
     assert not (tmp_path / 'out').exists()
+
+
+@pytest.mark.parametrize('cache,damage', [
+    ('cached', 'truncated'), ('cached', 'header'), ('cached', 'deflate'), ('cached', 'crc'),
+    ('missing', 'deflate'), ('redo', 'crc'),
+])
+def test_inspect_rejects_corrupt_gzip_before_iqtree(tmp_path, cache, damage):
+    from csubst.runtime import infer_iqtree_output_prefix
+
+    alignment = tmp_path / 'alignment.fa.gz'
+    data = bytearray(gzip.compress(b'>A\nATG\n>B\nGCT\n'))
+    if damage == 'truncated':
+        del data[-1:]
+    elif damage == 'header':
+        data[0] ^= 1
+    elif damage == 'deflate':
+        data[10] |= 0x06  # Reserved DEFLATE block type.
+    else:
+        data[-8] ^= 1
+    alignment.write_bytes(data)
+    (tmp_path / 'tree.nwk').write_text('(A:1,B:1);')
+    fits = tmp_path / 'csubst_iqtree'
+    if cache != 'missing':
+        fits.mkdir()
+        prefix = infer_iqtree_output_prefix(alignment, fits, base_dir=tmp_path)
+        for ext in ('iqtree', 'log', 'rate', 'state', 'treefile', 'ckp.gz'):
+            Path(prefix + '.' + ext).write_bytes(b'original fit\n')
+        Path(prefix + '.state.csubst-manifest.json').write_text('{}')
+    before = {p: p.read_bytes() for p in fits.glob('*')}
+    args = ['inspect', '--alignment_file', alignment.name, '--rooted_tree_file', 'tree.nwk',
+            '--iqtree_model', 'ECMK07+F+R4', '--iqtree_exe', './missing-iqtree']
+    if cache == 'redo':
+        args += ['--iqtree_redo', 'yes']
+    result = run_csubst(args, tmp_path)
+
+    assert result.returncode == 2, result.stderr
+    assert alignment.name in result.stderr and 'gzip' in result.stderr.lower()
+    assert 'Traceback' not in result.stderr
+    assert 'iqtree PATH cannot be found' not in result.stderr
+    assert 'will be regenerated' not in result.stdout
+    assert 'Starting IQ-TREE' not in result.stdout
+    assert {p: p.read_bytes() for p in fits.glob('*')} == before
 
 
 def test_doctor_protects_literal_whitespace_alignment_alias(tmp_path):

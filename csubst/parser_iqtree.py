@@ -394,9 +394,12 @@ def _get_iqtree_manifest_path(g):
 
 def _sha256_alignment_content(alignment_path):
     alignment_path = os.path.abspath(os.path.expanduser(str(alignment_path)))
-    open_fn = gzip.open if alignment_path.lower().endswith('.gz') else open
+    if alignment_path.lower().endswith('.gz'):
+        source = sequence_io.open_gzip_input(alignment_path, binary=True)
+    else:
+        source = open(alignment_path, mode='rb')
     digest = hashlib.sha256()
-    with open_fn(alignment_path, mode='rb') as handle:
+    with source as handle:
         while True:
             chunk = handle.read(1024 * 1024)
             if not chunk:
@@ -405,37 +408,55 @@ def _sha256_alignment_content(alignment_path):
     return digest.hexdigest()
 
 
-def _build_portable_iqtree_manifest_context(alignment_path, rooted_tree, iqtree_model, genetic_code):
+def validate_gzip_alignment(g):
+    """Read through the gzip trailer and return the digest for possible cache reuse."""
+    path = os.path.expanduser(str(g.get('alignment_file', '')))
+    if path.lower().endswith('.gz') and os.path.isfile(path):
+        try:
+            return _sha256_alignment_content(path)
+        except OSError as exc:
+            raise ValueError(f'Cannot read gzip alignment {path}: {exc.strerror or exc}') from exc
+    return None
+
+
+def _build_portable_iqtree_manifest_context(
+    alignment_path, rooted_tree, iqtree_model, genetic_code, *, alignment_sha256=None,
+):
     alignment_path = os.path.abspath(os.path.expanduser(str(alignment_path)))
     if not os.path.isfile(alignment_path):
         raise FileNotFoundError('Alignment file not found: {}'.format(alignment_path))
+    if alignment_sha256 is None:
+        alignment_sha256 = _sha256_alignment_content(alignment_path)
     tree_payload = repr(tree.get_tree_cache_signature(rooted_tree)).encode('utf-8')
     return {
         'format': 'csubst-iqtree-v2',
-        'alignment_sha256': _sha256_alignment_content(alignment_path),
+        'alignment_sha256': alignment_sha256,
         'rooted_tree_sha256': hashlib.sha256(tree_payload).hexdigest(),
         'iqtree_model': str(iqtree_model),
         'genetic_code': int(genetic_code),
     }
 
 
-def _build_iqtree_manifest_context(g):
+def _build_iqtree_manifest_context(g, *, alignment_sha256=None):
     return _build_portable_iqtree_manifest_context(
         alignment_path=g.get('alignment_file', ''),
         rooted_tree=g['rooted_tree'],
         iqtree_model=g.get('iqtree_model', ''),
         genetic_code=g.get('genetic_code', 1),
+        alignment_sha256=alignment_sha256,
     )
 
 
 def is_iqtree_manifest_compatible(g):
+    # A damaged alignment is an input error even when the manifest is missing or unreadable.
+    alignment_sha256 = validate_gzip_alignment(g)
     manifest_path = _get_iqtree_manifest_path(g)
     if not os.path.isfile(manifest_path):
         return False, 'provenance manifest is missing: {}'.format(manifest_path)
     try:
         with open(manifest_path, encoding='utf-8') as handle:
             observed = json.load(handle)
-        expected = _build_iqtree_manifest_context(g)
+        expected = _build_iqtree_manifest_context(g, alignment_sha256=alignment_sha256)
     except (OSError, TypeError, ValueError) as exc:
         return False, 'provenance manifest could not be validated: {}'.format(exc)
     if observed != expected:

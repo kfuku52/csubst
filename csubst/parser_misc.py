@@ -374,9 +374,13 @@ def generate_intermediate_files(g, force_notree_run=False):
     if g['infile_type'] == 'iqtree':
         from csubst import fitted_model, iqtree_fit
         previous_omega_check = None
-        g,all_exist = parser_iqtree.check_intermediate_files(g)
-        if (all_exist)&(not g['iqtree_redo']):
-            explicit_paths = _all_iqtree_intermediate_paths_are_explicit(g)
+        g, all_exist = parser_iqtree.check_intermediate_files(g)
+        reuse_candidate = all_exist and not g['iqtree_redo']
+        explicit_paths = _all_iqtree_intermediate_paths_are_explicit(g)
+        if not reuse_candidate or explicit_paths:
+            # These paths bypass the manifest check that validates the compressed alignment.
+            parser_iqtree.validate_gzip_alignment(g)
+        if reuse_candidate:
             compatible = explicit_paths
             if explicit_paths:
                 print(

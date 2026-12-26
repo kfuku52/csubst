@@ -236,7 +236,14 @@ reading the fit or starting a new one, even if another file is missing.
 `--iqtree_redo yes` forces a new fit and skips this input check. Output
 destination checks still apply.
 
-Missing files trigger a new fit. Reuse of inferred files requires a compatible
+CSUBST streams a `.gz` alignment through its final checksum before reusing a fit
+or checking the IQ-TREE executable, even with missing files or `--iqtree_redo yes`.
+If the gzip stream is damaged or an existing `.gz` file cannot be read,
+the analysis exits with status 2, reports the path and cause, and leaves existing
+IQ-TREE files untouched. The shared FASTA reader names the path on gzip
+corruption and propagates ordinary I/O errors unchanged.
+
+Missing IQ-TREE files trigger a new fit. Reuse of inferred files requires a compatible
 provenance manifest and model. Supplying all five `--iqtree_*` files
 explicitly uses their reported model without requiring a provenance manifest.
 

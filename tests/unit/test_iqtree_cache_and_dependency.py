@@ -1,3 +1,5 @@
+import gzip
+import hashlib
 import os
 import pathlib
 
@@ -60,8 +62,8 @@ def test_check_intermediate_files_infer_uses_shared_iqtree_dir_for_gz_alignment(
     assert out["path_iqtree_treefile"] == str(prefix) + ".treefile"
 
 
-def _intermediate_inputs(tmp_path, *, inferred=False, missing="state"):
-    g = dict(infile_type="iqtree", alignment_file="input.fa", iqtree_outdir=str(tmp_path), iqtree_redo=False)
+def _intermediate_inputs(tmp_path, *, inferred=False, missing="state", alignment="input.fa"):
+    g = dict(infile_type="iqtree", alignment_file=alignment, iqtree_outdir=str(tmp_path), iqtree_redo=False)
     prefix = runtime.infer_iqtree_output_prefix(g["alignment_file"], tmp_path) if inferred else tmp_path / "fit"
     for ext in ("iqtree", "log", "rate", "state", "treefile"):
         path = pathlib.Path(f"{prefix}.{ext}")
@@ -122,6 +124,100 @@ def test_missing_or_forced_iqtree_inputs_trigger_refit(tmp_path, monkeypatch, re
     monkeypatch.setattr(parser_iqtree, "run_iqtree_ancestral", lambda g, **kwargs: calls.append(g))
     parser_misc.generate_intermediate_files(g)
     assert calls == [g]
+
+
+def _gzip_inputs(tmp_path, *, inferred=True):
+    alignment = tmp_path / "alignment.fa.gz"
+    alignment.write_bytes(gzip.compress(b">A\r\nAAA\r\n>B\r\nAAG\r\n", mtime=1))
+    g, state = _intermediate_inputs(tmp_path, inferred=inferred, alignment=str(alignment))
+    state.touch()
+    g.update(rooted_tree=ete.PhyloNode("(A:1,B:1)R;", format=1), iqtree_model="ECMK07+F+R4")
+    g, complete = parser_iqtree.check_intermediate_files(g)
+    assert complete
+    pathlib.Path(g["path_iqtree_iqtree"]).write_text("Model of substitution: ECMK07+F+R4\n")
+    return g, alignment
+
+
+@pytest.mark.parametrize("cache", ["inferred", "explicit", "missing", "redo", "no_manifest", "bad_manifest"])
+def test_corrupt_gzip_precedes_fit_and_cache_use(tmp_path, monkeypatch, cache):
+    g, alignment = _gzip_inputs(tmp_path, inferred=cache != "explicit")
+    if cache not in ("explicit", "no_manifest"):
+        manifest = pathlib.Path(parser_iqtree._write_iqtree_manifest(g))
+        if cache == "bad_manifest":
+            manifest.write_text("{")
+    if cache == "missing":
+        pathlib.Path(g["path_iqtree_state"]).unlink()
+    g["iqtree_redo"] = cache == "redo"
+    data = bytearray(alignment.read_bytes())
+    data[-8] ^= 1  # Corrupt only the CRC, leaving the FASTA content intact.
+    alignment.write_bytes(data)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Started reading or fitting IQ-TREE outputs with a corrupt alignment")
+
+    for name in ("read_iqtree", "check_iqtree_dependency", "run_iqtree_ancestral"):
+        monkeypatch.setattr(parser_iqtree, name, unexpected)
+    with pytest.raises(ValueError, match="(?i)gzip") as exc:
+        parser_misc.generate_intermediate_files(g)
+    assert str(alignment) in str(exc.value)
+
+
+def test_unreadable_gzip_is_an_input_error_before_cache_reuse(tmp_path, monkeypatch):
+    g, alignment = _gzip_inputs(tmp_path)
+    parser_iqtree._write_iqtree_manifest(g)
+    denied = PermissionError("Permission denied")
+
+    def deny_read(path, *args, **kwargs):
+        assert pathlib.Path(path) == alignment
+        raise denied
+
+    monkeypatch.setattr(gzip, "open", deny_read)
+    monkeypatch.setattr(parser_iqtree, "check_iqtree_dependency", lambda g: pytest.fail("unexpected refit"))
+    with pytest.raises(ValueError, match="Permission denied") as exc:
+        parser_misc.generate_intermediate_files(g)
+    assert str(alignment) in str(exc.value)
+    assert exc.value.__cause__ is denied
+
+
+@pytest.mark.parametrize("inferred", [True, False], ids=["manifest", "explicit"])
+def test_gzip_cache_hit_reads_decompressed_bytes_once(tmp_path, monkeypatch, inferred):
+    g, alignment = _gzip_inputs(tmp_path, inferred=inferred)
+    if inferred:
+        parser_iqtree._write_iqtree_manifest(g)
+    else:
+        # Explicit files keep their reported model without a manifest.
+        g["iqtree_model"] = "MG"
+    content = gzip.decompress(alignment.read_bytes())
+    assert parser_iqtree._sha256_alignment_content(alignment) == hashlib.sha256(content).hexdigest()
+    alignment.write_bytes(gzip.compress(content, mtime=2))
+    opened = []
+    original_open = gzip.open
+
+    def count_open(path, *args, **kwargs):
+        opened.append(pathlib.Path(path))
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(gzip, "open", count_open)
+    monkeypatch.setattr(parser_iqtree, "check_iqtree_dependency", lambda g: pytest.fail("unexpected refit"))
+    parser_misc.generate_intermediate_files(g)
+    assert opened == [alignment]
+
+
+@pytest.mark.parametrize("change", ["alignment", "bad_manifest", "no_manifest"])
+def test_valid_gzip_with_stale_cache_still_refits(tmp_path, monkeypatch, change):
+    g, alignment = _gzip_inputs(tmp_path)
+    manifest = pathlib.Path(parser_iqtree._write_iqtree_manifest(g))
+    if change == "alignment":
+        alignment.write_bytes(gzip.compress(b">A\nAAA\n>B\nAAA\n"))
+    elif change == "bad_manifest":
+        manifest.write_text("{")
+    else:
+        manifest.unlink()
+    calls = []
+    monkeypatch.setattr(parser_iqtree, "check_iqtree_dependency", lambda g: calls.append("check"))
+    monkeypatch.setattr(parser_iqtree, "run_iqtree_ancestral", lambda g, **kwargs: calls.append("fit"))
+    parser_misc.generate_intermediate_files(g)
+    assert calls == ["check", "fit"]
 
 
 def test_iqtree_manifest_invalidates_reuse_when_alignment_changes(tmp_path):

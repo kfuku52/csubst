@@ -1,10 +1,13 @@
 import gzip
 import os
 import shutil
+import stat
 import tempfile
+import zlib
 from collections.abc import Generator, Iterator
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from io import TextIOWrapper
 from pathlib import Path
 from typing import IO, Any, Iterable, Mapping
 
@@ -27,12 +30,26 @@ class FastaRecord:
         return self.id
 
 
+@contextmanager
+def open_gzip_input(path: str, *, binary: bool = False) -> Iterator[gzip.GzipFile | TextIOWrapper]:
+    """Report gzip failures during streaming reads with the input path."""
+    try:
+        with (gzip.open(path, 'rb') if binary else gzip.open(path, 'rt', encoding='utf-8')) as handle:
+            # gzip treats a missing first member like a valid member with no payload.
+            info = os.fstat(handle.fileno())
+            if stat.S_ISREG(info.st_mode) and info.st_size == 0:
+                raise gzip.BadGzipFile('missing gzip header')
+            yield handle
+    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise ValueError(f'Invalid gzip input {path}: {exc}') from exc
+
+
 def _open_text_source(source: Any) -> Any:
     if hasattr(source, 'read'):
         return nullcontext(source)
     path = str(source)
     if path.lower().endswith('.gz'):
-        return gzip.open(path, mode='rt', encoding='utf-8')
+        return open_gzip_input(path)
     return open(path, mode='rt', encoding='utf-8')
 
 

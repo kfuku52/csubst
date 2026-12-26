@@ -75,6 +75,43 @@ def test_fasta_io_supports_gzip_paths(tmp_path):
     assert [record.id for record in sequence_io.read_fasta_records(path)] == ["a", "b"]
 
 
+@pytest.mark.parametrize("damage", ["header", "deflate", "truncated", "crc"])
+def test_fasta_reader_reports_corrupt_gzip_path(tmp_path, damage):
+    path = tmp_path / "records.fa.GZ"
+    data = bytearray(gzip.compress(b">A\nATG\n>B\nGCT\n"))
+    if damage == "header":
+        data[0] ^= 1
+    elif damage == "deflate":
+        data[10] |= 0x06  # Reserved DEFLATE block type after the fixed gzip header.
+    elif damage == "truncated":
+        del data[-1:]
+    else:
+        data[-8] ^= 1
+    path.write_bytes(data)
+
+    with pytest.raises(ValueError, match="(?i)gzip") as exc:
+        sequence_io.read_fasta_records(path)
+    assert str(path) in str(exc.value)
+
+
+def test_fasta_reader_distinguishes_empty_gzip_member_from_missing_header(tmp_path):
+    path = tmp_path / "empty.fa.gz"
+    path.write_bytes(gzip.compress(b""))
+    assert sequence_io.read_fasta_records(path) == []
+    path.write_bytes(b"")
+    with pytest.raises(ValueError, match="empty.fa.gz"):
+        sequence_io.read_fasta_records(path)
+
+
+def test_gzip_iterator_reports_late_corruption_only_when_consumed(tmp_path):
+    path = tmp_path / "records.fa.gz"
+    path.write_bytes(gzip.compress(b">A\nATG\n>B\n" + b"GCT\n" * 8192)[:-1])
+    records = sequence_io.iter_fasta_records(path)
+    assert next(records).sequence == "ATG"
+    with pytest.raises(ValueError, match="records.fa.gz"):
+        next(records)
+
+
 def test_write_fasta_records_keeps_relative_destination_when_iterator_changes_cwd(tmp_path, monkeypatch):
     start = tmp_path / "A"
     other = tmp_path / "B"
