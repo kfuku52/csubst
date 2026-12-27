@@ -29,12 +29,27 @@ class _NulCheckedReader:
         return chunk
 
 
-def read_without_nul(path, **kwargs):
+def read_with_literal_column(source, column, **kwargs):
+    """Keep an identifier column literal without changing NA rules for other fields."""
+    import pandas as pd
+
+    # pandas 3.1 can recognize NA markers even after a string converter.
+    # Keep labels as bytes through inference, then restore the original text.
+    frame = pd.read_csv(source, converters={column: str.encode}, **kwargs)
+    if column in frame and not frame.empty:
+        frame[column] = frame[column].str.decode("utf-8")
+    return frame
+
+
+def read_without_nul(path, *, literal_column=None, **kwargs):
     """Reject NUL bytes and leave TSV parsing and compression inference to pandas."""
     import pandas as pd
 
     with pd.io.common.get_handle(path, 'rb', compression='infer', is_text=False) as source:
-        return pd.read_csv(_NulCheckedReader(source.handle, path), sep='\t', **kwargs)
+        reader = _NulCheckedReader(source.handle, path)
+        if literal_column is not None:
+            return read_with_literal_column(reader, literal_column, sep='\t', **kwargs)
+        return pd.read_csv(reader, sep='\t', **kwargs)
 
 
 def _records(handle: Iterable[str]) -> Iterator[tuple[int, list[str]]]:

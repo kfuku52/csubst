@@ -23,6 +23,7 @@ from csubst import substitution
 from csubst import tree
 from csubst import output_stat
 from csubst import trait_ctmc
+from csubst import tsv
 
 
 def _get_trait_names(g):
@@ -792,10 +793,10 @@ def _exact_lineage_ids(tokens, inferred):
 
 
 def _read_foreground_csv(source, pattern_column, **options):
-    converters = {pattern_column: str}
+    pattern_label = options['names'][pattern_column] if 'names' in options else pattern_column
     raw = None
     try:
-        frame = pd.read_csv(source, converters=converters, **options)
+        frame = tsv.read_with_literal_column(source, pattern_label, **options)
     except OverflowError:
         # pandas can overflow during inference, before we can inspect the IDs.
         # Retry with only the oversized columns forced to text.
@@ -806,7 +807,7 @@ def _read_foreground_csv(source, pattern_column, **options):
         if not literal:
             raise
         source.rewind()
-        frame = pd.read_csv(source, converters=converters, dtype=literal, **options)
+        frame = tsv.read_with_literal_column(source, pattern_label, dtype=literal, **options)
     if not source.may_have_large_ids or not isinstance(frame.index, pd.RangeIndex):
         return frame
 

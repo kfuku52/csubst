@@ -96,7 +96,7 @@ def _read_benchmark_runs(summary_path):
         duplicates = header[header.duplicated()].unique().tolist()
         if duplicates:
             raise ValueError(f"duplicate header names: {duplicates}")
-        df = tsv.read_without_nul(summary_path, converters={"label": str})
+        df = tsv.read_without_nul(summary_path, literal_column="label")
     except tsv.NulByteError:
         raise
     except Exception as exc:
@@ -399,7 +399,7 @@ def main_benchmark_plot(g):
     if len(run_tables) == 0:
         raise ValueError("No readable benchmark summary TSV files were found under {}.".format(benchmark_dir))
     runs = pd.concat(run_tables, axis=0, ignore_index=True, sort=False)
-    runs["status"] = runs["status"].fillna("unknown").astype(str).str.strip().str.lower()
+    runs["status"] = runs["status"].astype(object).fillna("unknown").astype(str).str.strip().str.lower()
     parameter_columns = _get_parameter_columns(runs)
     if len(parameter_columns) == 0:
         raise ValueError("No benchmark parameter columns were found in the discovered summaries.")

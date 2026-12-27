@@ -7,6 +7,18 @@ import pytest
 from csubst import tsv
 
 
+@pytest.mark.parametrize("named", [True, False])
+def test_literal_column_preserves_labels_and_neighboring_na_inference(named):
+    data = 'NA\tNA\nnull\tnull\n001\t01\n"名\t前"\t\n""\t2.5\n'
+    source = io.StringIO("name\tscore\n" + data if named else data)
+    label, score = ("name", "score") if named else (0, 1)
+    result = tsv.read_with_literal_column(source, label, sep="\t", header=0 if named else None)
+    assert result[label].tolist() == ["NA", "null", "001", "名\t前", ""]
+    pd.testing.assert_series_equal(
+        result[score], pd.Series([np.nan, np.nan, 1.0, np.nan, 2.5], name=score)
+    )
+
+
 def test_write_dataframe_matches_pandas_for_analysis_types(tmp_path):
     frame = pd.DataFrame(
         {

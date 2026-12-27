@@ -412,7 +412,7 @@ def test_doctor_reports_ambiguous_trait_headers(tmp_path, contents):
     (2, "foreground.txt.gz", gzip.compress(b"taxon\ttrait\0x\ns1\t1\n"), "NUL"),
     (1, "foreground.txt.gz", b"not gzip", "gzip"),
     (2, "foreground.txt.gz", gzip.compress(b"taxon\ttrait\ns1\t1\n")[:-4], "gzip"),
-])
+], ids=["plain-nul", "gzip-nul", "bad-header", "truncated"])
 def test_doctor_reports_invalid_foreground_input(tmp_path, fg_format, filename, data, reason):
     _write_doctor_inputs(tmp_path)
     path = tmp_path / filename

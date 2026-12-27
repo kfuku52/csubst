@@ -960,8 +960,7 @@ def _read_direct_3di_state_tensor(g, paths, tip_3di_by_name, selected_branch_ids
     state_path = paths["state"]
     try:
         with pd.io.common.get_handle(state_path, "r", encoding="utf-8-sig", compression="infer") as source:
-            # Preserve labels such as 001 and NA while pandas infers numeric columns as usual.
-            state_table = pd.read_csv(tsv.CheckedReader(source.handle), sep="\t", converters={"Node": str})
+            state_table = tsv.read_with_literal_column(tsv.CheckedReader(source.handle), "Node", sep="\t")
     except (ValueError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
         raise ValueError(f"Invalid direct 3Di .state file {state_path}: {exc}") from exc
     if state_table.shape[0] == 0:
