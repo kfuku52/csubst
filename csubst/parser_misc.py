@@ -375,6 +375,7 @@ def generate_intermediate_files(g, force_notree_run=False):
         from csubst import fitted_model, iqtree_fit
         previous_omega_check = None
         g, all_exist = parser_iqtree.check_intermediate_files(g)
+        runtime.validate_compressed_iqtree_fit(g, all_exist=all_exist)
         reuse_candidate = all_exist and not g['iqtree_redo']
         explicit_paths = _all_iqtree_intermediate_paths_are_explicit(g)
         if not reuse_candidate or explicit_paths:
@@ -1447,7 +1448,7 @@ def read_exchangeability_eq_freq(file, g):
 
 def annotate_tree(g, ignore_tree_inconsistency=False):
     g['node_label_tree_file'] = g['iqtree_treefile']
-    g['node_label_tree'] = tree.read_rooted_newick(g['node_label_tree_file'], option='--iqtree_treefile')
+    g['node_label_tree'] = tree.read_rooted_newick(g['node_label_tree_file'], option='--iqtree_treefile', g=g)
     g['node_label_tree'] = tree.standardize_node_names(g['node_label_tree'])
     is_consistent_tree = tree.is_consistent_tree(tree1=g['node_label_tree'], tree2=g['rooted_tree'])
     if is_consistent_tree:

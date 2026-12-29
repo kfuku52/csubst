@@ -182,8 +182,11 @@ The procedure is:
    precise model output are refitted.
 3. Generate each complete alignment by the CTMC transition `exp(Q × length)`;
    include invariant sites. Fix topology, root position, foreground,
-   alignment length and the original fully-missing-codon mask. No fitted
-   foreground enrichment is injected.
+   alignment length and the original fully-missing-codon mask. CSUBST reads
+   the rooted Newick once per scan (plain or gzip). Each replicate receives
+   the same decoded text in a plain `input.nwk`, including the original branch
+   length precision. A new scan rereads the input even when reusing the same
+   options. No fitted foreground enrichment is injected.
 4. In a fresh directory, refit model parameters and branch lengths and
    reconstruct ancestors. Re-estimate automatic recoding from that replicate
    when requested. A separately supplied training alignment remains a fixed

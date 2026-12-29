@@ -27,7 +27,7 @@ The main features of **CSUBST** are:
 ## Input files
 **CSUBST** requires the following input files:
 
-- A [Newick](https://en.wikipedia.org/wiki/Newick_format) file containing the rooted tree
+- A rooted [Newick](https://en.wikipedia.org/wiki/Newick_format) tree, plain or gzip-compressed (e.g. `--rooted_tree_file tree.nwk.gz`)
 - A [FASTA](https://en.wikipedia.org/wiki/FASTA_format) file containing a multiple sequence alignment of in-frame coding sequences
 
 ## Installation

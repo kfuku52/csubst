@@ -1,6 +1,8 @@
 import numpy as np
 from csubst import output_safety
 import copy
+import gzip
+import io
 import itertools
 import os
 import re
@@ -8,6 +10,7 @@ import stat
 import sys
 import tempfile
 import time
+import zlib
 from contextlib import contextmanager
 from hashlib import sha256
 from importlib import import_module
@@ -617,11 +620,14 @@ def is_internal_node_labeled(tree):
     return is_labeled
 
 def write_tree(tree, outfile='csubst_tree.nwk', add_numerical_label=True):
-    tree2 = copy.deepcopy(tree)
-    if add_numerical_label:
-        for node in tree2.traverse():
-            node.name = (node.name or '') + '|' + str(ete.get_prop(node, "numerical_label"))
-    ete.write_tree(tree2, format=1, outfile=outfile)
+    def serialize():
+        tree2 = copy.deepcopy(tree)
+        if add_numerical_label:
+            for node in tree2.traverse():
+                node.name = (node.name or '') + '|' + str(ete.get_prop(node, "numerical_label"))
+        return ete.write_tree(tree2, format=1)
+
+    ete.write_newick(outfile, serialize)
 
 
 @contextmanager
@@ -2544,40 +2550,70 @@ def rescale_branch_length(g, OS_tensor, ON_tensor, denominator='L'):
     ))
     return g
 
-def read_rooted_newick(path, *, option='--rooted_tree_file'):
-    """Read Newick from a file, leaving root and label checks to the caller."""
+def read_newick_bytes(path, *, option):
+    """Read only the regular file identified before the nonblocking open."""
     if path is None or path == '':
         raise ValueError(f'{option} requires a path to a regular UTF-8 Newick file.')
-
-    def open_nonblocking(filename, flags):
-        # The file could be replaced by a FIFO between stat and open.
-        return os.open(filename, flags | getattr(os, 'O_NONBLOCK', 0))
 
     try:
         path = os.fspath(path)
         original = os.stat(path)
         if not stat.S_ISREG(original.st_mode):
             raise ValueError('not a regular file')
-        with open(path, encoding='utf-8', opener=open_nonblocking) as handle:
+        with open(path, 'rb', opener=ete.open_nonblocking) as handle:
             opened = os.fstat(handle.fileno())
             if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(original, opened):
                 raise ValueError('file changed while opening')
-            text = handle.read()
+            return handle.read()
     except (OSError, TypeError, ValueError) as exc:
         raise ValueError(f'Cannot read {option} "{path}": {exc}') from exc
+
+
+def read_newick_text(path, *, option='--rooted_tree_file', digests=None):
+    data = read_newick_bytes(path, option=option)
+    if digests is not None:
+        # Resume fingerprints the original file bytes, including any gzip header.
+        digests[option.removeprefix('--')] = sha256(data).hexdigest()
     try:
-        return ete.parse_newick_text(text, format=1)
+        if os.fsdecode(path).lower().endswith('.gz'):
+            if not data:
+                raise gzip.BadGzipFile('missing gzip header')
+            data = gzip.decompress(data)
+        with io.TextIOWrapper(io.BytesIO(data), encoding='utf-8') as plain:
+            return plain.read()
+    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise ValueError(f'Cannot read {option} "{path}": invalid gzip input: {exc}') from exc
+    except (OSError, TypeError, ValueError) as exc:
+        raise ValueError(f'Cannot read {option} "{path}": {exc}') from exc
+
+
+def read_rooted_newick(path, *, option='--rooted_tree_file', g=None):
+    """Read Newick from a file, leaving root and label checks to the caller."""
+    root, _ = _read_newick_input(path, option, g)
+    return root
+
+
+def _read_newick_input(path, option, g):
+    digests = g.setdefault('_site_index_tree_digests', {}) if g is not None and g.get('site_index_resume') else None
+    text = read_newick_text(path, option=option, digests=digests)
+    try:
+        return ete.parse_newick_text(text, format=1), text
     except ete.NewickError as exc:
         raise ValueError(f'Invalid Newick in {option} "{path}": {exc}') from exc
 
 
 def read_treefile(g):
-    g['rooted_tree'] = read_rooted_newick(g.get('rooted_tree_file', ''))
+    path = g.get('rooted_tree_file', '')
+    g.pop('_scan_bootstrap_tree', None)
+    g['rooted_tree'], text = _read_newick_input(path, '--rooted_tree_file', g)
     if len(ete.get_children(g['rooted_tree'])) != 2:
         raise AssertionError('The input tree may be unrooted: {}'.format(g['rooted_tree_file']))
     g['rooted_tree'] = standardize_node_names(g['rooted_tree'])
     g['rooted_tree'] = add_numerical_node_labels(g['rooted_tree'])
     g['num_node'] = len(list(g['rooted_tree'].traverse()))
+    if g.get('scan_pvalue_calibration') == 'parametric_bootstrap':
+        # Hand the exact observed input to this run's calibration once.
+        g['_scan_bootstrap_tree'] = (os.path.abspath(path), text)
     print('Using internal node names and branch lengths in --iqtree_treefile '
           'and the root position in --rooted_tree_file.')
     return g

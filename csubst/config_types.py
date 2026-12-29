@@ -123,6 +123,7 @@ class AnalysisState(TypedDict, total=False):
     _asrv_posterior_seed: int
     _empirical_urn_fit: tuple[Any, Any]
     _site_index_bound: Any
+    _site_index_tree_digests: dict[str, str]
     _empirical_urn_uniform_weight: float | None
     _empirical_urn_s_uniform_weight: float | None
     _empirical_urn_folds: list[dict[str, Any]]
@@ -172,6 +173,7 @@ class ScanConfig(TypedDict, total=False):
     scan_permutation_seed: int
     scan_site_plot_filter: str
     scan_cli_options: dict[str, Any]
+    _scan_bootstrap_tree: tuple[str, str]
     scan_bootstrap_summary: dict[str, Any]
     scan_no_test_reason: str
 

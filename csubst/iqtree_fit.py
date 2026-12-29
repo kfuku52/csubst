@@ -101,7 +101,7 @@ def audit_hybrid_omega(g, *, verify_refit=False):
     fitted_model.prepare(fit)
     category_count = FREE_RATE_MODEL.fullmatch(fit['substitution_model'])[1]
     rates, weights = _fit_ratelaw(checkpoint, int(category_count or 1))
-    fitted_tree = ete.PhyloNode(g['path_iqtree_treefile'], format=1)
+    fitted_tree = tree.read_rooted_newick(g['path_iqtree_treefile'], option='--iqtree_treefile')
     fitted_tree = tree.add_numerical_node_labels(fitted_tree)
     parents, lengths = endpoint_io._tree_arrays({'tree': fitted_tree}, structural=False)
     tips = _tip_likelihoods(fit, fitted_tree)

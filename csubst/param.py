@@ -530,37 +530,19 @@ def _normalize_search_parameters(g: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError('--fg_trait_tree requires exhaustive search through --max_arity.')
     elif g.get('fg_trait_match_tip_count') or g.get('fg_trait_rate_model', 'er') != 'er':
         raise ValueError('Trait CTMC rate and tip-count options require --fg_trait_tree.')
+    # Check the caller's choices before expanding any "infer" values.
+    runtime.validate_compressed_iqtree_fit(g)
     g = runtime.ensure_iqtree_layout(g, create_dir=False)
     alignment_file_txt = str(g.get('alignment_file', '')).strip()
     if alignment_file_txt != '':
-        if 'iqtree_treefile' in g.keys():
-            if (g['iqtree_treefile']=='infer'):
+        for extension in ('treefile', 'state', 'rate', 'iqtree'):
+            key = 'iqtree_' + extension
+            if g.get(key) == 'infer':
                 iqtree_prefix = runtime.infer_iqtree_output_prefix(
                     alignment_file=g['alignment_file'],
                     iqtree_outdir=g['iqtree_outdir'],
                 )
-                g['iqtree_treefile'] = iqtree_prefix+'.treefile'
-        if 'iqtree_state' in g.keys():
-            if (g['iqtree_state']=='infer'):
-                iqtree_prefix = runtime.infer_iqtree_output_prefix(
-                    alignment_file=g['alignment_file'],
-                    iqtree_outdir=g['iqtree_outdir'],
-                )
-                g['iqtree_state'] = iqtree_prefix+'.state'
-        if 'iqtree_rate' in g.keys():
-            if (g['iqtree_rate']=='infer'):
-                iqtree_prefix = runtime.infer_iqtree_output_prefix(
-                    alignment_file=g['alignment_file'],
-                    iqtree_outdir=g['iqtree_outdir'],
-                )
-                g['iqtree_rate'] = iqtree_prefix+'.rate'
-        if 'iqtree_iqtree' in g.keys():
-            if (g['iqtree_iqtree']=='infer'):
-                iqtree_prefix = runtime.infer_iqtree_output_prefix(
-                    alignment_file=g['alignment_file'],
-                    iqtree_outdir=g['iqtree_outdir'],
-                )
-                g['iqtree_iqtree'] = iqtree_prefix+'.iqtree'
+                g[key] = iqtree_prefix + '.' + extension
     return g
 
 

@@ -181,6 +181,27 @@ def ensure_iqtree_layout(g, create_dir=False):
     return g
 
 
+def validate_compressed_iqtree_fit(g, *, all_exist=None):
+    """A supplied .gz tree cannot be an output of an inferred or repeated fit."""
+    path = os.fsdecode(g.get("iqtree_treefile") or "")
+    if not path.lower().endswith(".gz") or g.get("subcommand") == "doctor":
+        return
+    message = (
+        f'Compressed --iqtree_treefile "{path}" requires a complete explicit fit '
+        '(--iqtree_state, --iqtree_rate, --iqtree_iqtree, --iqtree_log) and --iqtree_redo no. '
+        'For a new fit, omit the intermediate file options.'
+    )
+    if g.get("iqtree_redo") or all_exist is False:
+        raise ValueError(message)
+    for suffix in ("treefile", "state", "rate", "iqtree", "log"):
+        key = "iqtree_" + suffix
+        value = g.get(key)
+        if not value or os.fsdecode(value).strip().lower() in ("", "infer"):
+            raise ValueError(message)
+        if all_exist is None and not os.path.isfile(value):
+            raise ValueError(f'--{key} is missing or not a regular file: {value}. {message}')
+
+
 def default_site_log_path(base_dir=None, create_dir=False):
     if base_dir is None:
         base_dir = os.getcwd()

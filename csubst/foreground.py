@@ -942,8 +942,7 @@ def _prepare_trait_ctmc_foreground(g):
     trait_name = trait_names[0]
     lineages = _get_non_background_lineages(g['fg_df'][trait_name])
     positive_names = {name for group in get_fg_leaf_names(lineages, trait_name, g) for name in group}
-    with open(g['fg_trait_tree'], encoding='utf-8') as handle:
-        time_tree = ete.PhyloNode(handle.read(), format=1)
+    time_tree = tree.read_rooted_newick(g['fg_trait_tree'], option='--fg_trait_tree')
     rate_model = g.get('fg_trait_rate_model', 'er')
     model = trait_ctmc.fit(g['tree'], time_tree, positive_names, rate_model)
     nodes = _get_node_by_branch_id(g)

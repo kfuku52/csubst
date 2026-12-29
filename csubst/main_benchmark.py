@@ -224,6 +224,14 @@ def _retarget_iqtree_paths_for_alignment_change(local_g, original_alignment_file
     updated_alignment = str(local_g.get("alignment_file", "")).strip()
     if (original_alignment == "") or (updated_alignment == "") or (original_alignment == updated_alignment):
         return local_g
+    # A fully explicit fit bypasses the inferred alignment provenance check.
+    if os.fsdecode(local_g.get("iqtree_treefile") or "").lower().endswith(".gz"):
+        if not output_safety.same_path(original_alignment, updated_alignment):
+            raise ValueError(
+                "A compressed --iqtree_treefile cannot be reused when --full_cds_alignment_file "
+                "differs from --alignment_file. Omit the IQ-TREE intermediates or run separate benchmarks."
+            )
+        return local_g
     original_paths = _get_inferred_iqtree_paths(
         alignment_file=original_alignment,
         iqtree_outdir=local_g.get("iqtree_outdir", None),

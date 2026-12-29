@@ -484,11 +484,8 @@ def is_iqtree_manifest_compatible(g):
 
 def _write_iqtree_manifest(g):
     label, manifest_path = _get_iqtree_manifest_input(g)
-    payload = json.dumps(
-        _build_iqtree_manifest_context(g),
-        sort_keys=True,
-        indent=2,
-    ) + '\n'
+    context = _build_iqtree_manifest_context(g)
+    payload = json.dumps(context, sort_keys=True, indent=2) + '\n'
     resource_cache.atomic_write_text(manifest_path, payload, mutable_input_label=label)
     return manifest_path
 

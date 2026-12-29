@@ -180,13 +180,21 @@ def _signature(g):
     # Only resumable runs pay for input digests. Include resolved IQ-TREE files
     # and normalized options, excluding process-specific callables and log paths.
     options = {k: v for k, v in g.config.items() if not callable(v) and k not in ('log_file', 'outdir')}
-    files = {}
+    # Use the bytes consumed by annotation even if the path has since changed.
+    files = dict(g.get('_site_index_tree_digests', {}))
     for name in ('alignment_file', 'full_cds_alignment_file', 'nonsyn_recode_training_alignment',
                  'foreground', 'rooted_tree_file', 'iqtree_treefile',
                  'iqtree_state', 'iqtree_iqtree', 'iqtree_rate', 'iqtree_log'):
+        if name in files:
+            continue
         path = g.get(name)
+        if name.startswith('iqtree_') and path == 'infer':
+            path = g.get('path_' + name)
         if path and Path(path).is_file():
-            files[name] = resource_cache.sha256_file(path)
+            if name in ('rooted_tree_file', 'iqtree_treefile'):
+                files[name] = hashlib.sha256(tree.read_newick_bytes(path, option='--' + name)).hexdigest()
+            else:
+                files[name] = resource_cache.sha256_file(path)
     data = [__version__, np.__version__, options, files, g.get('_endpoint_input_fingerprint')]
     return hashlib.sha256(json.dumps(data, default=str, sort_keys=True).encode()).hexdigest()
 

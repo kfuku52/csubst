@@ -6,8 +6,8 @@ IQ-TREE, then passes through recoding, ASR, site filtering and scan discovery.
 This is model-conditional bootstrap inference, not finite-sample exact testing.
 """
 
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import copy
 import json
 import os
@@ -17,13 +17,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 import warnings
 
 import numpy as np
 import pandas as pd
 from scipy.linalg import expm
 
-from csubst import __version__, cli_io, ete, runtime, scan_ctmc, scan_statistics, sequence
+from csubst import __version__, cli_io, ete, runtime, scan_ctmc, scan_statistics, sequence, tree
 
 
 def capture_options(args, parser):
@@ -37,7 +38,9 @@ def capture_options(args, parser):
     for action in cli_io._path_actions(parser):
         value = options.get(action.dest)
         if isinstance(value, str) and value and Path(value).exists():
-            options[action.dest] = str(Path(value).resolve())
+            # The supplied tree suffix determines compression, even for symlinks.
+            options[action.dest] = str(Path(value).absolute() if action.dest == 'rooted_tree_file'
+                                       else Path(value).resolve())
     return options
 
 
@@ -243,16 +246,62 @@ def replicate_seed(seed, index):
     return 1 + int(np.random.SeedSequence([int(seed), int(index), 5105]).generate_state(1)[0] % (2**31 - 2))
 
 
+_active_trees = {}
+_tree_lock = Lock()
+
+
+@contextmanager
+def _replicate_tree(options, observed=None):
+    """Share a read only while a calibration or overlapping standalone draws are active."""
+    path = options.get('rooted_tree_file')
+    if not path:
+        yield None
+        return
+    # Keep the symlink spelling. Publish the pending read before doing I/O so
+    # concurrent draws wait for the same result, including any read error.
+    key = (id(options), os.path.abspath(path))
+    with _tree_lock:
+        if key in _active_trees:
+            pending, users = _active_trees[key]
+        else:
+            pending, users = Future(), 0
+        _active_trees[key] = pending, users + 1
+    try:
+        if not users:
+            try:
+                text = observed[1] if observed and observed[0] == key[1] else tree.read_newick_text(path)
+            except BaseException as exc:
+                pending.set_exception(exc)
+                raise
+            pending.set_result(text)
+        yield pending.result()
+    finally:
+        with _tree_lock:
+            _, users = _active_trees[key]
+            if users == 1:
+                del _active_trees[key]
+            else:
+                _active_trees[key] = pending, users - 1
+
+
 def run_replicate(options, model, directory, seed, transitions):
     """Run in a fresh directory: no observed ASR, filters or learned groups reused."""
+    with _replicate_tree(options) as newick:
+        if newick is None:
+            raise ValueError('Scan parametric_bootstrap requires --rooted_tree_file.')
+        return _run_replicate(options, model, directory, seed, transitions, newick)
+
+
+def _run_replicate(options, model, directory, seed, transitions, newick):
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=False)
     with (directory / 'input.fa').open('w') as handle:
         for name, bases in _simulate_sequences(model, np.random.default_rng(seed), transitions):
             handle.write('>{}\n{}\n'.format(name, bases))
-    shutil.copyfile(options['rooted_tree_file'], directory / 'input.nwk')
-    shutil.copyfile(options['foreground'], directory / 'foreground.tsv')
+    # Keep the plain child filename and the original branch-length precision.
     local = dict(options)
+    (directory / 'input.nwk').write_text(newick, encoding='utf-8')
+    shutil.copyfile(options['foreground'], directory / 'foreground.tsv')
     local.update(alignment_file=str(directory / 'input.fa'), rooted_tree_file=str(directory / 'input.nwk'),
                  foreground=str(directory / 'foreground.tsv'), outdir=str(directory), output_prefix='csubst',
                  iqtree_outdir=str(directory / 'iqtree'), log_file='',
@@ -278,6 +327,7 @@ def run_replicate(options, model, directory, seed, transitions):
 
 
 def calibrate(g, observed, model):
+    snapshot = g.pop('_scan_bootstrap_tree', None)
     requested = int(g['scan_n_permutations'])
     out = observed.copy()
     # A repeated API call must never retain P values from an earlier successful
@@ -287,6 +337,14 @@ def calibrate(g, observed, model):
         g['scan_bootstrap_summary'] = {'status': 'no_observed_candidates', 'requested': requested,
                                      'success_count': 0, 'failure_count': 0}
         return out
+    options = dict(g['scan_cli_options'])
+    if g.get('rooted_tree_file'):
+        options['rooted_tree_file'] = g['rooted_tree_file']
+    with _replicate_tree(options, snapshot):
+        return _calibrate(g, out, model, options, requested)
+
+
+def _calibrate(g, out, model, options, requested):
     directory = Path(tempfile.mkdtemp(prefix=str(g.get('output_prefix', 'csubst')) + '_scan_bootstrap_',
                                      dir=g['outdir'])).resolve()
     np.savez_compressed(directory / 'model.npz', q=model['q'], pi=model['pi'], codons=model['codons'],
@@ -307,7 +365,6 @@ def calibrate(g, observed, model):
     transitions = transition_matrices(model)
     scores = []
     workers = min(requested, g.get('threads', 1), g.get('scan_bootstrap_workers', 1))
-    options = dict(g['scan_cli_options'])
     if workers > 1:
         options.update(threads=max(1, g['threads'] // workers), blas_threads=1)
     summary['workers'] = workers

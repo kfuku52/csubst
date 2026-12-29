@@ -6,10 +6,13 @@ ete4 (preferred) or ete3 (fallback for older environments).
 
 from __future__ import annotations
 
+import gzip
 import os
+import stat
 import types
+from contextlib import ExitStack
 
-from csubst import sequence_io
+from csubst import output_safety, runtime, sequence_io
 
 _ete4_import_error = None
 _ete3_import_error = None
@@ -45,14 +48,20 @@ def backend_name():
     return _backend
 
 
+def open_nonblocking(filename, flags):
+    # A Newick path could be replaced by a FIFO between stat and open.
+    return os.open(filename, flags | getattr(os, "O_NONBLOCK", 0))
+
+
 def PhyloNode(source, format=1):
+    if isinstance(source, (str, bytes, os.PathLike)) and (
+        os.fsdecode(source).lower().endswith(".gz") or os.path.exists(source)
+    ):
+        from csubst.tree import read_newick_text
+
+        # Never let ETE interpret the contents as a second path.
+        return parse_newick_text(read_newick_text(source, option="Newick file"), format=format)
     if _backend == "ete4":
-        # ete4 treats path-like strings as filenames and opens them internally
-        # without a context manager in some code paths. Read explicitly here to
-        # avoid leaking file descriptors under strict warning settings.
-        if isinstance(source, (str, os.PathLike)) and os.path.exists(source):
-            with open(source, "r", encoding="utf-8") as handle:
-                source = handle.read()
         return _ete_mod.Tree(source, parser=format)
     return _ete_mod.PhyloNode(source, format=format)
 
@@ -226,15 +235,68 @@ def link_to_alignment(tree, alignment, alg_format="fasta"):
     return None
 
 
+def _newick_destination(path):
+    output_safety.validate_destination(path)
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        # Only the final name may be missing. Follow any leaf symlinks without
+        # normalizing away an unresolved component such as "missing/..".
+        target = path
+        while os.path.islink(target):
+            target = os.path.join(os.path.dirname(target), os.readlink(target))
+        parent, name = os.path.split(target)
+        if not name:
+            raise
+        destination = os.path.join(os.path.realpath(parent or ".", strict=True), name)
+        output_safety.validate_destination(destination)
+        if os.path.lexists(destination):
+            raise ValueError(f"Newick output changed while resolving: {path}")
+        return destination, None
+
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Newick output is not a regular file: {path}")
+    output_safety.validate_file_identity(info)
+    destination = os.path.realpath(path, strict=True)
+    output_safety.validate_destination(destination)
+    # Replacement requires only directory access. Require write access to the
+    # checked file itself as well, without truncating it or blocking on a FIFO.
+    fd = open_nonblocking(destination, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if not os.path.samestat(info, os.fstat(fd)):
+            raise ValueError(f"Newick output changed while opening: {path}")
+    finally:
+        os.close(fd)
+    return destination, (info.st_dev, info.st_ino)
+
+
 def write_tree(tree, format=1, outfile=None):
-    if _backend == "ete4":
-        text = tree.write(parser=format, format_root_node=True)
-        if outfile is None:
-            return text
-        with open(outfile, "w") as handle:
-            handle.write(text)
-        return None
-    return tree.write(format=format, outfile=outfile)
+    """Return Newick text or atomically write UTF-8, compressing .gz paths."""
+    def serialize():
+        if _backend == "ete4":
+            return tree.write(parser=format, format_root_node=True)
+        return tree.write(format=format, outfile=None)
+
+    return write_newick(outfile, serialize)
+
+
+def write_newick(outfile, serialize):
+    """Check the destination before preparing the tree and again before publication."""
+    if outfile is None:
+        return serialize()
+    outfile = os.fsdecode(outfile)
+    destination, identity = _newick_destination(outfile)
+    data = serialize().encode("utf-8")
+    with ExitStack() as publication:
+        with runtime.stage_report(publication, destination, "wb") as handle:
+            if outfile.lower().endswith(".gz"):
+                with gzip.GzipFile(filename=outfile, fileobj=handle, mode="wb") as compressed:
+                    compressed.write(data)
+            else:
+                handle.write(data)
+        if _newick_destination(outfile) != (destination, identity):
+            raise ValueError(f"Newick output changed while writing: {outfile}")
+    return None
 
 
 def get_treeview_module():

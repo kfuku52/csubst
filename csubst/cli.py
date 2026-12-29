@@ -778,7 +778,8 @@ def _make_common_parser(show_advanced):
                        help='default=%(default)s: PATH to aligned full-length CDS FASTA. '
                             'Required when --nonsyn_recode is "3di20".')
     psr_co.add_argument('--rooted_tree_file', metavar='PATH', default='', type=str,
-                       help='default=%(default)s: PATH to input rooted tree (Newick format). Tip labels should be consistent with --alignment_file.')
+                       help='default=%(default)s: PATH to a rooted Newick tree (plain or .gz). '
+                            'Tip labels should be consistent with --alignment_file.')
     psr_co.add_argument('--genetic_code', metavar='INTEGER', type=int, required=False, default=1,
                        help='default=%(default)s: NCBI codon table ID. 1 = "Standard". See here: '
                             'https://www.ncbi.nlm.nih.gov/Taxonomy/Utils/wprintgc.cgi')
@@ -824,7 +825,8 @@ def _make_iqtree_parser(show_advanced, default_model='ECMK07+F+R4'):
     advanced_iqtree = psr_iq.add_argument_group('advanced IQ-TREE intermediate files')
     _add_advanced_argument(advanced_iqtree, '--iqtree_treefile', show_advanced=show_advanced,
                        metavar='PATH', default='infer', type=str, required=False,
-                       help='default=%(default)s: PATH to the IQ-TREE\'s .treefile output. '
+                       help='default=%(default)s: PATH to IQ-TREE .treefile output. '
+                            'For .gz, supply all five intermediate files and use --iqtree_redo no. '
                             '"infer" resolves inside --iqtree_outdir from --alignment_file')
     _add_advanced_argument(advanced_iqtree, '--iqtree_state', show_advanced=show_advanced,
                        metavar='PATH', default='infer', type=str, required=False,
@@ -980,8 +982,8 @@ def _add_foreground_trait_options(parser, *, search=False):
     calibration = ('Requires --fg_clade_permutation > 0 and exhaustive search.' if search
                    else 'Requires --scan_pvalue_calibration full_scan and stem or clade units.')
     options.add_argument('--fg_trait_tree', metavar='PATH', default=None,
-                         help='Opt in to a binary-trait CTMC null. Supply a rooted ultrametric Newick with time-scale branch '
-                              'lengths and the same topology and tips as the analysis tree. ' + calibration)
+                         help='Opt in to a binary-trait CTMC null. Supply a rooted ultrametric Newick tree (plain or .gz) '
+                              'with time-scale branch lengths and the same topology and tips as the analysis tree. ' + calibration)
     options.add_argument('--fg_trait_rate_model', choices=['er', 'ard'], default='er',
                          help='default=%(default)s: Fit equal (er) or separate (ard) gain and loss rates.')
     options.add_argument('--fg_trait_match_tip_count', metavar='yes|no', default='no', type=strtobool,
@@ -1615,6 +1617,7 @@ def main(argv=None):
         layout = runtime.ensure_output_layout(vars(preflight_args).copy(), create_dir=False)
         log_path = layout['log_file']
         cli_io.validate_log_destination(log_path, preflight_parser, preflight_args, argv)
+        runtime.validate_compressed_iqtree_fit(vars(preflight_args))
         protected = list(cli_io.input_paths(preflight_parser, preflight_args, argv))
         protected.append(('log --log_file', log_path))
         cli_io.validate_output_destinations(layout, preflight_args, protected)

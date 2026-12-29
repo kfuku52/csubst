@@ -259,14 +259,32 @@ from the working directory, independently of `--outdir`. The default IQ-TREE
 directory is `csubst_iqtree`; changing the analysis output directory does not
 move the fitted inputs.
 
-`--rooted_tree_file` accepts a regular UTF-8 file or a symlink to one. CSUBST
-parses the contents directly as Newick, even if the text matches a filename.
-Search exits with status 2 for missing, non-regular, unreadable, empty, or
-malformed input. `doctor` records path failures under `tree_path`, read and
+`--rooted_tree_file`, `--fg_trait_tree`, and explicit `--iqtree_treefile` paths
+accept regular UTF-8 Newick files or symlinks to them. A `.gz` suffix (any
+case) selects gzip compression. CSUBST checks the gzip stream through its
+trailer and parses the decoded text directly, even if it matches a filename.
+The Python helpers `ete.write_tree` and `tree.write_tree` also compress output
+paths ending in `.gz`. Both writers follow output symlinks and require an
+existing parent directory. They check for input and log aliases, stage the
+file in that directory, and replace it atomically after a successful write
+and close. An existing target must remain the same writable regular file.
+Other hard links keep their original contents.
+A compressed rooted tree works with ordinary IQ-TREE inference and refitting.
+Generated IQ-TREE filenames stay unchanged.
+
+To reuse a compressed `--iqtree_treefile`, supply `--iqtree_state`,
+`--iqtree_rate`, `--iqtree_iqtree`, and `--iqtree_log` from the same fit and
+leave `--iqtree_redo no`. CSUBST rejects partial sets and forced refits with
+a compressed fitted tree because the labels and lengths could belong to
+different states. A 3Di benchmark can reuse that fit only when
+`--full_cds_alignment_file` and `--alignment_file` refer to the same file.
+For a new fit, omit all five intermediate file options.
+
+If `--rooted_tree_file` is missing, non-regular, unreadable, empty, or malformed,
+`search` exits with status 2. `doctor` records path failures under `tree_path`, read and
 parse failures under `tree_parse`, and root checks under `tree_rooted`.
 
-`--iqtree_treefile` follows the same file and Newick parsing rules. Read and
-parse errors include the option, path, and cause. The IQ-TREE tree can have
+Read and parse errors include the option, path, and cause. The IQ-TREE tree can have
 more than two top-level branches before CSUBST transfers the root.
 
 CSUBST reads sequence names and regular expressions as text in the second
